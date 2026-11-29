@@ -24,9 +24,9 @@ $testObj = Join-Path $OutputDirectory 'WinFspLauncherTests.obj'
 $fakeLib = Join-Path $OutputDirectory 'WinFspLauncherFake.lib'
 $clCommand = Get-Command cl.exe -ErrorAction SilentlyContinue
 if ($clCommand) {
-    & $clCommand.Source /nologo /std:c++17 /EHsc /W4 /WX ("/I$headerDirectory") ("/Fo$fakeObj") /LD $fakeSource ("/Fe$fakeDll") /link Advapi32.lib ("/IMPLIB:$fakeLib")
+    & $clCommand.Source /nologo /std:c++17 /EHsc /W4 /WX /utf-8 ("/I$headerDirectory") ("/Fo$fakeObj") /LD $fakeSource ("/Fe$fakeDll") /link Advapi32.lib ("/IMPLIB:$fakeLib")
     if ($LASTEXITCODE -ne 0) { throw "Fake DLL build failed: $LASTEXITCODE" }
-    & $clCommand.Source /nologo /std:c++17 /EHsc /W4 /WX ("/I$headerDirectory") ("/Fo$testObj") $testSource ("/Fe$testExe") /link Advapi32.lib Ole32.lib
+    & $clCommand.Source /nologo /std:c++17 /EHsc /W4 /WX /utf-8 ("/I$headerDirectory") ("/Fo$testObj") $testSource ("/Fe$testExe") /link Advapi32.lib Ole32.lib Netapi32.lib
     if ($LASTEXITCODE -ne 0) { throw "Test executable build failed: $LASTEXITCODE" }
 } else {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -38,9 +38,9 @@ if ($clCommand) {
 @echo off
 call "$vcvars" >nul
 if errorlevel 1 exit /b %errorlevel%
-cl /nologo /std:c++17 /EHsc /W4 /WX /I"$headerDirectory" /Fo"$fakeObj" /LD "$fakeSource" /Fe"$fakeDll" /link Advapi32.lib /IMPLIB:"$fakeLib"
+cl /nologo /std:c++17 /EHsc /W4 /WX /utf-8 /I"$headerDirectory" /Fo"$fakeObj" /LD "$fakeSource" /Fe"$fakeDll" /link Advapi32.lib /IMPLIB:"$fakeLib"
 if errorlevel 1 exit /b %errorlevel%
-cl /nologo /std:c++17 /EHsc /W4 /WX /I"$headerDirectory" /Fo"$testObj" "$testSource" /Fe"$testExe" /link Advapi32.lib Ole32.lib
+cl /nologo /std:c++17 /EHsc /W4 /WX /utf-8 /I"$headerDirectory" /Fo"$testObj" "$testSource" /Fe"$testExe" /link Advapi32.lib Ole32.lib Netapi32.lib
 if errorlevel 1 exit /b %errorlevel%
 "@ | Set-Content -LiteralPath $batch -Encoding ascii
     & $env:ComSpec /d /c $batch

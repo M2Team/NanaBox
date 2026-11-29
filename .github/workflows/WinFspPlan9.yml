@@ -4,6 +4,7 @@ on:
     paths:
       - 'GuestTool/Plan9Client.h'
       - 'GuestTool/WinFspLauncher.h'
+      - 'GuestTool/WinFspGuestProfile.h'
       - 'GuestTool/FilesystemServer/**'
       - 'GuestTool/BuildGuestFilesystemServer.ps1'
       - 'Tests/GuestFilesystemIntegration.py'
@@ -23,6 +24,7 @@ on:
     paths:
       - 'GuestTool/Plan9Client.h'
       - 'GuestTool/WinFspLauncher.h'
+      - 'GuestTool/WinFspGuestProfile.h'
       - 'GuestTool/FilesystemServer/**'
       - 'GuestTool/BuildGuestFilesystemServer.ps1'
       - 'Tests/GuestFilesystemIntegration.py'
@@ -35,8 +37,8 @@ on:
       - 'Tests/InstallWinFspSdk.ps1'
       - 'Tests/WinFspPlan9Integration.py'
       - 'Tests/WinFspLauncherTests.cpp'
-      - 'Tests/WinFspLauncherFake.cpp'
       - 'Tests/WinFspLauncherTests.ps1'
+      - 'Tests/WinFspLauncherFake.cpp'
       - '.github/workflows/WinFspPlan9.yml'
   workflow_dispatch:
 jobs:
@@ -81,6 +83,7 @@ jobs:
             GuestTool/arm64/nanabox-plan9-winfsp.exe
             GuestTool/Plan9Client.h
             GuestTool/WinFspLauncher.h
+            GuestTool/WinFspGuestProfile.h
             GuestTool/WindowsPlan9Mounts.h
             GuestTool/WinFspPlan9.cpp
             GuestTool/BuildWindowsPlan9.ps1

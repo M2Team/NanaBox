@@ -26,6 +26,7 @@ typedef NTSTATUS* PNTSTATUS;
 #include "Plan9Client.h"
 #include "WddmMapping.h"
 #include "WinFspLauncher.h"
+#include "WinFspGuestProfile.h"
 
 #pragma comment(lib,"ws2_32.lib")
 #pragma comment(lib,"advapi32.lib")
@@ -586,12 +587,34 @@ int wmain(int argc,wchar_t** argv)
                 <<"       nanabox-plan9-winfsp --launcher-list\n"
                 <<"       nanabox-plan9-winfsp --launcher-status|--launcher-stop PROFILE_GUID INSTANCE_GUID\n"
                 <<"       nanabox-plan9-winfsp --launcher-start PROFILE_GUID INSTANCE_GUID MOUNTPOINT\n"
+                <<"       nanabox-plan9-winfsp --launcher-register PROFILE_GUID RUNTIME_GUID VM_ALIAS USER_SID [--read-write]\n"
+                <<"       nanabox-plan9-winfsp --launcher-retire PROFILE_GUID\n"
                 <<"       Add --trace-protocol for bounded header-only diagnostic output.\n";
             return 0;
         }
         if(argc>=2&&std::wstring_view(argv[1]).substr(0,11)==L"--launcher-")
         {
             auto command=std::wstring_view(argv[1]);
+            if(command==L"--launcher-register"||command==L"--launcher-retire")
+            {
+                bool registration=command==L"--launcher-register";
+                if((!registration&&argc!=3)||(registration&&argc!=6&&argc!=7)||
+                    (registration&&argc==7&&std::wstring_view(argv[6])!=L"--read-write"))
+                    throw ProtocolError("Invalid profile registration arguments (see --help)");
+                std::vector<wchar_t> executable(32768);
+                auto length=GetModuleFileNameW(nullptr,executable.data(),static_cast<DWORD>(executable.size()));
+                if(!length||length>=executable.size())throw ProtocolError("Cannot identify the installed filesystem helper");
+                NanaBox::WinFsp::GuestProfiles profiles(LoadWinFsp(),std::wstring(executable.data(),length));
+                if(registration)
+                {
+                    NanaBox::WinFsp::GuestProfile profile;
+                    profile.Id=argv[2];profile.RuntimeId=argv[3];profile.Alias=argv[4];
+                    profile.Principals.emplace_back(argv[5]);profile.ReadOnly=argc!=7;
+                    profiles.Register(profile);
+                }
+                else profiles.Retire(argv[2]);
+                return 0;
+            }
             bool list=command==L"--launcher-list",status=command==L"--launcher-status",stop=command==L"--launcher-stop",start=command==L"--launcher-start";
             if((!list&&!status&&!stop&&!start)||(list&&argc!=2)||((status||stop)&&argc!=4)||(start&&argc!=5))
                 throw ProtocolError("Invalid launcher command arguments (see --help)");

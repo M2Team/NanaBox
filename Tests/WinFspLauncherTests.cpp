@@ -7,7 +7,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "WinFspLauncher.h"
+#include "WinFspGuestProfile.h"
+#include <lm.h>
 
 using NanaBox::WinFsp::Launcher;
 
@@ -67,6 +68,15 @@ public:
         write(L"Executable", executable);
         RegCloseKey(key);
     }
+    bool HasProfileKey(std::wstring const& profile) const
+    {
+        auto name = NanaBox::WinFsp::Launcher::ProfileClassName(profile);
+        auto path = std::wstring(L"SOFTWARE\\WOW6432Node\\WinFsp\\Services\\") + name;
+        HKEY key = nullptr;
+        auto status = RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.c_str(), 0, KEY_QUERY_VALUE, &key);
+        if (status == ERROR_SUCCESS) RegCloseKey(key);
+        return status == ERROR_SUCCESS;
+    }
     ~RegistryOverride()
     {
         if (Active) RegOverridePredefKey(HKEY_LOCAL_MACHINE, nullptr);
@@ -74,6 +84,19 @@ public:
         if (!Path.empty()) RegDeleteTreeW(HKEY_CURRENT_USER, Path.c_str());
     }
 };
+std::wstring TokenUserSid(HANDLE token)
+{
+    DWORD bytes = 0;
+    if (GetTokenInformation(token, TokenUser, nullptr, 0, &bytes) || GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes < sizeof(TOKEN_USER) || bytes > 65536)
+        throw std::runtime_error("Cannot inspect current user SID");
+    std::vector<BYTE> data(bytes);
+    if (!GetTokenInformation(token, TokenUser, data.data(), bytes, &bytes)) throw std::runtime_error("Cannot read current user SID");
+    LPWSTR text = nullptr;
+    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid, &text)) throw std::runtime_error("Cannot format current user SID");
+    std::wstring result(text);
+    LocalFree(text);
+    return result;
+}
 bool IsBuiltInServiceSid(HANDLE token)
 {
     DWORD bytes = 0;
@@ -83,6 +106,42 @@ bool IsBuiltInServiceSid(HANDLE token)
     if (!GetTokenInformation(token, TokenUser, data.data(), bytes, &bytes)) throw std::runtime_error("Cannot read primary caller identity");
     auto sid = reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid;
     return IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinLocalServiceSid) || IsWellKnownSid(sid, WinNetworkServiceSid);
+}
+std::wstring AccountSid(std::wstring const& account)
+{
+    DWORD sidBytes = 0, domainChars = 0;
+    SID_NAME_USE use{};
+    LookupAccountNameW(nullptr, account.c_str(), nullptr, &sidBytes, nullptr, &domainChars, &use);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || !sidBytes || sidBytes > 65536 || domainChars > 65536) return {};
+    std::vector<BYTE> sid(sidBytes);
+    std::vector<wchar_t> domain(domainChars ? domainChars : 1);
+    if (!LookupAccountNameW(nullptr, account.c_str(), sid.data(), &sidBytes, domain.data(), &domainChars, &use) || use != SidTypeUser) return {};
+    LPWSTR text = nullptr;
+    if (!ConvertSidToStringSidW(sid.data(), &text)) return {};
+    std::wstring result(text);
+    LocalFree(text);
+    return result;
+}
+std::wstring OtherLocalUserSid(std::wstring const& current)
+{
+    DWORD resume = 0, entries = 0, total = 0;
+    LPUSER_INFO_0 users = nullptr;
+    auto result = NetUserEnum(nullptr, 0, FILTER_NORMAL_ACCOUNT, reinterpret_cast<LPBYTE*>(&users), MAX_PREFERRED_LENGTH, &entries, &total, &resume);
+    if (result != NERR_Success && result != ERROR_MORE_DATA) return {};
+    wchar_t computer[MAX_COMPUTERNAME_LENGTH + 1]{};
+    DWORD computerLength = static_cast<DWORD>(std::size(computer));
+    if (!GetComputerNameW(computer, &computerLength)) { if (users) NetApiBufferFree(users); return {}; }
+    std::wstring prefix(computer, computerLength);
+    prefix += L"\\";
+    std::wstring other;
+    for (DWORD index = 0; index < entries; ++index)
+    {
+        auto account = prefix + users[index].usri0_name;
+        auto sid = AccountSid(account);
+        if (!sid.empty() && sid != current) { other = std::move(sid); break; }
+    }
+    if (users) NetApiBufferFree(users);
+    return other;
 }
 std::wstring FreeDrive()
 {
@@ -118,20 +177,22 @@ struct FakeApi
     using GetBoolean = BOOLEAN (*)();
     using GetString = const wchar_t* (*)();
     Reset reset{}; SetStrings setList{}, setInfo{}; SetStart setStart{};
-    GetUlong startCount{}, startArgumentCount{}; GetBoolean hasSecret{}, allowImpersonation{};
+    GetUlong startCount{}, startArgumentCount{}, setRecordCount{}; GetBoolean hasSecret{}, allowImpersonation{};
     GetString startClass{}, startId{}, startArgument{};
     explicit FakeApi(HMODULE module)
     {
 #define IMPORT(member, name) member = reinterpret_cast<decltype(member)>(GetProcAddress(module, name)); if (!member) throw std::runtime_error("Missing fake DLL export")
         IMPORT(reset, "FakeReset"); IMPORT(setList, "FakeSetList"); IMPORT(setInfo, "FakeSetInfo"); IMPORT(setStart, "FakeSetStart");
-        IMPORT(startCount, "FakeGetStartCount"); IMPORT(startArgumentCount, "FakeGetStartArgumentCount");
+        IMPORT(startCount, "FakeGetStartCount"); IMPORT(startArgumentCount, "FakeGetStartArgumentCount"); IMPORT(setRecordCount, "FakeGetSetRecordCount");
         IMPORT(hasSecret, "FakeGetStartHasSecret"); IMPORT(allowImpersonation, "FakeGetStartAllowImpersonation");
         IMPORT(startClass, "FakeGetStartClass"); IMPORT(startId, "FakeGetStartId"); IMPORT(startArgument, "FakeGetStartArgument");
 #undef IMPORT
     }
 };
+void TestGuestProfiles(HMODULE module, FakeApi const& fake, RegistryOverride& registry,
+    std::wstring const& executable, std::wstring const& currentUserSid);
 void RunTests(HMODULE module, FakeApi const& fake, Launcher const& launcher, RegistryOverride& registry,
-    std::wstring const& executable, std::wstring const& freeDrive, std::wstring const& occupiedDrive)
+    std::wstring const& executable, std::wstring const& freeDrive, std::wstring const& occupiedDrive, std::wstring const& currentUserSid)
 {
     constexpr wchar_t profile[] = L"12345678-1234-4abc-9def-1234567890ab";
     constexpr wchar_t id[] = L"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -238,6 +299,97 @@ void RunTests(HMODULE module, FakeApi const& fake, Launcher const& launcher, Reg
     setList(MultiString({ wanted, id }));
     setInfo(unterminated);
     Throws([&] { (void)launcher.Running(profile, id); }, "malformed GetInfo response");
+    TestGuestProfiles(module, fake, registry, executable, currentUserSid);
+}
+
+void TestGuestProfiles(HMODULE module, FakeApi const& fake, RegistryOverride& registry,
+    std::wstring const& executable, std::wstring const& currentUserSid)
+{
+    using namespace NanaBox::WinFsp;
+    GuestProfile profile;
+    profile.Id = L"87654321-4321-4abc-9def-abcdef012345";
+    profile.RuntimeId = L"{bbbbbbbb-cccc-4ddd-8eee-ffffffffffff}";
+    profile.Alias = L"disk%1 %%A";
+    profile.Principals = { currentUserSid, currentUserSid };
+    auto prepared = GuestProfiles::Prepare(profile);
+    CHECK(prepared.ClassName == L"NanaBox.GuestFiles.87654321-4321-4abc-9def-abcdef012345");
+    CHECK(prepared.RuntimeId == L"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff");
+    CHECK(prepared.ReadOnly);
+    CHECK(prepared.Alias == profile.Alias);
+    CHECK(prepared.Principals.size() == 1 && prepared.Principals[0] == currentUserSid);
+    CHECK(prepared.CommandLine == L"--guest bbbbbbbb-cccc-4ddd-8eee-ffffffffffff 27458 root %1 --volume-prefix \"disk%%1 %%%%A\" --read-only");
+    CHECK(prepared.Security == L"D:P(A;;RPWPLC;;;SY)(A;;RPWPLC;;;BA)(A;;RPWPLC;;;" + currentUserSid + L")");
+
+    profile.Alias = L"NAS-测试-😀";
+    auto utf16 = GuestProfiles::Prepare(profile);
+    CHECK(utf16.Alias == profile.Alias);
+    profile.Alias.assign(1, static_cast<wchar_t>(0xD800));
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "unpaired UTF-16 surrogate");
+
+    profile.Alias = L"vm-safe";
+    profile.RuntimeId = L"a42e7cda-d03f-480c-9cc2-a4deb8a37878";
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "parent partition identity");
+    profile.RuntimeId = L"ffffffff-ffff-ffff-ffff-ffffffffffff";
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "any partition identity");
+    profile.RuntimeId = L"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+    profile.Alias = L"bad/name";
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "path separator alias");
+    profile.Alias = std::wstring(201, L'x');
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "alias length cap");
+    profile.Alias = L"vm-safe";
+    profile.Principals.clear();
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "empty principal list");
+    profile.Principals.assign(65, currentUserSid);
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "principal count cap");
+    profile.Principals = { L"S-1-1-0" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "Everyone SID");
+    profile.Principals = { L"S-1-5-11" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "Authenticated Users SID");
+    profile.Principals = { L"S-1-5-32-545" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "Builtin Users SID");
+    profile.Principals = { L"S-1-5-32-546" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "Builtin Guests SID");
+    profile.Principals = { L"S-1-5-32-555" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "Builtin Remote Desktop Users group SID");
+    profile.Principals = { L"S-1-5-32-544" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "Builtin Administrators SID");
+    profile.Principals = { L"S-1-5-18" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "LocalSystem SID");
+    profile.Principals = { L"S-1-5-19" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "LocalService SID");
+    profile.Principals = { L"S-1-5-20" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "NetworkService SID");
+    profile.Principals = { L"S-1-5-21-1111111111-2222222222-3333333333-513" };
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "unresolved domain group SID");
+
+    profile.Principals = { currentUserSid };
+    profile.Alias = L"sorted";
+    auto otherUserSid = OtherLocalUserSid(currentUserSid);
+    if (!otherUserSid.empty()) {
+        profile.Principals = { otherUserSid, currentUserSid, otherUserSid };
+        auto ordered = GuestProfiles::Prepare(profile);
+        CHECK(ordered.Principals.size() == 2);
+        CHECK(std::is_sorted(ordered.Principals.begin(), ordered.Principals.end()));
+        CHECK(ordered.Security.find(L"(A;;RPWPLC;;;" + ordered.Principals[0] + L")") < ordered.Security.find(L"(A;;RPWPLC;;;" + ordered.Principals[1] + L")"));
+    } else {
+        std::cout << "SKIP distinct-user SID ordering case: no second resolvable local user\\n";
+    }
+
+    profile.ReadOnly = false;
+    auto writable = GuestProfiles::Prepare(profile);
+    CHECK(!writable.ReadOnly);
+    CHECK(writable.CommandLine.size() >= 12 && writable.CommandLine.compare(writable.CommandLine.size() - 12, 12, L"--read-write") == 0);
+
+    GuestProfiles registrations(module, executable);
+    fake.reset();
+    try { registrations.Register(profile); CHECK(false); }
+    catch (std::exception const& error) { CHECK(std::string(error.what()).find("administrator privileges") != std::string::npos); }
+    CHECK(fake.setRecordCount() == 0);
+    CHECK(!registry.HasProfileKey(profile.Id));
+    try { registrations.Retire(profile.Id); CHECK(false); }
+    catch (std::exception const& error) { CHECK(std::string(error.what()).find("administrator privileges") != std::string::npos); }
+    CHECK(fake.setRecordCount() == 0);
+    CHECK(!registry.HasProfileKey(profile.Id));
 }
 
 void TestIdentificationToken(FakeApi const& fake, Launcher const& launcher,
@@ -299,6 +451,7 @@ int wmain(int argc, wchar_t** argv)
             CloseHandle(processToken); throw std::runtime_error("Cannot inspect caller elevation");
         }
         bool serviceIdentity = IsBuiltInServiceSid(processToken);
+        auto currentUserSid = TokenUserSid(processToken);
         if (elevation.TokenIsElevated || serviceIdentity) {
             Throws([&] { Launcher::RequireDecoderContext(); }, "privileged process identity cannot run decoder");
             fake.reset();
@@ -332,14 +485,14 @@ int wmain(int argc, wchar_t** argv)
             { ThreadTokenScope caller(impersonation);
               if (!caller.Active) { std::cout << "SKIP positive suite: SetThreadToken unavailable\n"; CloseHandle(impersonation); FreeLibrary(module); return Failures ? 1 : 0; }
               Throws([&] { Launcher::RequireDecoderContext(); }, "thread impersonation cannot downgrade decoder process token");
-              RunTests(module, fake, launcher, registry, executable, freeDrive, occupiedDrive);
+              RunTests(module, fake, launcher, registry, executable, freeDrive, occupiedDrive, currentUserSid);
               TestIdentificationToken(fake, launcher, profile, id, freeDrive, true); }
             CloseHandle(impersonation);
         } else {
             try { Launcher::RequireDecoderContext(); CHECK(true); }
             catch (...) { CHECK(false); }
             CloseHandle(processToken);
-            RunTests(module, fake, launcher, registry, executable, freeDrive, occupiedDrive);
+            RunTests(module, fake, launcher, registry, executable, freeDrive, occupiedDrive, currentUserSid);
             TestIdentificationToken(fake, launcher, profile, id, freeDrive, false);
         }
     } catch (std::exception const& error) {

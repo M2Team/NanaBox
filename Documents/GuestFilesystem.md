@@ -25,7 +25,7 @@ An extracted WinFSP SDK can be supplied without installing its developer feature
 .\GuestTool\BuildWindowsPlan9.ps1 -WinFspSdkDirectory C:\SDK\WinFsp -OutputDirectory C:\GuestTools
 ```
 
-Inside an explicitly opted-in guest, run `nanabox-guest-files -root <directory>` or `nanabox-guest-files -all-roots`. Add `-allow-write` only when writes are intended. These are foreground development commands; installer/service integration is not complete.
+Inside an explicitly opted-in guest, run `nanabox-guest-files -root <directory>` or `nanabox-guest-files -all-roots`. Add `-allow-write` only when writes are intended. These are foreground development commands; opt-in guest service installers are described below, and real guest service lifetime remains a separate validation gate.
 
 The host frontend uses an unused drive letter and a VM alias:
 
@@ -59,13 +59,23 @@ Mount arguments reject quotes and line breaks, occupied drive letters and existi
 
 Start accepts a local drive or an absolute local mount directory and only one mount argument. The trusted host component must first provision the `NanaBox.GuestFiles.<PROFILE_GUID>` class with its fixed VM/export/mode configuration. The adapter requires `RunAs=.` and the expected frontend executable, requests caller impersonation, and refuses elevated or built-in service identities. The CLI pins its own executable; an in-process caller can supply the installed helper path from trusted host configuration. That path must not come from guest metadata. An elevated management frontend must supply its authorized, unelevated user context; it must not decode guest file traffic as SYSTEM. Starting a launcher instance is not proof that its filesystem is ready.
 
-Provisioning, authorized runtime discovery, settings integration and server-root browsing are still separate work; these commands do not by themselves implement `\\vm$\`. See the [WinFsp Launch API](https://github.com/winfsp/winfsp/blob/master/inc/winfsp/launch.h) and [service architecture](https://github.com/winfsp/winfsp/blob/master/doc/WinFsp-Service-Architecture.asciidoc).
+Authorized runtime discovery, settings integration and server-root browsing remain separate work; these commands do not by themselves implement `\\vm$\`. See the [WinFsp Launch API](https://github.com/winfsp/winfsp/blob/master/inc/winfsp/launch.h) and [service architecture](https://github.com/winfsp/winfsp/blob/master/doc/WinFsp-Service-Architecture.asciidoc).
+
+### Trusted profile provisioning
+
+The internal administrator interface `--launcher-register PROFILE_GUID RUNTIME_GUID VM_ALIAS USER_SID [--read-write]` provisions a class through `FspLaunchRegSetRecord`. It pins this installed executable, the runtime GUID, the root export, access mode and UNC alias. Only the mount point is a Launcher substitution argument. Read-only is the default. The typed `GuestProfiles` API can authorize multiple individually selected Windows users. Each SID must resolve to an existing user account; unresolved SIDs, groups and built-in service identities are refused. These internal arguments are not a replacement for a user-facing VM/account picker or broker authorization.
+
+Registration requires an administrator-owned installation whose executable and ancestor directories cannot be replaced by an untrusted user. Reparse points and multiply linked helper files are refused. Registry records have protected administrator/SYSTEM write access, with read access for the selected principals. The registered `RunAs=.` asks the WinFsp Launcher to use the actual caller rather than SYSTEM. Existing classes are not overwritten: retire the old profile before provisioning a different runtime or access mode.
+
+`--launcher-retire PROFILE_GUID` first closes the class's user start gate, then queries the Launcher's inventory. If an instance is still running, retirement reports an error and leaves the profile disabled; stop its filesystem instances and retry. It does not stop the VM or delete guest files. Foreign registry records are refused. An interrupted or failed registration can leave an owned disabled record for administrative retirement. Registration and retirement still require real privileged integration tests before production use.
 
 ## Intended namespace and lifecycle
 
 An explicitly enabled host service exposes `\\vm$\`. It lists only running VMs that the current Windows user is authorized to access and has opted into filesystem access. `\\vm$\VMName\` represents the Linux root or a directory of accessible Windows drive letters. Stopping or replacing a runtime invalidates its connections and file handles. A display-name match is not sufficient to reconnect to a replacement VM.
 
 WinFSP supplies filesystem callbacks, UNC prefix registration and the filesystem driver. Windows network-provider enumeration must also be integrated for server-root browsing. See [WinFSP's API](https://github.com/winfsp/winfsp/blob/master/doc/WinFsp-API-winfsp.h.md), [NPOpenEnum](https://learn.microsoft.com/en-us/windows/win32/api/npapi/nf-npapi-npopenenum) and [NPEnumResource](https://learn.microsoft.com/en-us/windows/win32/api/npapi/nf-npapi-npenumresource).
+
+The existing WinFsp network provider is not a server-root inventory API: its [NPOpenEnum implementation](https://github.com/winfsp/winfsp/blob/master/src/dll/np.c) supports `RESOURCE_CONNECTED` and `RESOURCE_CONTEXT`, and rejects other scopes including `RESOURCE_GLOBALNET`. Its volume enumeration must not be treated as an authorization-filtered list of running VMs. NanaBox server-root browsing therefore still needs an authorized inventory and appropriate Windows namespace integration; mounting individual UNC aliases alone does not satisfy that requirement.
 
 ## Transport and trust boundaries
 

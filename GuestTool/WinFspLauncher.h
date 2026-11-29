@@ -152,6 +152,8 @@ namespace NanaBox::WinFsp
         }
     public:
         struct Instance {std::wstring Profile,Id;};
+        static std::wstring CanonicalId(std::wstring_view id){return Guid(id);}
+        static std::wstring ProfileClassName(std::wstring_view id){return Class(id);}
         // A decoder's primary process token must be unprivileged, even when
         // an elevated management process can impersonate its caller safely.
         static void RequireDecoderContext(){RequireCallerToken(true);}

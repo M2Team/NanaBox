@@ -14,6 +14,7 @@ ULONG ListError = 0;
 ULONG InfoError = 0;
 ULONG StartError = 0;
 ULONG StartCount = 0;
+ULONG SetRecordCount = 0;
 ULONG StartArgumentCount = 0;
 BOOLEAN StartHasSecret = TRUE;
 BOOLEAN StartAllowImpersonation = FALSE;
@@ -26,7 +27,7 @@ extern "C" __declspec(dllexport) void FakeReset()
 {
     ListData.clear(); InfoData.clear();
     ListStatus = InfoStatus = StartStatus = 0;
-    ListError = InfoError = StartError = StartCount = StartArgumentCount = 0;
+    ListError = InfoError = StartError = StartCount = StartArgumentCount = SetRecordCount = 0;
     StartHasSecret = TRUE; StartAllowImpersonation = FALSE;
     StartClass.clear(); StartId.clear(); StartArgument.clear();
 }
@@ -37,6 +38,7 @@ extern "C" __declspec(dllexport) void FakeSetInfo(const wchar_t* data, ULONG cou
 extern "C" __declspec(dllexport) void FakeSetStart(LONG status, ULONG error)
 { StartStatus = status; StartError = error; }
 extern "C" __declspec(dllexport) ULONG FakeGetStartCount() { return StartCount; }
+extern "C" __declspec(dllexport) ULONG FakeGetSetRecordCount() { return SetRecordCount; }
 extern "C" __declspec(dllexport) ULONG FakeGetStartArgumentCount() { return StartArgumentCount; }
 extern "C" __declspec(dllexport) BOOLEAN FakeGetStartHasSecret() { return StartHasSecret; }
 extern "C" __declspec(dllexport) BOOLEAN FakeGetStartAllowImpersonation() { return StartAllowImpersonation; }
@@ -77,3 +79,6 @@ extern "C" __declspec(dllexport) LONG FspLaunchGetNameList(PWSTR output, PULONG 
     *bytes = static_cast<ULONG>(ListData.size() * sizeof(wchar_t));
     return ListStatus;
 }
+
+extern "C" __declspec(dllexport) LONG FspLaunchRegSetRecord(PWSTR, const void*)
+{ ++SetRecordCount; return 0; }
