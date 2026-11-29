@@ -8,8 +8,11 @@ on:
       - 'NanaBox/KeyboardText*.h'
       - 'Tests/KeyboardTextTests.cpp'
       - 'Tests/Plan9ClientTests.cpp'
+      - 'Tests/InstallLinuxGuestTests.py'
+      - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/KeyboardGtkIntegration.py'
       - '.github/workflows/TestGuestTool.yml'
+      - '.gitattributes'
   pull_request:
     paths:
       - 'GuestTool/**'
@@ -17,8 +20,11 @@ on:
       - 'NanaBox/KeyboardText*.h'
       - 'Tests/KeyboardTextTests.cpp'
       - 'Tests/Plan9ClientTests.cpp'
+      - 'Tests/InstallLinuxGuestTests.py'
+      - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/KeyboardGtkIntegration.py'
       - '.github/workflows/TestGuestTool.yml'
+      - '.gitattributes'
   workflow_dispatch:
 
 jobs:

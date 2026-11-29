@@ -5,12 +5,26 @@ on:
     paths:
       - 'GuestTool/FilesystemServer/**'
       - 'GuestTool/BuildGuestFilesystemServer.ps1'
+      - 'GuestTool/*GuestFilesystem*'
+      - 'GuestTool/*WindowsGuest.ps1'
+      - 'GuestTool/*LinuxGuest.sh'
+      - 'GuestTool/RegisterHost.ps1'
+      - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
+      - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
+      - '.gitattributes'
   pull_request:
     paths:
       - 'GuestTool/FilesystemServer/**'
       - 'GuestTool/BuildGuestFilesystemServer.ps1'
+      - 'GuestTool/*GuestFilesystem*'
+      - 'GuestTool/*WindowsGuest.ps1'
+      - 'GuestTool/*LinuxGuest.sh'
+      - 'GuestTool/RegisterHost.ps1'
+      - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
+      - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
+      - '.gitattributes'
 permissions:
   contents: read
 jobs:
@@ -30,6 +44,17 @@ jobs:
       - name: Verify dependencies
         working-directory: GuestTool/FilesystemServer
         run: go mod verify
+      - name: Verify Windows guest installers without changing services
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./Tests/InstallWindowsGuestFilesystem.Tests.ps1
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Linux'
+        with:
+          python-version: '3.13'
+      - name: Verify Linux guest installers without changing services
+        if: runner.os == 'Linux'
+        run: python Tests/InstallLinuxGuestTests.py
       - name: Check code and rooted-filesystem behavior
         working-directory: GuestTool/FilesystemServer
         run: |
@@ -46,6 +71,8 @@ jobs:
           foreach ($os in @('linux','windows')) {
             foreach ($arch in @('amd64','arm64')) {
               ./GuestTool/BuildGuestFilesystemServer.ps1 -TargetOS $os -Architecture $arch -OutputDirectory (Join-Path $env:RUNNER_TEMP "guest-files/$os-$arch")
+              $installer = if ($os -eq 'windows') { 'InstallWindowsGuestFilesystem.ps1' } else { 'InstallLinuxGuestFilesystem.sh' }
+              Copy-Item (Join-Path 'GuestTool' $installer) (Join-Path $env:RUNNER_TEMP "guest-files/$os-$arch/$installer")
             }
           }
           Copy-Item GuestTool/FilesystemServer/licenses (Join-Path $env:RUNNER_TEMP 'guest-files/licenses') -Recurse

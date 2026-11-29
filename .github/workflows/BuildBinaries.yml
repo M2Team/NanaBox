@@ -114,6 +114,10 @@ jobs:
         name: NanaBox_GUI_Test_Diagnostics
         path: ${{ runner.temp }}/NanaBox-UI
         if-no-files-found: ignore
+    - uses: actions/setup-go@v7
+      with:
+        go-version: '1.27.4'
+        cache-dependency-path: GuestTool/FilesystemServer/go.sum
     - name: Build and test Windows GuestTool binaries
       shell: pwsh
       run: |
@@ -121,6 +125,10 @@ jobs:
         & .\GuestTool\nanabox-guest-tool.exe --unicode-input-ui-test
         if ($LASTEXITCODE -ne 0) { throw 'Windows Unicode input UI test failed.' }
         .\GuestTool\BuildWindowsGuestTool.ps1 -Architecture arm64 -OutputDirectory (Join-Path $PWD 'GuestTool\arm64')
+        .\GuestTool\BuildGuestFilesystemServer.ps1
+        .\GuestTool\BuildGuestFilesystemServer.ps1 -Architecture arm64 -OutputDirectory (Join-Path $PWD 'GuestTool\arm64')
+        .\GuestTool\BuildGuestFilesystemServer.ps1 -TargetOS linux
+        .\GuestTool\BuildGuestFilesystemServer.ps1 -TargetOS linux -Architecture arm64 -OutputDirectory (Join-Path $PWD 'GuestTool\linux-arm64')
     - name: Install WinFsp SDK and build Windows 9P clients
       shell: pwsh
       run: |
