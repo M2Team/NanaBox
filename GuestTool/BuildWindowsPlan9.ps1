@@ -27,7 +27,8 @@ try {
     $fuse = Join-Path $inc 'fuse'
     $src = Join-Path $PSScriptRoot 'WinFspPlan9.cpp'
     $exe = Join-Path $OutputDirectory 'nanabox-plan9-winfsp.exe'
-    $cmd = 'call "' + $vc + '" && cl /nologo /EHsc /std:c++17 /W4 /O2 /MT /I"' + $inc + '" /I"' + $fuse + '" "' + $src + '" /Fe:"' + $exe + '" /link "' + $library + '" delayimp.lib /DELAYLOAD:winfsp-' + $target + '.dll'
+    $cet = if ($Architecture -eq 'x64') { ' /CETCOMPAT' } else { '' }
+    $cmd = 'call "' + $vc + '" && cl /nologo /EHsc /std:c++17 /W4 /O2 /MT /GS /guard:cf /I"' + $inc + '" /I"' + $fuse + '" "' + $src + '" /Fe:"' + $exe + '" /link /GUARD:CF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800' + $cet + ' "' + $library + '" delayimp.lib /DELAYLOAD:winfsp-' + $target + '.dll'
     cmd /c $cmd
     if ($LASTEXITCODE -ne 0) { throw 'WinFsp 9P compilation failed.' }
 } finally { Pop-Location; Remove-Item -LiteralPath $temporary -Recurse -Force }

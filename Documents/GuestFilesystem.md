@@ -35,6 +35,8 @@ nanabox-plan9-winfsp --guest RUNTIME_GUID 27458 root Z: --volume-prefix VM_ALIAS
 
 This defaults to read-only. Add `--read-write` to request writes; the guest server must independently allow them. The runtime GUID must come from the authorized VM inventory. It must not come from guest metadata or a user-writable substitute for the runtime registry.
 
+Direct `--guest` access requires an unelevated user process and rejects SYSTEM and built-in service identities before loading WinFsp or opening the guest connection. Thread impersonation alone does not make an elevated decoder process safe. Legacy `--hvsocket` guest-to-host sharing and isolated `--test-loopback` tests retain their separate execution models.
+
 ## Windows guest service installation
 
 After installing the core GuestTool, run `GuestTool/InstallWindowsGuestFilesystem.ps1` as administrator **inside the guest**. Pass `-Executable` when the filesystem server binary is not next to the installer. The service uses Windows SCM automatic startup and restart recovery. Without `-ExportRoot`, it exports the guest drive roots; an explicit directory limits the export. Writes require the separate `-AllowWrite` switch and remain disabled by default.
@@ -48,6 +50,16 @@ The main `InstallWindowsGuest.ps1` also accepts `-EnableGuestFilesystem`, an opt
 On a guest with systemd, `InstallLinuxGuest.sh --enable-guest-filesystem` installs the packaged `nanabox-guest-files` executable and enables its service. `--allow-guest-filesystem-write` explicitly enables mutations. The standalone `InstallLinuxGuestFilesystem.sh` can update the component after core GuestTool installation and accepts `--executable` for a separately built binary. It exports the Linux root and uses parent-only vsock. The default service also receives a read-only filesystem view from systemd. Explicit write mode removes that read-only view but does not grant network-administration or mount capabilities.
 
 Installation checks root ownership, directory permissions and unit ownership before updating the component. Existing unrecognized units are refused. The guest uninstaller disables and removes the recognized service without deleting exported data. The systemd installer is not a DSM service installer; systems without systemd require their own supported service integration. Real guest service lifetime remains a separate validation gate.
+
+## Launcher control adapter
+
+The native frontend exposes `--launcher-list`, `--launcher-status PROFILE_GUID INSTANCE_GUID`, `--launcher-stop PROFILE_GUID INSTANCE_GUID`, and `--launcher-start PROFILE_GUID INSTANCE_GUID MOUNTPOINT`. These call the installed WinFsp Launch API; they do not implement another process supervisor or its pipe protocol. Listing filters the global launcher inventory to NanaBox filesystem profiles and checks query permission for each instance. Transport and malformed-response errors are reported rather than presented as a partial successful listing. Commands do not print registered command lines.
+
+Mount arguments reject quotes and line breaks, occupied drive letters and existing directories. Optional trailing directory separators are removed before calling the launcher so they cannot affect argument quoting on older runtimes.
+
+Start accepts a local drive or an absolute local mount directory and only one mount argument. The trusted host component must first provision the `NanaBox.GuestFiles.<PROFILE_GUID>` class with its fixed VM/export/mode configuration. The adapter requires `RunAs=.` and the expected frontend executable, requests caller impersonation, and refuses elevated or built-in service identities. The CLI pins its own executable; an in-process caller can supply the installed helper path from trusted host configuration. That path must not come from guest metadata. An elevated management frontend must supply its authorized, unelevated user context; it must not decode guest file traffic as SYSTEM. Starting a launcher instance is not proof that its filesystem is ready.
+
+Provisioning, authorized runtime discovery, settings integration and server-root browsing are still separate work; these commands do not by themselves implement `\\vm$\`. See the [WinFsp Launch API](https://github.com/winfsp/winfsp/blob/master/inc/winfsp/launch.h) and [service architecture](https://github.com/winfsp/winfsp/blob/master/doc/WinFsp-Service-Architecture.asciidoc).
 
 ## Intended namespace and lifecycle
 
@@ -66,6 +78,8 @@ Guest paths are resolved inside the guest. `os.Root` constrains operations to th
 Filename components that Windows cannot represent are escaped as `~HH` bytes. Literal `~` is escaped as well, and decoding rejects noncanonical aliases, separators and parent traversal. Directory snapshots and identity maps have resource limits. Long escaped names and platform-specific filename limits need additional compatibility coverage.
 
 Guest metadata, names and contents remain untrusted even when the transport identifies the VM. The host must not use them as host backing paths, commands, DLL names, security principals or alternate UNC targets. Guest symlinks must not become host reparse points. The filesystem worker must not inherit unnecessary VM-management privileges. Host broker IPC must authorize the Windows caller before resolving a runtime or launching a mount; a claimed SID in a command line is not an authorization mechanism.
+
+The Windows frontend build enables stack-cookie checks, Control Flow Guard, ASLR and DEP, restricts implicit dependency loading to System32, and marks x64 binaries CET-compatible. Actual CET enforcement depends on the host hardware and OS. These compiler and loader protections supplement process privilege separation; they do not establish a VM security boundary on their own.
 
 ## Validation
 

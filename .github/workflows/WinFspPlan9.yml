@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'GuestTool/Plan9Client.h'
+      - 'GuestTool/WinFspLauncher.h'
       - 'GuestTool/FilesystemServer/**'
       - 'GuestTool/BuildGuestFilesystemServer.ps1'
       - 'Tests/GuestFilesystemIntegration.py'
@@ -14,10 +15,14 @@ on:
       - 'GuestTool/BuildWindowsPlan9.ps1'
       - 'Tests/InstallWinFspSdk.ps1'
       - 'Tests/WinFspPlan9Integration.py'
+      - 'Tests/WinFspLauncherTests.cpp'
+      - 'Tests/WinFspLauncherFake.cpp'
+      - 'Tests/WinFspLauncherTests.ps1'
       - '.github/workflows/WinFspPlan9.yml'
   pull_request:
     paths:
       - 'GuestTool/Plan9Client.h'
+      - 'GuestTool/WinFspLauncher.h'
       - 'GuestTool/FilesystemServer/**'
       - 'GuestTool/BuildGuestFilesystemServer.ps1'
       - 'Tests/GuestFilesystemIntegration.py'
@@ -29,6 +34,9 @@ on:
       - 'GuestTool/BuildWindowsPlan9.ps1'
       - 'Tests/InstallWinFspSdk.ps1'
       - 'Tests/WinFspPlan9Integration.py'
+      - 'Tests/WinFspLauncherTests.cpp'
+      - 'Tests/WinFspLauncherFake.cpp'
+      - 'Tests/WinFspLauncherTests.ps1'
       - '.github/workflows/WinFspPlan9.yml'
   workflow_dispatch:
 jobs:
@@ -44,6 +52,9 @@ jobs:
         with:
           go-version: '1.27.4'
           cache-dependency-path: GuestTool/FilesystemServer/go.sum
+      - name: Test WinFsp launcher adapter without installing WinFsp
+        shell: pwsh
+        run: .\Tests\WinFspLauncherTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'WinFspLauncherTests')
       - name: Install pinned WinFsp SDK
         shell: pwsh
         run: .\Tests\InstallWinFspSdk.ps1
@@ -69,6 +80,7 @@ jobs:
             GuestTool/FilesystemServer/licenses/
             GuestTool/arm64/nanabox-plan9-winfsp.exe
             GuestTool/Plan9Client.h
+            GuestTool/WinFspLauncher.h
             GuestTool/WindowsPlan9Mounts.h
             GuestTool/WinFspPlan9.cpp
             GuestTool/BuildWindowsPlan9.ps1

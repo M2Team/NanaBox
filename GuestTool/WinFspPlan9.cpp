@@ -25,6 +25,7 @@ typedef NTSTATUS* PNTSTATUS;
 #include <thread>
 #include "Plan9Client.h"
 #include "WddmMapping.h"
+#include "WinFspLauncher.h"
 
 #pragma comment(lib,"ws2_32.lib")
 #pragma comment(lib,"advapi32.lib")
@@ -51,6 +52,19 @@ namespace
         if(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),result.data(),n,nullptr,nullptr)!=n)
             throw RemoteError(22);
         return result;
+    }
+    HMODULE LoadWinFsp()
+    {
+        if(!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_APPLICATION_DIR))
+            throw ProtocolError("Cannot configure safe WinFsp DLL loading");
+        if(FspLoad(nullptr)<0)throw ProtocolError("Install WinFsp before using the filesystem client");
+#if defined(_M_ARM64)
+        auto module=GetModuleHandleW(L"winfsp-a64.dll");
+#else
+        auto module=GetModuleHandleW(L"winfsp-x64.dll");
+#endif
+        if(!module)throw ProtocolError("Cannot locate the loaded WinFsp module");
+        return module;
     }
     std::string CallerFileSecurity(bool readOnly)
     {
@@ -569,7 +583,23 @@ int wmain(int argc,wchar_t** argv)
         {
             std::cout<<"Usage: nanabox-plan9-winfsp --hvsocket PORT SHARE MOUNTPOINT [--read-only] [--all-users] [--stop-event NAME --busy-event NAME]\n"
                 <<"       nanabox-plan9-winfsp --guest RUNTIME_GUID PORT SHARE MOUNTPOINT [--read-write] [--volume-prefix VM_ALIAS]\n"
+                <<"       nanabox-plan9-winfsp --launcher-list\n"
+                <<"       nanabox-plan9-winfsp --launcher-status|--launcher-stop PROFILE_GUID INSTANCE_GUID\n"
+                <<"       nanabox-plan9-winfsp --launcher-start PROFILE_GUID INSTANCE_GUID MOUNTPOINT\n"
                 <<"       Add --trace-protocol for bounded header-only diagnostic output.\n";
+            return 0;
+        }
+        if(argc>=2&&std::wstring_view(argv[1]).substr(0,11)==L"--launcher-")
+        {
+            auto command=std::wstring_view(argv[1]);
+            bool list=command==L"--launcher-list",status=command==L"--launcher-status",stop=command==L"--launcher-stop",start=command==L"--launcher-start";
+            if((!list&&!status&&!stop&&!start)||(list&&argc!=2)||((status||stop)&&argc!=4)||(start&&argc!=5))
+                throw ProtocolError("Invalid launcher command arguments (see --help)");
+            NanaBox::WinFsp::Launcher launcher(LoadWinFsp());
+            if(list)for(auto const& item:launcher.List())std::cout<<Utf8(item.Profile)<<' '<<Utf8(item.Id)<<'\n';
+            else if(status)std::cout<<(launcher.Running(argv[2],argv[3])?"Running\n":"Stopped\n");
+            else if(stop)launcher.Stop(argv[2],argv[3]);
+            else launcher.Start(argv[2],argv[3],argv[4]);
             return 0;
         }
         if(argc<5)throw ProtocolError("Specify transport, port, share and mountpoint (see --help)");
@@ -626,11 +656,10 @@ int wmain(int argc,wchar_t** argv)
             else throw ProtocolError("Unknown 9P option");
         }
         if(stopEvent.empty()!=busyEvent.empty())throw ProtocolError("Both mount control events are required");
+        if(guest)NanaBox::WinFsp::Launcher::RequireDecoderContext();
         // Resolve only the registered WinFsp installation, without searching the
         // working directory for DLLs in a privileged guest service process.
-        if(!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_APPLICATION_DIR))
-            throw ProtocolError("Cannot configure safe WinFsp DLL loading");
-        if(FspLoad(nullptr)<0)throw ProtocolError("Install WinFsp before mounting a 9P share");
+        (void)LoadWinFsp();
         Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr,trace);
         ctx.Wire.Stage("attach");
         ctx.P9.Connect(share);
