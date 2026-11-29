@@ -7,6 +7,8 @@ dns=0
 loopback=0
 bind=0
 plan9=1
+filesystem=0
+filesystem_write=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --enable-file-exchange) exchange=1 ;;
@@ -16,11 +18,29 @@ while [ "$#" -gt 0 ]; do
         --enable-bind-coordination) bind=1 ;;
         --disable-plan9) plan9=0 ;;
         --enable-plan9) plan9=1 ;;
+        --enable-guest-filesystem) filesystem=1 ;;
+        --allow-guest-filesystem-write) filesystem_write=1 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
 done
 source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ "$filesystem_write" -eq 1 ] && [ "$filesystem" -ne 1 ]; then
+    echo '--allow-guest-filesystem-write requires --enable-guest-filesystem.' >&2; exit 2
+fi
+if [ "$filesystem" -eq 1 ]; then
+    filesystem_binary="$source_dir/nanabox-guest-files"
+    case "$(uname -m)" in
+        aarch64|arm64)
+            if [ -f "$source_dir/linux-arm64/nanabox-guest-files" ]; then
+                filesystem_binary="$source_dir/linux-arm64/nanabox-guest-files"
+            fi ;;
+    esac
+    [ -f "$source_dir/InstallLinuxGuestFilesystem.sh" ] && [ ! -L "$source_dir/InstallLinuxGuestFilesystem.sh" ] &&
+    [ -f "$filesystem_binary" ] && [ ! -L "$filesystem_binary" ] || {
+        echo 'The guest filesystem server and installer must be packaged together.' >&2; exit 1;
+    }
+fi
 for path in /opt/nanabox-gns /var/lib/nanabox-gns /var/lib/nanabox-gns/exchange /etc/systemd/system/nanabox-gns.service.d /etc/systemd/system/nanabox-guest-tool.service.d; do
     if [ -L "$path" ]; then echo "Unsafe symbolic link: $path" >&2; exit 1; fi
 done
@@ -166,4 +186,11 @@ if [ "$dns" -eq 1 ]; then
 elif [ -f "$resolver_file" ]; then
     rm -f "$resolver_file"
     systemctl restart systemd-resolved.service
+fi
+if [ "$filesystem" -eq 1 ]; then
+    if [ "$filesystem_write" -eq 1 ]; then
+        sh "$source_dir/InstallLinuxGuestFilesystem.sh" --executable "$filesystem_binary" --allow-write
+    else
+        sh "$source_dir/InstallLinuxGuestFilesystem.sh" --executable "$filesystem_binary"
+    fi
 fi

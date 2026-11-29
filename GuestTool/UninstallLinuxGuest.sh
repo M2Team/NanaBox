@@ -1,6 +1,27 @@
 #!/bin/sh
 set -eu
 if [ "$(id -u)" -ne 0 ]; then echo 'Run as root.' >&2; exit 1; fi
+filesystem_unit=/etc/systemd/system/nanabox-guest-files.service
+if systemctl cat nanabox-guest-files.service >/dev/null 2>&1; then
+    for filesystem_directory in / /etc /etc/systemd /etc/systemd/system /opt /opt/nanabox-gns; do
+        if [ -L "$filesystem_directory" ] || [ ! -d "$filesystem_directory" ] ||
+            [ "$(stat -c %u -- "$filesystem_directory")" != 0 ]; then
+            echo 'Unsafe guest filesystem installation directory.' >&2; exit 1
+        fi
+        filesystem_mode=$(stat -c %a -- "$filesystem_directory")
+        [ $((0$filesystem_mode & 0022)) -eq 0 ] || {
+            echo 'The guest filesystem installation directory permits untrusted writes.' >&2; exit 1;
+        }
+    done
+    if [ -L "$filesystem_unit" ] || [ ! -f "$filesystem_unit" ] ||
+        ! grep -Fxq '# Managed by NanaBox Guest Filesystem' "$filesystem_unit"; then
+        echo 'Refusing to remove an unrecognized guest filesystem service.' >&2; exit 1
+    fi
+    fragment=$(systemctl show --property=FragmentPath --value nanabox-guest-files.service)
+    [ "$fragment" = "$filesystem_unit" ] || { echo 'Foreign guest filesystem service unit.' >&2; exit 1; }
+    systemctl disable --now nanabox-guest-files.service
+    rm -f -- "$filesystem_unit" /opt/nanabox-gns/nanabox-guest-files
+fi
 if systemctl cat nanabox-gns.service >/dev/null 2>&1; then
     systemctl disable --now nanabox-gns.service
 fi

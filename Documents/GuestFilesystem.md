@@ -35,6 +35,20 @@ nanabox-plan9-winfsp --guest RUNTIME_GUID 27458 root Z: --volume-prefix VM_ALIAS
 
 This defaults to read-only. Add `--read-write` to request writes; the guest server must independently allow them. The runtime GUID must come from the authorized VM inventory. It must not come from guest metadata or a user-writable substitute for the runtime registry.
 
+## Windows guest service installation
+
+After installing the core GuestTool, run `GuestTool/InstallWindowsGuestFilesystem.ps1` as administrator **inside the guest**. Pass `-Executable` when the filesystem server binary is not next to the installer. The service uses Windows SCM automatic startup and restart recovery. Without `-ExportRoot`, it exports the guest drive roots; an explicit directory limits the export. Writes require the separate `-AllowWrite` switch and remain disabled by default.
+
+The installer refuses an existing service registered to a different executable, untrusted writable installation directories and reparse-point destinations. It stages the binary in the protected installation directory and replaces the destination directory entry, rather than writing through an existing hard link. Installation failures report an error; automatic rollback of a service update is not provided. Real SCM lifetime still requires a Windows guest integration test. Do not run the guest installer on the virtualization host.
+
+The main `InstallWindowsGuest.ps1` also accepts `-EnableGuestFilesystem`, an optional `-FilesystemExecutable`, and the separate `-AllowGuestFilesystemWrite` switch. Without the enable switch it does not install this component. The guest uninstaller removes the recognized filesystem service before removing the core GuestTool. Exported guest data is not deleted.
+
+## Linux guest service installation
+
+On a guest with systemd, `InstallLinuxGuest.sh --enable-guest-filesystem` installs the packaged `nanabox-guest-files` executable and enables its service. `--allow-guest-filesystem-write` explicitly enables mutations. The standalone `InstallLinuxGuestFilesystem.sh` can update the component after core GuestTool installation and accepts `--executable` for a separately built binary. It exports the Linux root and uses parent-only vsock. The default service also receives a read-only filesystem view from systemd. Explicit write mode removes that read-only view but does not grant network-administration or mount capabilities.
+
+Installation checks root ownership, directory permissions and unit ownership before updating the component. Existing unrecognized units are refused. The guest uninstaller disables and removes the recognized service without deleting exported data. The systemd installer is not a DSM service installer; systems without systemd require their own supported service integration. Real guest service lifetime remains a separate validation gate.
+
 ## Intended namespace and lifecycle
 
 An explicitly enabled host service exposes `\\vm$\`. It lists only running VMs that the current Windows user is authorized to access and has opted into filesystem access. `\\vm$\VMName\` represents the Linux root or a directory of accessible Windows drive letters. Stopping or replacing a runtime invalidates its connections and file handles. A display-name match is not sufficient to reconnect to a replacement VM.
@@ -52,5 +66,7 @@ Filename components that Windows cannot represent are escaped as `~HH` bytes. Li
 Guest metadata, names and contents remain untrusted even when the transport identifies the VM. The host must not use them as host backing paths, commands, DLL names, security principals or alternate UNC targets. Guest symlinks must not become host reparse points. The filesystem worker must not inherit unnecessary VM-management privileges. Host broker IPC must authorize the Windows caller before resolving a runtime or launching a mount; a claimed SID in a command line is not an authorization mechanism.
 
 ## Validation
+
+For transport diagnosis, `--trace-protocol` prints initialization stages and at most 10,000 request/response header records (message type, tag and frame length). It does not print guest names, paths or payloads and is disabled by default. The frontend's `--busy-event` reports a refused stop while file handles remain open; it is not a mount-readiness event. Integration tests must probe a known synthetic file with an independent timeout instead of waiting on the busy event.
 
 Keep protocol, rooted-filesystem, native WinFSP, per-user authorization, VM identity/lifecycle and real guest transport tests separate. Test readonly enforcement at both ends, path aliases and traversal, directory continuation, random I/O and hashes, rename/delete, disconnect/unmount, cross-session handles and runtime replacement. Store machine-specific logs outside the repository. A loopback server test does not establish Hyper-V socket or guest-service behavior.

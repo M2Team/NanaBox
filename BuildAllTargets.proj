@@ -64,12 +64,19 @@
       <GuestToolsFiles Include="$(MSBuildThisFileDirectory)GuestTool\Cirno.zip" Condition="Exists('$(MSBuildThisFileDirectory)GuestTool\Cirno.zip')" />
       <GuestToolsFiles Include="$(MSBuildThisFileDirectory)GuestTool\nanabox-plan9" Condition="Exists('$(MSBuildThisFileDirectory)GuestTool\nanabox-plan9')" />
       <GuestToolsFiles Include="$(MSBuildThisFileDirectory)GuestTool\nanabox-guest-tool" Condition="Exists('$(MSBuildThisFileDirectory)GuestTool\nanabox-guest-tool')" />
+      <GuestToolsFiles Include="$(MSBuildThisFileDirectory)GuestTool\nanabox-guest-files" Condition="Exists('$(MSBuildThisFileDirectory)GuestTool\nanabox-guest-files')" />
     </ItemGroup>
     <Copy SourceFiles="@(GuestToolsFiles)" DestinationFolder="$(OutputBinariesPath)GuestTools" />
     <ItemGroup>
       <GuestToolsArm64Files Include="$(MSBuildThisFileDirectory)GuestTool\arm64\*.exe" />
     </ItemGroup>
     <Copy SourceFiles="@(GuestToolsArm64Files)" DestinationFolder="$(OutputBinariesPath)GuestTools\arm64" Condition="'@(GuestToolsArm64Files)' != ''" />
+    <ItemGroup>
+      <GuestToolsFilesystemLicenses Include="$(MSBuildThisFileDirectory)GuestTool\FilesystemServer\licenses\**\*" />
+      <GuestToolsFilesystemLinuxArm64 Include="$(MSBuildThisFileDirectory)GuestTool\linux-arm64\nanabox-guest-files" Condition="Exists('$(MSBuildThisFileDirectory)GuestTool\linux-arm64\nanabox-guest-files')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(GuestToolsFilesystemLicenses)" DestinationFiles="@(GuestToolsFilesystemLicenses->'$(OutputBinariesPath)GuestTools\FilesystemServer\licenses\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(GuestToolsFilesystemLinuxArm64)" DestinationFolder="$(OutputBinariesPath)GuestTools\linux-arm64" Condition="'@(GuestToolsFilesystemLinuxArm64)' != ''" />
 
     <Copy SourceFiles="$(MSBuildThisFileDirectory)License.md" DestinationFiles="$(OutputSymbolsPath)License.txt" />
     <Copy SourceFiles="$(InputBinariesPath)arm64\NanaBox.pdb" DestinationFiles="$(OutputSymbolsPath)arm64\NanaBox.pdb" />

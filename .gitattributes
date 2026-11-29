@@ -1,0 +1,6 @@
+# Guest Linux scripts must remain executable shell text in Windows-built bundles.
+*.sh text eol=lf
+*.service text eol=lf
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf

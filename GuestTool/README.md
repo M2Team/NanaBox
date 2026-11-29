@@ -26,6 +26,8 @@ The native services run as SYSTEM. Enable DNS tunneling with `-EnableDnsTunnel`.
 
 ## Guest tools
 
+Guest filesystem access is an additional opt-in component, separate from file exchange. Install the packaged filesystem server with `InstallWindowsGuest.ps1 -EnableGuestFilesystem` or `sh InstallLinuxGuest.sh --enable-guest-filesystem`. Both default to read-only access. Explicit writes require `-AllowGuestFilesystemWrite` or `--allow-guest-filesystem-write`. Service installation alone does not authorize a host user or complete automatic `\\vm$\` browsing; see [Guest filesystem access](../Documents/GuestFilesystem.md) for the current integration and validation status.
+
 In the VM settings, open Guest tools while the virtual machine is running. Heartbeat checks whether the installed agent responds. System information reports the guest OS, architecture, logical CPU count, UTC time, agent uptime and supported query capabilities. Network diagnostics reports the actual guest network configuration. The agent works over Hyper-V sockets independently of the VM network mode.
 
 From the Windows host, using the GuestTool executable:
