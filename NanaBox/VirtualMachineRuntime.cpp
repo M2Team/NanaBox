@@ -453,7 +453,10 @@ void NanaBox::VirtualMachineRuntime::SetNetworkAdapterConnected(size_t Index, bo
     if (Expected != this->m_PersistedConfigurationContent)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),
             L"Reload pending configuration changes before changing the network connection.");
-    bool OwnPause = Current.PortSettings.Configured && !this->m_VirtualMachinePaused;
+    // Removing an adapter cannot expose an unconfigured port. HCS rejects
+    // device modification while paused on some hosts, so do not pause merely
+    // to disconnect an already configured adapter.
+    bool OwnPause = Connected && Current.PortSettings.Configured && !this->m_VirtualMachinePaused;
     if (OwnPause) this->SetPaused(true);
     bool Finished = false;
     auto Resume = [&]() { if (OwnPause && this->m_UnverifiedNetworkAdapters.empty()) this->SetPaused(false); };
@@ -507,6 +510,15 @@ void NanaBox::VirtualMachineRuntime::SetNetworkAdapterConnected(size_t Index, bo
             }
             else
             {
+                if (Current.PortSettings.Configured && !this->m_VirtualMachinePaused)
+                {
+                    // Persistence failed after a successful disconnect. A live
+                    // rollback would expose the port before policies are applied.
+                    // Keep the safe observed state and report the original error.
+                    Current.Connected = false;
+                    throw winrt::hresult_error(E_FAIL,
+                        L"The adapter remains disconnected because restoring its port policies safely requires a stopped guest.");
+                }
                 auto Restored = Current;
                 try { this->AttachNetworkAdapter(Restored); }
                 catch (...) { Current = Restored; throw; }

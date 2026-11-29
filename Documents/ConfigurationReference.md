@@ -1310,13 +1310,21 @@ preferences do not establish that offload hardware is active.
 The runtime verifies endpoint ownership and its generated port identity before
 applying policies. It resolves all required feature properties first, reads back
 applied values, and attempts reverse-order rollback on failure. Initial policies
-are applied before guest CPUs start. During live adapter changes the runtime
-pauses the guest while attaching and configuring the port. If policy setup and
-adapter detachment both fail, it retains the observed attachment and blocks
-resume until the unsafe adapter is disconnected or repaired.
+are applied before guest CPUs start. A live disconnect removes the adapter
+without pausing the guest. If saving the disconnected configuration fails, an
+adapter with explicit port policies stays disconnected: reconnecting it live
+before restoring those policies would expose an unconfigured port. The error
+reports that the saved configuration was not updated, so the saved connection
+state and current runtime state can differ until corrected.
+
+The attach/configure path pauses the guest. If policy setup and adapter
+detachment both fail, it retains the observed attachment and blocks resume until
+the unsafe adapter is disconnected or repaired.
 
 Validation boundary: startup application and readback of all four port feature
-classes have been verified in an isolated HCS system. Live disconnect/reconnect
-with explicit port settings is still under validation: a Windows 10 HCS test
-rejected adapter modification while the system was paused. Successful startup
-configuration does not establish support for live policy changes.
+classes, live disconnect, and the failed-save behavior have been verified in
+isolated HCS systems. Live reconnect with explicit port settings remains under
+validation: a Windows 10 HCS test rejected adapter modification while the system
+was paused. The failed reconnect left the port detached and the guest running.
+Successful startup configuration does not establish support for live policy
+changes or live reconnect on other hosts.
