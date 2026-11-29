@@ -36,7 +36,8 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
 
     {
         NanaBox::HcsSystem Existing;
-        HRESULT Status = ::HcsOpenComputeSystem(HcsVmId.c_str(), GENERIC_READ, Existing.put());
+        // HCS reserves requestedAccess for GENERIC_ALL, including existence checks.
+        HRESULT Status = ::HcsOpenComputeSystem(HcsVmId.c_str(), GENERIC_ALL, Existing.put());
         if (SUCCEEDED(Status)) winrt::throw_hresult(HCS_E_SYSTEM_ALREADY_EXISTS);
         if (Status != HCS_E_SYSTEM_NOT_FOUND) winrt::check_hresult(Status);
     }
