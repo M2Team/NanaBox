@@ -94,6 +94,10 @@ func run(ctx context.Context, root string, allRoots, writable bool, testTCP stri
 	}
 	if testTCP != "" {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"Address": listener.Addr().String(), "ReadOnly": !writable, "Protocol": "9P2000.L"})
+	} else {
+		// Emit readiness only after binding succeeds, without logging guest
+		// root paths, filenames or credentials. A forked PID is not readiness.
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"GuestFilesystem": "Ready", "Port": filesystemPort, "ReadOnly": !writable, "Protocol": "9P2000.L"})
 	}
 	server := p9.NewServer(makeAttacher(roots))
 	defer func() {

@@ -1,12 +1,12 @@
 ﻿# Guest filesystem access
 
-Guest filesystem access is under development. The active implementation reuses the existing WinFSP/FUSE frontend (`GuestTool/WinFspPlan9.cpp`), the existing binary 9P2000.L client (`GuestTool/Plan9Client.h`), and the `hugelgupf/p9` server library. Guest file operations use Go's `os.Root` API. It does not implement a new filesystem driver or a new wire protocol. The earlier NBFS protocol helpers are an unused prototype and are not connected to the guest service.
+Guest filesystem access is under development. The active implementation reuses the existing WinFSP/FUSE frontend (`GuestTool/WinFspPlan9.cpp`), the existing binary 9P2000.L client (`GuestTool/Plan9Client.h`), and the `hugelgupf/p9` server library. Guest file operations use Go's `os.Root` API. It does not implement a new filesystem driver or a new wire protocol.
 
 ## Current state
 
 The Windows frontend can connect to a specific VM runtime GUID using `--guest`, or to a private loopback server for tests. It can expose a per-VM UNC prefix using WinFSP's `VolumePrefix` support. The foreground guest-server executable supports an explicitly selected export directory, or Linux root / Windows drive roots. Read-only access is the default on both sides. Explicit write permission is required independently on the host frontend and guest server.
 
-Per-share UNC alias access has been tested with a private in-memory 9P server. Native backing-file integration, the real guest transport, host service registration, per-user authorization, automatic runtime lifecycle, Windows network-provider root enumeration, and settings UI have separate validation gates. They are not proved by a successful per-share UNC mount. In particular, browsing `\\vm$\` is not implemented yet.
+Per-share UNC alias access has been tested with both a private in-memory 9P server and the native guest server exporting private temporary backing files over loopback. Readonly enforcement, file I/O and hashes, directory and file mutations, disconnect/remount, and caller-SID ACLs have separate passing tests. The real guest transport, host service registration, per-user authorization, automatic runtime lifecycle, Windows network-provider root enumeration, and settings UI have separate validation gates. They are not proved by a successful per-share UNC mount. In particular, browsing `\\vm$\` is not implemented yet.
 
 Existing GuestTool file exchange and guest-side mounts of host shares remain separate features. Installing GuestTool alone must not enable root filesystem export.
 
