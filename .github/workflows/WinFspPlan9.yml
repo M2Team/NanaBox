@@ -3,6 +3,9 @@ on:
   push:
     paths:
       - 'GuestTool/Plan9Client.h'
+      - 'GuestTool/FilesystemServer/**'
+      - 'GuestTool/BuildGuestFilesystemServer.ps1'
+      - 'Tests/GuestFilesystemIntegration.py'
       - 'GuestTool/WindowsPlan9Mounts.h'
       - 'GuestTool/WddmGuest.cpp'
       - 'GuestTool/BuildWindowsGuestTool.ps1'
@@ -15,6 +18,9 @@ on:
   pull_request:
     paths:
       - 'GuestTool/Plan9Client.h'
+      - 'GuestTool/FilesystemServer/**'
+      - 'GuestTool/BuildGuestFilesystemServer.ps1'
+      - 'Tests/GuestFilesystemIntegration.py'
       - 'GuestTool/WindowsPlan9Mounts.h'
       - 'GuestTool/WddmGuest.cpp'
       - 'GuestTool/BuildWindowsGuestTool.ps1'
@@ -34,6 +40,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: GuestTool/FilesystemServer/go.sum
       - name: Install pinned WinFsp SDK
         shell: pwsh
         run: .\Tests\InstallWinFspSdk.ps1
@@ -42,7 +52,10 @@ jobs:
         run: |
           .\GuestTool\BuildWindowsPlan9.ps1
           .\GuestTool\BuildWindowsGuestTool.ps1
+          .\GuestTool\BuildGuestFilesystemServer.ps1
           python Tests/WinFspPlan9Integration.py GuestTool/nanabox-plan9-winfsp.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python Tests/GuestFilesystemIntegration.py GuestTool/nanabox-guest-files.exe GuestTool/nanabox-plan9-winfsp.exe --output-directory "$env:RUNNER_TEMP/NanaBox-GuestFilesystem-Integration"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python Tests/WindowsPlan9ManagerIntegration.py GuestTool/nanabox-gpu.exe GuestTool/nanabox-plan9-winfsp.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -52,6 +65,8 @@ jobs:
           name: NanaBox-WinFsp-Plan9
           path: |
             GuestTool/nanabox-plan9-winfsp.exe
+            GuestTool/nanabox-guest-files.exe
+            GuestTool/FilesystemServer/licenses/
             GuestTool/arm64/nanabox-plan9-winfsp.exe
             GuestTool/Plan9Client.h
             GuestTool/WindowsPlan9Mounts.h

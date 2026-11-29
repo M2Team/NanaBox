@@ -1,0 +1,57 @@
+name: Guest filesystem server
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'GuestTool/FilesystemServer/**'
+      - 'GuestTool/BuildGuestFilesystemServer.ps1'
+      - '.github/workflows/GuestFilesystem.yml'
+  pull_request:
+    paths:
+      - 'GuestTool/FilesystemServer/**'
+      - 'GuestTool/BuildGuestFilesystemServer.ps1'
+      - '.github/workflows/GuestFilesystem.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: GuestTool/FilesystemServer/go.sum
+      - name: Verify dependencies
+        working-directory: GuestTool/FilesystemServer
+        run: go mod verify
+      - name: Check code and rooted-filesystem behavior
+        working-directory: GuestTool/FilesystemServer
+        run: |
+          go vet ./...
+          go test -count=1 -v ./...
+      - name: Check concurrent filesystem access
+        if: runner.os == 'Linux'
+        working-directory: GuestTool/FilesystemServer
+        run: go test -race -count=1 ./...
+      - name: Build guest executables
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          foreach ($os in @('linux','windows')) {
+            foreach ($arch in @('amd64','arm64')) {
+              ./GuestTool/BuildGuestFilesystemServer.ps1 -TargetOS $os -Architecture $arch -OutputDirectory (Join-Path $env:RUNNER_TEMP "guest-files/$os-$arch")
+            }
+          }
+          Copy-Item GuestTool/FilesystemServer/licenses (Join-Path $env:RUNNER_TEMP 'guest-files/licenses') -Recurse
+          Copy-Item GuestTool/FilesystemServer/README.md (Join-Path $env:RUNNER_TEMP 'guest-files/README.md')
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: NanaBox-Guest-Filesystem
+          path: ${{ runner.temp }}/guest-files
