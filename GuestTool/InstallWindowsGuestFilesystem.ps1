@@ -111,9 +111,14 @@ try {
     if (-not [NanaBox.GuestFilesystem.Setup.Native]::MoveFileEx($staged, $target, 9)) {
         throw [ComponentModel.Win32Exception]::new([Runtime.InteropServices.Marshal]::GetLastWin32Error())
     }
-    if ($service) { & sc.exe config $serviceName binPath= $image start= auto }
-    else { & sc.exe create $serviceName binPath= $image start= auto DisplayName= 'NanaBox Guest Filesystem' }
-    if ($LASTEXITCODE -ne 0) { throw 'Guest filesystem service registration failed.' }
+    # Pass the image as a structured string, avoiding legacy PowerShell native
+    # argument escaping changing the quoted executable path on Windows 5.1.
+    if ($service) {
+        $changed = Invoke-CimMethod -InputObject $registration -MethodName Change -Arguments @{ PathName = $image; StartMode = 'Automatic' } -ErrorAction Stop
+        if (-not $changed -or $changed.ReturnValue -ne 0) { throw 'Guest filesystem service update failed.' }
+    } else {
+        New-Service -Name $serviceName -BinaryPathName $image -StartupType Automatic -DisplayName 'NanaBox Guest Filesystem' -ErrorAction Stop | Out-Null
+    }
     & sc.exe failure $serviceName reset= 86400 actions= restart/5000/restart/10000/restart/30000
     if ($LASTEXITCODE -ne 0) { throw 'Guest filesystem recovery configuration failed.' }
     Start-Service -Name $serviceName

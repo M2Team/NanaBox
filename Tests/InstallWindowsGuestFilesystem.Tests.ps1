@@ -64,6 +64,18 @@ function global:Set-Acl {
         Sddl = $AclObject.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::All)
     }
 }
+function global:New-Service {
+    param([string]$Name, [string]$BinaryPathName, [string]$StartupType, [string]$DisplayName, [string]$ErrorAction)
+    $global:HarnessNewServiceCall = [pscustomobject]@{ Name=$Name; BinaryPathName=$BinaryPathName; StartupType=$StartupType; DisplayName=$DisplayName }
+    if (-not $global:HarnessServiceStatuses) { $global:HarnessServiceStatuses = @{} }
+    $global:HarnessServiceStatuses[$Name] = 'Stopped'
+}
+function global:Invoke-CimMethod {
+    param($InputObject, [string]$MethodName, [hashtable]$Arguments, [string]$ErrorAction)
+    $global:HarnessCimChangeCall = [pscustomobject]@{ MethodName=$MethodName; Arguments=$Arguments }
+    if ($null -eq $global:HarnessCimReturnValue) { return $null }
+    return [pscustomobject]@{ ReturnValue=[int]$global:HarnessCimReturnValue }
+}
 function global:Stop-Service {
     param([string]$Name)
     $global:HarnessStops++
@@ -93,6 +105,9 @@ function Reset-InstallHarness {
     $global:HarnessFilesStatus = 'Stopped'
     $global:HarnessServiceStatuses = @{ NanaBoxGuestTool = 'Running' }
     $global:HarnessCimPath = $null
+    $global:HarnessCimReturnValue = 0
+    $global:HarnessCimChangeCall = $null
+    $global:HarnessNewServiceCall = $null
     $global:HarnessOwner = 'S-1-5-18'
     $global:HarnessRules = @()
     $global:HarnessReparsePaths = @()
@@ -139,8 +154,8 @@ try {
     # Default registration is read-only and does not enable write access.
     Reset-InstallHarness
     & $copy -Executable $global:HarnessSource
-    $defaultCall = @($global:HarnessScCalls | Where-Object { $_[0] -eq 'create' } | Select-Object -First 1)[0]
-    if (-not $defaultCall -or ($defaultCall -join ' ') -notmatch '-all-roots' -or ($defaultCall -join ' ') -match '-allow-write') {
+    $defaultImage = [string]$global:HarnessNewServiceCall.BinaryPathName
+    if (-not $global:HarnessNewServiceCall -or $defaultImage -notmatch '-all-roots' -or $defaultImage -match '-allow-write') {
         throw 'Default service image is not all-roots read-only.'
     }
     if ($global:HarnessSetAcl.Count -ne 1 -or
@@ -153,10 +168,32 @@ try {
     $exportRoot = Join-Path $validation 'export root with spaces'
     New-Item -ItemType Directory -Path $exportRoot | Out-Null
     & $copy -Executable $global:HarnessSource -ExportRoot $exportRoot -AllowWrite
-    $writeCall = @($global:HarnessScCalls | Where-Object { $_[0] -eq 'create' } | Select-Object -First 1)[0]
-    $writeImage = [string]$writeCall[[Array]::IndexOf($writeCall, 'binPath=') + 1]
+    $writeImage = [string]$global:HarnessNewServiceCall.BinaryPathName
     $expectedImage = '"' + (Join-Path $global:HarnessDirectory 'nanabox-guest-files.exe') + '" -service -root "' + $exportRoot + '" -allow-write'
-    if ($writeImage -cne $expectedImage) { throw "Unexpected native service command line: $writeImage" }
+    if ($writeImage -cne $expectedImage -or $global:HarnessNewServiceCall.StartupType -ne 'Automatic') { throw "Unexpected native service command line: $writeImage" }
+
+    # Existing service updates use structured WMI arguments; failed Change results never start it.
+    Reset-InstallHarness
+    $target = Join-Path $global:HarnessDirectory 'nanabox-guest-files.exe'
+    [IO.File]::WriteAllBytes($target,[byte[]](1,1))
+    $global:HarnessFilesInstalled = $true
+    $global:HarnessServiceStatuses['NanaBoxGuestFiles'] = 'Stopped'
+    $global:HarnessCimPath = '"' + $target + '" -service -all-roots'
+    & $copy -Executable $global:HarnessSource -ExportRoot $exportRoot -AllowWrite
+    if ($global:HarnessCimChangeCall.MethodName -ne 'Change' -or
+        $global:HarnessCimChangeCall.Arguments.PathName -cne $expectedImage -or
+        $global:HarnessCimChangeCall.Arguments.StartMode -ne 'Automatic') { throw 'Existing service did not receive the structured PathName/StartMode update.' }
+    foreach ($returnCode in @(5,$null)) {
+        Reset-InstallHarness
+        $target = Join-Path $global:HarnessDirectory 'nanabox-guest-files.exe'
+        [IO.File]::WriteAllBytes($target,[byte[]](1,1))
+        $global:HarnessFilesInstalled = $true
+        $global:HarnessServiceStatuses['NanaBoxGuestFiles'] = 'Stopped'
+        $global:HarnessCimPath = '"' + $target + '" -service -all-roots'
+        $global:HarnessCimReturnValue = $returnCode
+        Invoke-ExpectedFailure { & $copy -Executable $global:HarnessSource } "Change return $returnCode"
+        if ($global:HarnessStarts) { throw "Service started after failed Change return $returnCode." }
+    }
 
     # A service name owned by another executable is refused before mutation.
     Reset-InstallHarness
