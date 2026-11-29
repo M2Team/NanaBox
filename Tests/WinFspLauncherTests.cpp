@@ -318,7 +318,7 @@ void TestGuestProfiles(HMODULE module, FakeApi const& fake, RegistryOverride& re
     CHECK(prepared.Alias == profile.Alias);
     CHECK(prepared.Principals.size() == 1 && prepared.Principals[0] == currentUserSid);
     CHECK(prepared.CommandLine == L"--guest bbbbbbbb-cccc-4ddd-8eee-ffffffffffff 27458 root %1 --volume-prefix \"disk%%1 %%%%A\" --read-only");
-    CHECK(prepared.Security == L"D:P(A;;RPWPLC;;;SY)(A;;RPWPLC;;;BA)(A;;RPWPLC;;;" + currentUserSid + L")");
+    CHECK(prepared.Security == L"D:P(A;;WPLC;;;SY)(A;;WPLC;;;BA)(A;;RPWPLC;;;" + currentUserSid + L")");
 
     profile.Alias = L"NAS-测试-😀";
     auto utf16 = GuestProfiles::Prepare(profile);

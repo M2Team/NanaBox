@@ -34,7 +34,7 @@ namespace NanaBox::WinFsp
         using SetFunction=LONG (*)(PWSTR,Record const*);
         using ListFunction=LONG (*)(PWSTR,PULONG,PULONG);
         static constexpr wchar_t Owner[]=L"NanaBox.GuestFilesystem.v1";
-        static constexpr wchar_t ControlOnly[]=L"D:P(A;;RPWPLC;;;SY)(A;;RPWPLC;;;BA)";
+        static constexpr wchar_t ControlOnly[]=L"D:P(A;;WPLC;;;SY)(A;;WPLC;;;BA)";
         static constexpr wchar_t Base[]=L"SOFTWARE\\WOW6432Node\\WinFsp\\Services";
         HMODULE Module;
         std::wstring Executable;

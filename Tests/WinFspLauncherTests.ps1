@@ -14,9 +14,23 @@ New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $fakeSource = Join-Path $PSScriptRoot 'WinFspLauncherFake.cpp'
 $testSource = Join-Path $PSScriptRoot 'WinFspLauncherTests.cpp'
 $headerDirectory = Join-Path $repository 'GuestTool'
-foreach ($required in @($fakeSource, $testSource, (Join-Path $headerDirectory 'WinFspLauncher.h'))) {
+foreach ($required in @($fakeSource, $testSource, (Join-Path $headerDirectory 'WinFspLauncher.h'), (Join-Path $headerDirectory 'WinFspGuestProfile.h'))) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Required test input not found: $required" }
 }
+$profileHeader = Get-Content -LiteralPath (Join-Path $headerDirectory 'WinFspGuestProfile.h') -Raw
+$controlMatch = [regex]::Match($profileHeader, 'ControlOnly\[\]\s*=\s*L"(?<sddl>[^"]+)"')
+if (-not $controlMatch.Success) { throw 'Cannot find the retire start-gate ACL.' }
+$controlSddl = $controlMatch.Groups['sddl'].Value
+foreach ($sid in @('SY', 'BA')) {
+    $ace = [regex]::Match($controlSddl, '\(A;;(?<rights>[^;]+);;;' + $sid + '\)')
+    if (-not $ace.Success) { throw "Retire ACL is missing the $sid control ACE." }
+    $rights = $ace.Groups['rights'].Value
+    if ($rights.Contains('RP')) { throw "Retire ACL still grants SERVICE_START to $sid." }
+    foreach ($requiredRight in @('LC', 'WP')) {
+        if (-not $rights.Contains($requiredRight)) { throw "Retire ACL does not preserve $requiredRight for $sid." }
+    }
+}
+Write-Output 'Retire start-gate ACL assertions passed: SYSTEM/Admin retain query+stop and cannot start.'
 $fakeDll = Join-Path $OutputDirectory 'WinFspLauncherFake.dll'
 $testExe = Join-Path $OutputDirectory 'WinFspLauncherTests.exe'
 $fakeObj = Join-Path $OutputDirectory 'WinFspLauncherFake.obj'
