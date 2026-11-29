@@ -1056,6 +1056,8 @@ namespace
     }
 
     // Only this fixed command set is executable. User data is supplied as encoded JSON.
+    // Keep each raw literal below MSVC's 16,380-byte limit. Adjacent parts
+    // form one script; the script tests reconstruct the same complete text.
     constexpr wchar_t ManagementScript[] = LR"PS(
 function ManagedCreator($id) {
     $id = ([guid]$id).ToString('B')
@@ -1162,7 +1164,8 @@ try {
             @{Success=$true}
         }
         'RuleDisable' {
-            $id = ManagedCreator $a.Id
+)PS"
+        LR"PS(            $id = ManagedCreator $a.Id
             $rule = Rule $id $a.Rule
             Disable-NetFirewallHyperVRule -InputObject $rule | Out-Null
             @{Success=$true}
@@ -1286,7 +1289,8 @@ function Describe-GpuAdapter($gpu) {
     foreach ($key in $gpuQuotaKeys) {
         if ($null -ne $gpu.PSObject.Properties[$key] -and $null -ne $gpu.$key) { $quotas[$key] = [string]$gpu.$key }
     }
-    [pscustomobject]@{Id=('Gpu:'+[string]$gpu.Id);Name='GPU partition adapter';Kind='Gpu';InstancePath=[string]$gpu.InstancePath;Quotas=$quotas}
+)PS"
+        LR"PS(    [pscustomobject]@{Id=('Gpu:'+[string]$gpu.Id);Name='GPU partition adapter';Kind='Gpu';InstancePath=[string]$gpu.InstancePath;Quotas=$quotas}
 }
 function Describe-Devices($vm) {
     foreach ($disk in @(Get-VMHardDiskDrive -VM $vm)) {
@@ -1362,7 +1366,8 @@ try {
             if (@(Get-ChildItem -LiteralPath $destination -Force).Count) { throw 'Choose an empty destination directory for the imported copy.' }
             $vm = Import-VM -Path $config -Copy -GenerateNewId -VirtualMachinePath $destination -VhdDestinationPath $destination -SnapshotFilePath $destination -SmartPagingFilePath $destination -Confirm:$false
         } else { $vm = Import-VM -Path $config -Register -Confirm:$false }
-        $selected = [string]$vm.Id
+)PS"
+        LR"PS(        $selected = [string]$vm.Id
     } elseif ($a.Action -ne 'VmmsList') {
         $vm = Get-SelectedVM $a.Id
         $selected = [string]$vm.Id
@@ -1446,7 +1451,8 @@ try {
                 $destination = RequireHost $a.Host
                 $parameters = @{VM=$vm; DestinationHost=$destination; Confirm=$false}
                 if ($a.Path) {
-                    $parameters.IncludeStorage = $true
+)PS"
+        LR"PS(                    $parameters.IncludeStorage = $true
                     $parameters.DestinationStoragePath = RequireRemotePath $a.Path
                 }
                 Move-VM @parameters | Out-Null
@@ -1526,7 +1532,8 @@ try {
                 $path = if ($a.Path) { RequireMedia $a.Path @('.iso') } else { $null }
                 Set-VMDvdDrive -VMDvdDrive (Select-Device @(Get-VMDvdDrive -VM $vm) $a.DeviceId Dvd) -Path $path -Confirm:$false | Out-Null
             }
-            'VmmsDvdRemove' {
+)PS"
+        LR"PS(            'VmmsDvdRemove' {
                 Remove-VMDvdDrive -VMDvdDrive (Select-Device @(Get-VMDvdDrive -VM $vm) $a.DeviceId Dvd) -Confirm:$false | Out-Null
             }
             'VmmsNicAdd' {

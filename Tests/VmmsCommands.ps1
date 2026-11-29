@@ -4,8 +4,9 @@
 $windowsPowerShell = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
 $root = Split-Path -Parent $PSScriptRoot
 $source = [IO.File]::ReadAllText((Join-Path $root 'NanaBox\HostCompute.cpp'))
-$match = [regex]::Match($source, 'constexpr wchar_t VmmsManagementScript\[\] = LR"PS\(([\s\S]*?)\)PS"')
-if (!$match.Success) { throw 'The VMMS management script was not found.' }
+. (Join-Path $PSScriptRoot 'EmbeddedHostScripts.ps1')
+$embedded = @(Get-EmbeddedHostScripts $source | Where-Object Name -eq 'VmmsManagementScript')
+if ($embedded.Count -ne 1) { throw 'The VMMS management script was not found.' }
 
 # Each invocation runs the embedded production script in an isolated PowerShell
 # process. Only Hyper-V commands are substituted; argument validation, command
@@ -122,7 +123,7 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) ('NanaBox-Vmms-' + [guid]::NewGuid(
 [void](New-Item -ItemType Directory -Path $temp)
 try {
     $child = Join-Path $temp 'Production.ps1'
-    [IO.File]::WriteAllText($child, ($prefix + [Environment]::NewLine + $match.Groups[1].Value), [Text.UTF8Encoding]::new($true))
+    [IO.File]::WriteAllText($child, ($prefix + [Environment]::NewLine + $embedded[0].Source), [Text.UTF8Encoding]::new($true))
     $vm = '25b0d094-7bb4-4d22-8f31-7e7aebbd52ae'
     $checkpoint = '038acb5a-e5e1-43b9-858e-24f1b47bb323'
     $dest = Join-Path $temp 'destination'
