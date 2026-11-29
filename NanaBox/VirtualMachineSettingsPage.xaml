@@ -2087,48 +2087,9 @@
                 FontSize="16"
                 FontWeight="SemiBold"
                 Text="Policies" TextWrapping="Wrap" />
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="172" />
-                  <ColumnDefinition Width="12" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="SettingsLabel255"
-                  x:Uid="/VirtualMachineSettingsPage/PoliciesLabel"
-                  MinWidth="0"
-                  VerticalAlignment="Center"
-                  Text="Policies"
-                  TextWrapping="Wrap" />
-                <TextBox
-                  x:Name="PoliciesTextBox"
-                  x:Uid="/VirtualMachineSettingsPage/PoliciesTextBox"
-                  Grid.Column="2"
-                  MinWidth="0"
-                  MinHeight="72"
-                  HorizontalAlignment="Stretch"
-                  AcceptsReturn="True"
-                  AutomationProperties.HelpText="The string array of policies of virtual machine."
-                  AutomationProperties.Name="Policies"
-                  TextWrapping="Wrap"
-                  ToolTipService.ToolTip="The string array of policies of virtual machine." AutomationProperties.AutomationId="PoliciesTextBox" />
-              </Grid>
-              <TextBlock x:Name="SettingsLabel256"
-                x:Uid="/VirtualMachineSettingsPage/PolicyFormatNote"
-                FontSize="12"
-                Opacity="0.75"
-                Text="Enter one policy per line."
-                TextWrapping="Wrap" />
-              <TextBlock x:Name="SettingsLabel257"
-                x:Uid="/VirtualMachineSettingsPage/PoliciesNote"
-                FontSize="12"
-                Opacity="0.75"
-                Text="Note: These policies need Windows 11 Version 24H2 or later Host OS."
-                TextWrapping="Wrap" />
-                <TextBlock x:Name="SettingsLabel258" x:Uid="/VirtualMachineSettingsPage/PolicyExamplesTextBox"
-                  AutomationProperties.Name="Policy identifier examples (read-only)"
-                  IsTextSelectionEnabled="True"
-                  Text="LegacyPcrMeasurement DisableSha384Pcr LegacyRteWidth LegacyTrustedLaunchMemoryMap LegacyApicSelectionLogic LegacyApicManganeseOverride LegacyGpaLayout ForceLegacyHcl ForceCurrentHcl UseExtendedMaxVpPerSocketLimit"
-                  FontSize="12" Opacity="0.75" TextWrapping="Wrap" AutomationProperties.AutomationId="PolicyExamplesTextBox" />
+              <TextBlock x:Name="CompatibilitySelectionNoteText" x:Uid="/VirtualMachineSettingsPage/CompatibilitySelectionNote" Text="Leave all options off to use the host defaults. Select a compatibility override only when required by your guest." TextWrapping="Wrap" Opacity="0.75" />
+              <TextBlock x:Name="SettingsLabel257" x:Uid="/VirtualMachineSettingsPage/PoliciesNote" Text="Requires Windows 11 24H2 or later. Older hosts preserve these selections without applying them." TextWrapping="Wrap" Opacity="0.75" />
+              <StackPanel x:Name="CompatibilityPolicyChoices" Spacing="12" Margin="0,12,0,8" AutomationProperties.AutomationId="CompatibilityPolicyChoices" />
             </StackPanel>
             <StackPanel x:Name="HcsExtensionsSection" Spacing="8">
               <TextBlock x:Name="SettingsLabel235" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsTitle" Text="Advanced HCS creation settings" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />

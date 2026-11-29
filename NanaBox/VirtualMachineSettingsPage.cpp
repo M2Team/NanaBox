@@ -272,6 +272,28 @@ namespace
         return (std::max)(4096.0, static_cast<double>(Status.ullTotalPhys / (1024 * 1024)));
     }
 
+    void SetPortMirroringContent(winrt::Windows::UI::Xaml::Controls::Button const& Button, winrt::hstring const& Text)
+    {
+        winrt::Grid Content;
+        winrt::ColumnDefinition LabelColumn, ArrowColumn;
+        LabelColumn.Width(winrt::GridLengthHelper::FromValueAndType(1, winrt::Windows::UI::Xaml::GridUnitType::Star));
+        ArrowColumn.Width(winrt::GridLengthHelper::Auto());
+        Content.ColumnDefinitions().Append(LabelColumn); Content.ColumnDefinitions().Append(ArrowColumn);
+        winrt::TextBlock Label; Label.Text(Text); Label.TextWrapping(winrt::TextWrapping::Wrap);
+        Label.VerticalAlignment(winrt::VerticalAlignment::Center);
+        winrt::Windows::UI::Xaml::Controls::FontIcon Arrow;
+        Arrow.FontFamily(winrt::Windows::UI::Xaml::Media::FontFamily(L"Segoe MDL2 Assets"));
+        Arrow.Glyph(L"\uE70D"); Arrow.FontSize(12);
+        Arrow.Margin(winrt::ThicknessHelper::FromLengths(12, 0, 0, 0));
+        Arrow.VerticalAlignment(winrt::VerticalAlignment::Center);
+        winrt::Grid::SetColumn(Arrow, 1);
+        Content.Children().Append(Label); Content.Children().Append(Arrow);
+        Button.HorizontalContentAlignment(winrt::HorizontalAlignment::Stretch);
+        Button.Content(Content);
+        winrt::AutomationProperties::SetName(Button,
+            winrt::hstring(std::wstring(::GetSettingsString(L"NetworkPortMirroringLabel")) + L": " + Text.c_str()));
+    }
+
     void BindEnabled(winrt::CheckBox const& Toggle, winrt::Windows::UI::Xaml::Controls::Control const& Element)
     {
         Element.IsEnabled(Toggle.IsChecked().Value());
@@ -2029,6 +2051,37 @@ namespace winrt::NanaBox::implementation
         this->SelectNavigation(Selected);
     }
 
+    void VirtualMachineSettingsPage::PopulateCompatibilityPolicies()
+    {
+        auto Panel = this->CompatibilityPolicyChoices();
+        Panel.Children().Clear();
+        this->m_CompatibilityPolicyChoices.clear();
+        auto Add = [&](std::string const& Name, winrt::hstring const& Label, winrt::hstring const& Help)
+        {
+            winrt::StackPanel Card; Card.Spacing(4);
+            winrt::CheckBox Choice;
+            winrt::TextBlock Caption; Caption.Text(Label); Caption.TextWrapping(winrt::TextWrapping::Wrap);
+            Choice.Content(Caption); Choice.HorizontalAlignment(winrt::HorizontalAlignment::Stretch);
+            Choice.IsChecked(std::find(this->m_Configuration.Policies.begin(), this->m_Configuration.Policies.end(), Name) != this->m_Configuration.Policies.end());
+            winrt::AutomationProperties::SetAutomationId(Choice, winrt::to_hstring("CompatibilityPolicy_" + Name));
+            winrt::AutomationProperties::SetName(Choice, Label);
+            winrt::AutomationProperties::SetHelpText(Choice, Help);
+            winrt::TextBlock Detail; Detail.Text(Help); Detail.TextWrapping(winrt::TextWrapping::Wrap);
+            Detail.FontSize(12); Detail.Opacity(0.75); Detail.Margin(winrt::ThicknessHelper::FromLengths(32, 0, 0, 0));
+            Card.Children().Append(Choice); Card.Children().Append(Detail); Panel.Children().Append(Card);
+            this->m_CompatibilityPolicyChoices.emplace_back(Name, Choice);
+        };
+        for (auto const* Name : {"LegacyPcrMeasurement", "DisableSha384Pcr", "LegacyRteWidth", "LegacyTrustedLaunchMemoryMap", "LegacyApicSelectionLogic", "LegacyApicManganeseOverride", "LegacyGpaLayout", "ForceLegacyHcl", "ForceCurrentHcl", "UseExtendedMaxVpPerSocketLimit"})
+        {
+            auto Key = winrt::to_hstring(std::string("CompatibilityPolicy_") + Name);
+            Add(Name, ::GetSettingsString((Key + L"Label").c_str()), ::GetSettingsString((Key + L"Help").c_str()));
+        }
+        std::set<std::string> Seen;
+        for (auto const& Name : this->m_Configuration.Policies)
+            if (Seen.insert(Name).second && std::none_of(this->m_CompatibilityPolicyChoices.begin(), this->m_CompatibilityPolicyChoices.end(), [&](auto const& Entry) { return Entry.first == Name; }))
+                Add(Name, winrt::to_hstring(Name), ::GetSettingsString(L"CompatibilityUnknownHelp"));
+    }
+
     void VirtualMachineSettingsPage::PopulateControls()
     {
         this->m_PopulatingControls = true;
@@ -2303,8 +2356,7 @@ namespace winrt::NanaBox::implementation
             this->PoliciesSection().Visibility(this->m_MainWindow
                 ? winrt::Visibility::Collapsed
                 : winrt::Visibility::Visible);
-            this->PoliciesTextBox().Text(
-                ::MakeSettingLines(this->m_Configuration.Policies));
+            this->PopulateCompatibilityPolicies();
             this->HcsExtensionsSection().Visibility(this->m_MainWindow
                 ? winrt::Visibility::Collapsed : winrt::Visibility::Visible);
             this->HcsSchemaMinorTextBox().Text(winrt::to_hstring(this->m_Configuration.HcsSchemaMinor));
@@ -2746,8 +2798,12 @@ namespace winrt::NanaBox::implementation
         {
             if (!this->m_MainWindow)
             {
-                Result.Policies =
-                    ::ReadSettingLines(this->PoliciesTextBox());
+                Result.Policies.clear();
+                for (auto const& [Name, Choice] : this->m_CompatibilityPolicyChoices)
+                    if (Choice.IsChecked().Value()) Result.Policies.push_back(Name);
+                auto HasPolicy = [&](char const* Name) { return std::find(Result.Policies.begin(), Result.Policies.end(), Name) != Result.Policies.end(); };
+                if (HasPolicy("ForceLegacyHcl") && HasPolicy("ForceCurrentHcl"))
+                    ::InvalidSetting(::GetSettingsString(L"CompatibilityHclConflict"));
                 Result.HcsSchemaMinor = ::ReadSettingInteger<std::uint32_t>(this->HcsSchemaMinorTextBox());
                 if (!Result.HcsSchemaMinor || Result.HcsSchemaMinor > 65535)
                     ::InvalidSetting(::GetSettingsString(L"HcsSchemaMinor.Header"));
@@ -4873,10 +4929,10 @@ namespace winrt::NanaBox::implementation
             winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem Item;
             Item.Text(::GetSettingsString(Label)); Item.Tag(winrt::box_value(winrt::hstring(Value)));
             Item.IsChecked(Port.PortMirroring == winrt::to_string(Value));
-            if (Item.IsChecked()) Row.PortMirroring.Content(winrt::box_value(Item.Text()));
+            if (Item.IsChecked()) ::SetPortMirroringContent(Row.PortMirroring, Item.Text());
             Item.Click([WeakButton = winrt::make_weak(Row.PortMirroring), WeakMenu = winrt::make_weak(Modes), Mode = winrt::hstring(Value), Text = Item.Text()](auto const&, auto const&)
             {
-                if (auto Button = WeakButton.get()) { Button.Tag(winrt::box_value(Mode)); Button.Content(winrt::box_value(Text)); }
+                if (auto Button = WeakButton.get()) { Button.Tag(winrt::box_value(Mode)); ::SetPortMirroringContent(Button, Text); }
                 if (auto Menu = WeakMenu.get()) for (auto const& Entry : Menu.Items())
                     if (auto Toggle = Entry.try_as<winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem>())
                         Toggle.IsChecked(winrt::unbox_value<winrt::hstring>(Toggle.Tag()) == Mode);
@@ -4885,6 +4941,8 @@ namespace winrt::NanaBox::implementation
         }
         Row.PortMirroring.Flyout(Modes);
         ::AddSettingRow(Row.Container, Row.PortMirroring, L"NetworkPortMirroringLabel", L"NetworkPortMirroringHelp", true);
+        ::SetPortMirroringContent(Row.PortMirroring, ::GetSettingsString(Port.PortMirroring == "Source"
+            ? L"NetworkPortMirrorSource" : Port.PortMirroring == "Destination" ? L"NetworkPortMirrorDestination" : L"NetworkPortMirrorNone"));
         Row.AllowTeaming = ::AddSettingCheckBox(Row.Container, L"NetworkPortTeamingLabel", L"NetworkPortTeamingHelp", Port.AllowTeaming, false);
         Heading(L"NetworkPortOffloadTitle");
         Row.VmqEnabled = ::AddSettingCheckBox(Row.Container, L"NetworkPortVmqLabel", L"NetworkPortOffloadHelp", Port.VmqEnabled, false);

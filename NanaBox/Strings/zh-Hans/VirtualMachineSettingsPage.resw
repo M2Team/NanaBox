@@ -1096,4 +1096,27 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="NetworkPortOffloadHelp" xml:space="preserve"><value>卸载功能需要兼容的物理网卡和客体支持；启用此选项不代表已分配到硬件资源。</value></data>
   <data name="NetworkPortIpsecSaLabel" xml:space="preserve"><value>IPsec 安全关联最大数量</value></data>
   <data name="NetworkPortIpsecSaHelp" xml:space="preserve"><value>启用卸载时，安全关联数量为 1 至 4096。</value></data>
+  <data name="CompatibilitySelectionNote.Text" xml:space="preserve"><value>默认使用宿主机设置。仅在客体系统确有兼容性要求时选择覆盖选项。</value></data>
+  <data name="CompatibilityUnknownHelp" xml:space="preserve"><value>这是配置中未识别的策略。保持勾选可保留，取消勾选可移除；当前 NanaBox 不会应用此标识。</value></data>
+  <data name="CompatibilityHclConflict" xml:space="preserve"><value>旧版 HCL 与当前 HCL 模式只能选择一个。</value></data>
+  <data name="CompatibilityPolicy_LegacyPcrMeasurementLabel" xml:space="preserve"><value>使用旧版 PCR 度量</value></data>
+  <data name="CompatibilityPolicy_LegacyPcrMeasurementHelp" xml:space="preserve"><value>选择旧版平台配置寄存器度量方式。（LegacyPcrMeasurement）</value></data>
+  <data name="CompatibilityPolicy_DisableSha384PcrLabel" xml:space="preserve"><value>禁用 SHA-384 PCR 度量</value></data>
+  <data name="CompatibilityPolicy_DisableSha384PcrHelp" xml:space="preserve"><value>为需要旧版度量行为的客体禁用 SHA-384 PCR 度量。（DisableSha384Pcr）</value></data>
+  <data name="CompatibilityPolicy_LegacyRteWidthLabel" xml:space="preserve"><value>使用旧版 RTE 宽度</value></data>
+  <data name="CompatibilityPolicy_LegacyRteWidthHelp" xml:space="preserve"><value>选择旧版 RTE 宽度兼容标志；没有明确需求时保留宿主机默认值。（LegacyRteWidth）</value></data>
+  <data name="CompatibilityPolicy_LegacyTrustedLaunchMemoryMapLabel" xml:space="preserve"><value>使用旧版可信启动内存映射</value></data>
+  <data name="CompatibilityPolicy_LegacyTrustedLaunchMemoryMapHelp" xml:space="preserve"><value>选择可信启动使用的旧版内存映射。（LegacyTrustedLaunchMemoryMap）</value></data>
+  <data name="CompatibilityPolicy_LegacyApicSelectionLogicLabel" xml:space="preserve"><value>使用旧版 APIC 选择逻辑</value></data>
+  <data name="CompatibilityPolicy_LegacyApicSelectionLogicHelp" xml:space="preserve"><value>选择旧版 APIC 中断控制器选择逻辑。（LegacyApicSelectionLogic）</value></data>
+  <data name="CompatibilityPolicy_LegacyApicManganeseOverrideLabel" xml:space="preserve"><value>使用旧版 APIC Manganese 覆盖</value></data>
+  <data name="CompatibilityPolicy_LegacyApicManganeseOverrideHelp" xml:space="preserve"><value>为明确需要此选项的客体启用旧版 APIC Manganese 覆盖标志。（LegacyApicManganeseOverride）</value></data>
+  <data name="CompatibilityPolicy_LegacyGpaLayoutLabel" xml:space="preserve"><value>使用旧版客体物理地址布局</value></data>
+  <data name="CompatibilityPolicy_LegacyGpaLayoutHelp" xml:space="preserve"><value>选择旧版客体物理地址布局。（LegacyGpaLayout）</value></data>
+  <data name="CompatibilityPolicy_ForceLegacyHclLabel" xml:space="preserve"><value>强制使用旧版 HCL 模式</value></data>
+  <data name="CompatibilityPolicy_ForceLegacyHclHelp" xml:space="preserve"><value>强制使用旧版 HCL 兼容模式，不能与当前 HCL 模式同时启用。（ForceLegacyHcl）</value></data>
+  <data name="CompatibilityPolicy_ForceCurrentHclLabel" xml:space="preserve"><value>强制使用当前 HCL 模式</value></data>
+  <data name="CompatibilityPolicy_ForceCurrentHclHelp" xml:space="preserve"><value>强制使用当前 HCL 兼容模式，不能与旧版 HCL 模式同时启用。（ForceCurrentHcl）</value></data>
+  <data name="CompatibilityPolicy_UseExtendedMaxVpPerSocketLimitLabel" xml:space="preserve"><value>使用扩展的每插槽虚拟处理器上限</value></data>
+  <data name="CompatibilityPolicy_UseExtendedMaxVpPerSocketLimitHelp" xml:space="preserve"><value>在兼容宿主机上启用扩展的每插槽虚拟处理器数量上限。（UseExtendedMaxVpPerSocketLimit）</value></data>
 </root>

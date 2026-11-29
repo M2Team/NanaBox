@@ -1096,4 +1096,27 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="NetworkPortOffloadHelp" xml:space="preserve"><value>Offload requires compatible physical adapters and guest support. Enabling a preference does not guarantee hardware resources are assigned.</value></data>
   <data name="NetworkPortIpsecSaLabel" xml:space="preserve"><value>Maximum IPsec security associations</value></data>
   <data name="NetworkPortIpsecSaHelp" xml:space="preserve"><value>Choose 1 through 4096 security associations when offload is enabled.</value></data>
+  <data name="CompatibilitySelectionNote.Text" xml:space="preserve"><value>Leave all options off to use the host defaults. Select a compatibility override only when required by your guest.</value></data>
+  <data name="CompatibilityUnknownHelp" xml:space="preserve"><value>An unrecognized policy from this configuration. Keep it selected to preserve it, or clear it to remove it. NanaBox does not currently apply this identifier.</value></data>
+  <data name="CompatibilityHclConflict" xml:space="preserve"><value>Choose either the legacy or current HCL mode, not both.</value></data>
+  <data name="CompatibilityPolicy_LegacyPcrMeasurementLabel" xml:space="preserve"><value>Use legacy PCR measurement</value></data>
+  <data name="CompatibilityPolicy_LegacyPcrMeasurementHelp" xml:space="preserve"><value>Select the legacy platform configuration register measurement mode. (LegacyPcrMeasurement)</value></data>
+  <data name="CompatibilityPolicy_DisableSha384PcrLabel" xml:space="preserve"><value>Disable SHA-384 PCR measurement</value></data>
+  <data name="CompatibilityPolicy_DisableSha384PcrHelp" xml:space="preserve"><value>Disable SHA-384 PCR measurement for a guest that requires the older measurement behavior. (DisableSha384Pcr)</value></data>
+  <data name="CompatibilityPolicy_LegacyRteWidthLabel" xml:space="preserve"><value>Use legacy RTE width</value></data>
+  <data name="CompatibilityPolicy_LegacyRteWidthHelp" xml:space="preserve"><value>Select the legacy RTE width compatibility flag. Keep the host default unless required. (LegacyRteWidth)</value></data>
+  <data name="CompatibilityPolicy_LegacyTrustedLaunchMemoryMapLabel" xml:space="preserve"><value>Use legacy Trusted Launch memory map</value></data>
+  <data name="CompatibilityPolicy_LegacyTrustedLaunchMemoryMapHelp" xml:space="preserve"><value>Select the older memory map used with Trusted Launch. (LegacyTrustedLaunchMemoryMap)</value></data>
+  <data name="CompatibilityPolicy_LegacyApicSelectionLogicLabel" xml:space="preserve"><value>Use legacy APIC selection</value></data>
+  <data name="CompatibilityPolicy_LegacyApicSelectionLogicHelp" xml:space="preserve"><value>Select the older APIC interrupt controller selection logic. (LegacyApicSelectionLogic)</value></data>
+  <data name="CompatibilityPolicy_LegacyApicManganeseOverrideLabel" xml:space="preserve"><value>Use legacy APIC Manganese override</value></data>
+  <data name="CompatibilityPolicy_LegacyApicManganeseOverrideHelp" xml:space="preserve"><value>Enable the legacy APIC Manganese override flag for guests that explicitly require it. (LegacyApicManganeseOverride)</value></data>
+  <data name="CompatibilityPolicy_LegacyGpaLayoutLabel" xml:space="preserve"><value>Use legacy guest physical address layout</value></data>
+  <data name="CompatibilityPolicy_LegacyGpaLayoutHelp" xml:space="preserve"><value>Select the older guest physical address layout. (LegacyGpaLayout)</value></data>
+  <data name="CompatibilityPolicy_ForceLegacyHclLabel" xml:space="preserve"><value>Force legacy HCL mode</value></data>
+  <data name="CompatibilityPolicy_ForceLegacyHclHelp" xml:space="preserve"><value>Force the legacy HCL compatibility mode. Cannot be combined with the current HCL mode. (ForceLegacyHcl)</value></data>
+  <data name="CompatibilityPolicy_ForceCurrentHclLabel" xml:space="preserve"><value>Force current HCL mode</value></data>
+  <data name="CompatibilityPolicy_ForceCurrentHclHelp" xml:space="preserve"><value>Force the current HCL compatibility mode. Cannot be combined with the legacy HCL mode. (ForceCurrentHcl)</value></data>
+  <data name="CompatibilityPolicy_UseExtendedMaxVpPerSocketLimitLabel" xml:space="preserve"><value>Use extended virtual processors per socket limit</value></data>
+  <data name="CompatibilityPolicy_UseExtendedMaxVpPerSocketLimitHelp" xml:space="preserve"><value>Enable the extended per-socket virtual processor limit on a compatible host. (UseExtendedMaxVpPerSocketLimit)</value></data>
 </root>

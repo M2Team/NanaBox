@@ -921,6 +921,8 @@ settings at runtime.
 
 ### Policies
 
+The host compatibility page provides named checkboxes with descriptions for the supported policies; no policy identifiers need to be typed. Leave them unchecked to use host defaults. Existing unknown identifiers are shown separately and retained while selected; NanaBox currently does not apply unknown identifiers. Legacy and current HCL overrides are mutually exclusive. These selections are preserved on older Windows hosts, but the compatibility flags are applied only on Windows 11 24H2 (build 26100) or later. Editing and round-trip tests on an older host do not prove execution of these newer flags.
+
 The string array of policies of virtual machine.
 
 Note: Available starting with NanaBox 1.5.
@@ -1312,3 +1314,9 @@ are applied before guest CPUs start. During live adapter changes the runtime
 pauses the guest while attaching and configuring the port. If policy setup and
 adapter detachment both fail, it retains the observed attachment and blocks
 resume until the unsafe adapter is disconnected or repaired.
+
+Validation boundary: startup application and readback of all four port feature
+classes have been verified in an isolated HCS system. Live disconnect/reconnect
+with explicit port settings is still under validation: a Windows 10 HCS test
+rejected adapter modification while the system was paused. Successful startup
+configuration does not establish support for live policy changes.
