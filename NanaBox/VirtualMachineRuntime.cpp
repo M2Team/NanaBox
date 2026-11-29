@@ -316,6 +316,15 @@ void NanaBox::VirtualMachineRuntime::SaveAndStop()
     nlohmann::json Options = {{"SaveType", "ToFile"}, {"SaveStateFilePath", winrt::to_string(Path)}};
     auto SavedContent = NanaBox::SerializeConfiguration(Saved);
     auto PublishedContent = std::string("\xEF\xBB\xBF") + SavedContent;
+    // The restricted VM worker needs an existing, authorized destination.
+    // Grant access only to this VM, as for the guest/runtime files at startup.
+    winrt::check_hresult(::HcsCreateEmptyRuntimeStateFile(Path.c_str()));
+    bool SaveFileTransferred = false;
+    auto RemoveUnusedSave = Mile::ScopeExitTaskHandler([&]()
+    {
+        if (!SaveFileTransferred) ::DeleteFileW(Path.c_str());
+    });
+    winrt::check_hresult(::HcsGrantVmAccess(winrt::to_hstring(Original.Name).c_str(), Path.c_str()));
     bool InitiallyPaused = this->m_VirtualMachinePaused;
     std::wstring RecoveryErrors;
     NanaBox::SaveStateOperations Operations;
@@ -333,7 +342,13 @@ void NanaBox::VirtualMachineRuntime::SaveAndStop()
         NanaBox::ComputeSystemUpdateGpu(this->m_VirtualMachine, Disabled);
     };
     Operations.RestoreGpu = [&]() { NanaBox::ComputeSystemUpdateGpu(this->m_VirtualMachine, Original.Gpu); };
-    Operations.Save = [&]() { this->m_VirtualMachine->Save(winrt::to_hstring(Options.dump())); };
+    Operations.Save = [&]()
+    {
+        // SaveStateTransaction owns cleanup once it attempts the save. It must
+        // retain a published state file if configuration rollback fails.
+        SaveFileTransferred = true;
+        this->m_VirtualMachine->Save(winrt::to_hstring(Options.dump()));
+    };
     Operations.Publish = [&]()
     {
         ::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, SavedContent, &Expected);
