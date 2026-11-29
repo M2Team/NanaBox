@@ -177,9 +177,11 @@ namespace NanaBox::WinFsp
             if(_wcsicmp(result.RuntimeId.c_str(),L"a42e7cda-d03f-480c-9cc2-a4deb8a37878")==0||
                 _wcsicmp(result.RuntimeId.c_str(),L"ffffffff-ffff-ffff-ffff-ffffffffffff")==0)
                 throw std::runtime_error("An owned VM runtime is required");
-            if(!Wddm::SafeComponent(profile.Alias)||profile.Alias.size()>200||profile.Alias.find_first_of(L",;\0",0,3)!=std::wstring::npos||
-                !WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,profile.Alias.data(),static_cast<int>(profile.Alias.size()),nullptr,0,nullptr,nullptr))
+            if(!Wddm::SafeComponent(profile.Alias)||profile.Alias.size()>200||profile.Alias.find_first_of(L",;\0",0,3)!=std::wstring::npos)
                 throw std::runtime_error("Choose a valid guest filesystem alias");
+            auto aliasBytes=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,profile.Alias.data(),static_cast<int>(profile.Alias.size()),nullptr,0,nullptr,nullptr);
+            if(aliasBytes<=0||aliasBytes>200)
+                throw std::runtime_error("The guest filesystem alias must fit in 200 UTF-8 bytes");
             if(profile.Principals.empty()||profile.Principals.size()>64)throw std::runtime_error("Specify explicit authorized user SIDs");
             for(auto const& principal:profile.Principals)
             {
