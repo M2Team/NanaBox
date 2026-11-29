@@ -364,13 +364,18 @@ try {
     function global:New-ItemProperty { param([string]$Path, [string]$Name, [string]$Value, [string]$PropertyType, [switch]$Force) $global:HarnessRegistryWrites += "value:${Path}:$Value" }
     & $registerHost
     $registered = @($global:HarnessRegistryWrites | Where-Object { $_ -like 'value:*' })
-    if ($registered.Count -ne 6) { throw "Expected six mocked service registrations, got $($registered.Count)." }
+    if ($registered.Count -ne 7) { throw "Expected seven mocked service registrations, got $($registered.Count)." }
+    $registeredKeys = @($global:HarnessRegistryWrites | Where-Object { $_ -like 'key:*' })
+    if ($registeredKeys.Count -ne 7) { throw "Expected seven mocked service keys, got $($registeredKeys.Count)." }
     $guids = @([regex]::Matches($registerAst.Extent.Text, '\{[0-9a-fA-F-]{36}\}') | ForEach-Object Value)
-    if (@($guids | Sort-Object -Unique).Count -ne 6) { throw 'RegisterHost GUIDs are not six unique static identifiers.' }
-    $global:HarnessRegistryWrites = @()
-    $global:HarnessForeignGuid = $guids[0]
-    Invoke-ExpectedFailure { & $registerHost } 'foreign host service GUID'
-    if ($global:HarnessRegistryWrites.Count) { throw 'RegisterHost wrote registry entries after detecting a foreign GUID.' }
+    if (@($guids | Sort-Object -Unique).Count -ne 7) { throw 'RegisterHost GUIDs are not seven unique static identifiers.' }
+    if ($guids -notcontains '{00006b43-facb-11e6-bd58-64006a7986d3}') { throw 'RegisterHost is missing the guest filesystem write service GUID.' }
+    foreach ($foreignGuid in $guids) {
+        $global:HarnessRegistryWrites = @()
+        $global:HarnessForeignGuid = $foreignGuid
+        Invoke-ExpectedFailure { & $registerHost } "foreign host service GUID $foreignGuid"
+        if ($global:HarnessRegistryWrites.Count) { throw "RegisterHost wrote registry entries after detecting foreign GUID $foreignGuid." }
+    }
 
     'PASS: AST, mocked Windows install/uninstall integration, RO/RW image arguments, export-root quoting, foreign-service refusal, owner/ACL/reparse guards, CreateNew/atomic hard-link replacement, and mocked host GUID registration.'
 } finally {

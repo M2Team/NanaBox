@@ -384,7 +384,9 @@ void TestGuestProfiles(HMODULE module, FakeApi const& fake, RegistryOverride& re
     profile.ReadOnly = false;
     auto writable = GuestProfiles::Prepare(profile);
     CHECK(!writable.ReadOnly);
-    CHECK(writable.CommandLine.size() >= 12 && writable.CommandLine.compare(writable.CommandLine.size() - 12, 12, L"--read-write") == 0);
+    CHECK(writable.CommandLine == L"--guest bbbbbbbb-cccc-4ddd-8eee-ffffffffffff 27459 root %1 --volume-prefix \"sorted\" --read-write");
+    CHECK(writable.CommandLine.find(L" 27458 ") == std::wstring::npos);
+    CHECK(writable.CommandLine.find(L" 27459 root %1 ") != std::wstring::npos);
 
     GuestProfiles registrations(module, executable);
     fake.reset();

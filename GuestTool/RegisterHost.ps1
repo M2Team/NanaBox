@@ -7,6 +7,7 @@ $services = @{
     '{00006b40-facb-11e6-bd58-64006a7986d3}' = 'NanaBox Plan 9 Shares'
     '{00006b41-facb-11e6-bd58-64006a7986d3}' = 'NanaBox GuestTool'
     '{00006b42-facb-11e6-bd58-64006a7986d3}' = 'NanaBox Guest Filesystem'
+    '{00006b43-facb-11e6-bd58-64006a7986d3}' = 'NanaBox Guest Filesystem Writes'
 }
 $missing = @()
 foreach ($guid in $services.Keys) {

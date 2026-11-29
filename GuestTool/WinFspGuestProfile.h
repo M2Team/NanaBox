@@ -212,7 +212,7 @@ namespace NanaBox::WinFsp
             result.Alias=profile.Alias;result.ReadOnly=profile.ReadOnly;
             std::wstring escaped;
             for(auto c:profile.Alias){escaped+=c;if(c==L'%')escaped+=L'%';}
-            result.CommandLine=L"--guest "+result.RuntimeId+L" 27458 root %1 --volume-prefix \""+escaped+
+            result.CommandLine=L"--guest "+result.RuntimeId+(profile.ReadOnly?L" 27458":L" 27459")+L" root %1 --volume-prefix \""+escaped+
                 L"\" "+(profile.ReadOnly?L"--read-only":L"--read-write");
             return result;
         }
