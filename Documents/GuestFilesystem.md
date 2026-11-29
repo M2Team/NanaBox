@@ -12,7 +12,7 @@ Existing GuestTool file exchange and guest-side mounts of host shares remain sep
 
 ## Saved access preferences
 
-The VM configuration can contain `GuestFilesystemAccess` with `Enabled`, `ReadOnly`, `Alias`, and `AuthorizedUserSids`. Existing configurations default to disabled and read-only. These are saved preferences, not a host authorization grant: settings UI and protected service approval still require integration. Merely adding this object to a `.7b` file does not register a WinFsp profile, start a decoder, install the guest server, or expose `\\vm$\`.
+The VM configuration can contain `GuestFilesystemAccess` with `Enabled`, `ReadOnly`, `Alias`, and `AuthorizedUserSids`. Existing configurations default to disabled and read-only. The Guest tools settings include a filesystem-access page with permission selection, UNC-name preview and Windows account selection. These are saved preferences; protected service approval and automatic mount lifecycle remain separate integration work. Merely adding this object to a `.7b` file does not register a WinFsp profile, start a decoder, install the guest server, or expose `\\vm$\`.
 
 Flags require actual JSON booleans; unknown keys, invalid types, malformed account identifiers and unsafe aliases are rejected. Enabling the preference requires an alias and at least one explicit account SID. Aliases must fit within 200 UTF-8 bytes, matching the native mount client. Account choices are deduplicated and sorted on round-trip. Saving a disabled preference retains the selected alias and access mode without opening a connection.
 
@@ -41,7 +41,7 @@ The host frontend uses an unused drive letter and a VM alias:
 nanabox-plan9-winfsp --guest RUNTIME_GUID 27458 root Z: --volume-prefix VM_ALIAS
 ```
 
-This defaults to read-only. Add `--read-write` to request writes; the guest server must independently allow them. The runtime GUID must come from the authorized VM inventory. It must not come from guest metadata or a user-writable substitute for the runtime registry.
+This defaults to read-only. To request writes, select port `27459` and add `--read-write`; the guest server must independently enable its write endpoint. The runtime GUID must come from the authorized VM inventory. It must not come from guest metadata or a user-writable substitute for the runtime registry. Update the host communication-service registration with the packaged `RegisterHost.ps1` before using the new write endpoint.
 
 Direct `--guest` access requires an unelevated user process and rejects SYSTEM and built-in service identities before loading WinFsp or opening the guest connection. Thread impersonation alone does not make an elevated decoder process safe. Legacy `--hvsocket` guest-to-host sharing and isolated `--test-loopback` tests retain their separate execution models.
 
@@ -87,7 +87,9 @@ The existing WinFsp network provider is not a server-root inventory API: its [NP
 
 ## Transport and trust boundaries
 
-The guest service listens on port 27458 using a Parent-only Hyper-V socket on Windows, or a vsock listener restricted to host CID 2 on Linux. There is no automatic TCP fallback. `-test-tcp` accepts only a literal loopback address and is for isolated tests, not guest deployment. The server bounds live connections and applies I/O deadlines.
+The guest service listens on port 27458 using a Parent-only Hyper-V socket on Windows, or a vsock listener restricted to host CID 2 on Linux. This endpoint always enforces read-only access, even with `-allow-write`. Explicitly enabling writes adds a separate endpoint on port 27459. Read/write host profiles select that second endpoint; both listeners must bind before readiness is reported, and they share a total limit of 32 connections. Failure to bind either required listener fails startup instead of announcing partial readiness. There is no automatic TCP fallback. `-test-tcp` accepts only a literal loopback address, retains its single endpoint and requested access mode, and is for isolated tests, not guest deployment.
+
+The host must grant a connection to the endpoint selected by approved policy. A read-only flag in a user-owned decoder is not sufficient as a per-user authorization boundary when a writable server endpoint is reachable directly. Authenticated broker socket handoff and restricting direct guest-socket access remain separate integration work; neither the saved preference nor the Launcher profile alone provides that authorization.
 
 Mounted standard guest sessions send a read-only 9P root-metadata keepalive every ten seconds so an idle mount does not depend on incidental Explorer traffic to survive the server's idle deadline. Unmounting cancels this wait immediately. A failed keepalive exits the mount with an error instead of silently rebinding old handles to another runtime. This does not implement automatic remounting; runtime discovery and authorization must choose a new session explicitly. Legacy HCS host-share transport does not use this worker.
 

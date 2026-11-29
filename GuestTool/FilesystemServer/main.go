@@ -16,7 +16,10 @@ import (
 	"time"
 )
 
-const filesystemPort = 27458
+const (
+	filesystemPort      uint32 = 27458
+	filesystemWritePort uint32 = 27459
+)
 
 func sortEntries(entries p9.Dirents) {
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
@@ -39,6 +42,26 @@ func makeAttacher(roots map[string]*export) *attacher {
 	return &attacher{root: synthetic(map[string]*node{"root": root})}
 }
 func run(ctx context.Context, root string, allRoots, writable bool, testTCP string, ready func()) error {
+	return runWithParentListener(ctx, root, allRoots, writable, testTCP, ready, parentListener)
+}
+
+type filesystemEndpoint struct {
+	listener   net.Listener
+	roots      map[string]*export
+	parentOnly bool
+}
+
+func readOnlyExports(roots map[string]*export) map[string]*export {
+	views := make(map[string]*export, len(roots))
+	for name, source := range roots {
+		// Share the already opened root, never a second pathname lookup. The
+		// original root owner closes it after both servers have drained.
+		views[name] = &export{root: source.root, writable: false, ids: make(map[string]uint64)}
+	}
+	return views
+}
+
+func runWithParentListener(ctx context.Context, root string, allRoots, writable bool, testTCP string, ready func(), listenParent func(uint32) (net.Listener, error)) error {
 	var roots map[string]*export
 	var err error
 	if allRoots {
@@ -58,87 +81,130 @@ func run(ctx context.Context, root string, allRoots, writable bool, testTCP stri
 			e.root.Close()
 		}
 	}()
-	var listener net.Listener
+	var endpoints []filesystemEndpoint
+	defer func() {
+		for _, endpoint := range endpoints {
+			endpoint.listener.Close()
+		}
+	}()
 	if testTCP != "" {
 		host, _, e := net.SplitHostPort(testTCP)
 		if e != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
 			return errors.New("test TCP listener must use a literal loopback address")
 		}
-		listener, err = net.Listen("tcp", testTCP)
+		listener, listenError := net.Listen("tcp", testTCP)
+		if listenError != nil {
+			return listenError
+		}
+		// A single explicitly test-only endpoint retains its requested mode.
+		endpoints = append(endpoints, filesystemEndpoint{listener: listener, roots: roots})
 	} else {
-		listener, err = parentListener(filesystemPort)
+		listener, listenError := listenParent(filesystemPort)
+		if listenError != nil {
+			return listenError
+		}
+		endpoints = append(endpoints, filesystemEndpoint{listener: listener, roots: readOnlyExports(roots), parentOnly: true})
+		if writable {
+			writer, listenError := listenParent(filesystemWritePort)
+			if listenError != nil {
+				return listenError
+			}
+			endpoints = append(endpoints, filesystemEndpoint{listener: writer, roots: roots, parentOnly: true})
+		}
 	}
-	if err != nil {
-		return err
+	return serveFilesystemEndpoints(ctx, endpoints, func() {
+		if ready != nil {
+			ready()
+		}
+		if testTCP != "" {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"Address": endpoints[0].listener.Addr().String(), "ReadOnly": !writable, "Protocol": "9P2000.L"})
+		} else {
+			// The primary production endpoint always enforces read-only access,
+			// including when the separate write endpoint was explicitly enabled.
+			state := map[string]any{"GuestFilesystem": "Ready", "Port": filesystemPort, "ReadOnly": true, "Protocol": "9P2000.L"}
+			if writable {
+				state["WritePort"] = filesystemWritePort
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(state)
+		}
+	})
+}
+
+func serveFilesystemEndpoints(ctx context.Context, endpoints []filesystemEndpoint, ready func()) error {
+	if len(endpoints) == 0 {
+		return errors.New("a filesystem listener is required")
 	}
-	defer listener.Close()
 	conns := make(map[net.Conn]struct{})
 	var mu sync.Mutex
-	var done sync.WaitGroup
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		select {
-		case <-ctx.Done():
-			listener.Close()
-			mu.Lock()
-			for c := range conns {
-				c.Close()
-			}
-			mu.Unlock()
-		case <-stop:
-		}
-	}()
-	if ready != nil {
-		ready()
-	}
-	if testTCP != "" {
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"Address": listener.Addr().String(), "ReadOnly": !writable, "Protocol": "9P2000.L"})
-	} else {
-		// Emit readiness only after binding succeeds, without logging guest
-		// root paths, filenames or credentials. A forked PID is not readiness.
-		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"GuestFilesystem": "Ready", "Port": filesystemPort, "ReadOnly": !writable, "Protocol": "9P2000.L"})
-	}
-	server := p9.NewServer(makeAttacher(roots))
-	defer func() {
-		listener.Close()
+	var accepting, handlers sync.WaitGroup
+	stopping := false
+	finished := make(chan struct{})
+	defer close(finished)
+	cleanup := func() {
 		mu.Lock()
+		stopping = true
+		for _, endpoint := range endpoints {
+			endpoint.listener.Close()
+		}
 		for c := range conns {
 			c.Close()
 		}
 		mu.Unlock()
-		done.Wait()
+	}
+	defer func() { cleanup(); accepting.Wait(); handlers.Wait() }()
+	go func() {
+		select {
+		case <-ctx.Done():
+			cleanup()
+		case <-finished:
+		}
 	}()
-	for {
-		c, e := listener.Accept()
-		if e != nil {
-			if ctx.Err() != nil {
-				return nil
+	errors := make(chan error, len(endpoints))
+	for _, endpoint := range endpoints {
+		server := p9.NewServer(makeAttacher(endpoint.roots))
+		accepting.Add(1)
+		go func(endpoint filesystemEndpoint, server *p9.Server) {
+			defer accepting.Done()
+			for {
+				c, err := endpoint.listener.Accept()
+				if err != nil {
+					errors <- err
+					return
+				}
+				if endpoint.parentOnly && !parentPeer(c) {
+					c.Close()
+					continue
+				}
+				mu.Lock()
+				if stopping || len(conns) >= 32 {
+					mu.Unlock()
+					c.Close()
+					continue
+				}
+				conns[c] = struct{}{}
+				handlers.Add(1)
+				mu.Unlock()
+				go func(c net.Conn) {
+					defer handlers.Done()
+					defer c.Close()
+					defer func() { mu.Lock(); delete(conns, c); mu.Unlock() }()
+					wire := &timedConn{Conn: c}
+					_ = server.Handle(wire, wire)
+				}(c)
 			}
-			return e
+		}(endpoint, server)
+	}
+	if ctx.Err() == nil && ready != nil {
+		ready()
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-errors:
+		if ctx.Err() != nil {
+			return nil
 		}
-		if testTCP == "" && !parentPeer(c) {
-			c.Close()
-			continue
-		}
-		mu.Lock()
-		if len(conns) >= 32 {
-			mu.Unlock()
-			c.Close()
-			continue
-		}
-		conns[c] = struct{}{}
-		mu.Unlock()
-		done.Add(1)
-		go func() {
-			defer done.Done()
-			defer c.Close()
-			defer func() { mu.Lock(); delete(conns, c); mu.Unlock() }()
-			// Deadlines bound idle peers. Wrap each transfer so an active file
-			// copy does not inherit an absolute lifetime limit.
-			wire := &timedConn{Conn: c}
-			_ = server.Handle(wire, wire)
-		}()
+		return err
 	}
 }
 
@@ -158,7 +224,7 @@ type serviceRun func(context.Context, func()) error
 func main() {
 	root := flag.String("root", "", "explicit guest directory to export")
 	all := flag.Bool("all-roots", false, "export guest Linux root or Windows drive roots")
-	write := flag.Bool("allow-write", false, "allow filesystem mutations (default read-only)")
+	write := flag.Bool("allow-write", false, "enable a separate read/write endpoint; the primary endpoint stays read-only")
 	testTCP := flag.String("test-tcp", "", "test-only literal loopback listener; no TCP fallback")
 	service := flag.Bool("service", false, "run under Windows Service Control Manager")
 	serviceName := flag.String("service-name", "NanaBoxGuestFiles", "Windows service name")
