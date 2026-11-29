@@ -1,4 +1,4 @@
-// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
+﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 // WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos.
 // https://github.com/winfsp/winfsp
 #define WIN32_LEAN_AND_MEAN
@@ -10,6 +10,7 @@
 // Some Windows SDK versions expose NTSTATUS but omit its pointer alias.
 typedef NTSTATUS* PNTSTATUS;
 #include <hvsocket.h>
+#include <objbase.h>
 #include <winfsp/winfsp.h>
 #include <fuse.h>
 #include <fcntl.h>
@@ -26,6 +27,7 @@ typedef NTSTATUS* PNTSTATUS;
 
 #pragma comment(lib,"ws2_32.lib")
 #pragma comment(lib,"advapi32.lib")
+#pragma comment(lib,"ole32.lib")
 
 namespace
 {
@@ -94,7 +96,7 @@ namespace
             }
         }
     public:
-        Connection(unsigned port,bool loopback)
+        Connection(unsigned port,bool loopback,GUID const* runtime=nullptr)
         {
             WSADATA data{};
             if(WSAStartup(MAKEWORD(2,2),&data))throw ProtocolError("Winsock initialization failed");
@@ -115,7 +117,7 @@ namespace
                 else
                 {
                     constexpr GUID parent{0xa42e7cda,0xd03f,0x480c,{0x9c,0xc2,0xa4,0xde,0x20,0xab,0xb8,0x78}};
-                    SOCKADDR_HV addr{};addr.Family=AF_HYPERV;addr.VmId=parent;
+                    SOCKADDR_HV addr{};addr.Family=AF_HYPERV;addr.VmId=runtime?*runtime:parent;
                     addr.ServiceId=GUID{port,0xfacb,0x11e6,{0xbd,0x58,0x64,0,0x6a,0x79,0x86,0xd3}};
                     result=connect(Socket,reinterpret_cast<sockaddr*>(&addr),sizeof(addr));
                 }
@@ -164,9 +166,9 @@ namespace
         bool Closing=false;
         std::thread Watch;
         std::atomic<bool> StartFailed{false};
-        Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy):
-            Wire(port,loopback),
-            P9([this](Bytes const& bytes,std::uint32_t max){return Wire.Exchange(bytes,max);},!loopback),
+        Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr):
+            Wire(port,loopback,runtime),
+            P9([this](Bytes const& bytes,std::uint32_t max){return Wire.Exchange(bytes,max);},!loopback&&!runtime),
             ReadOnly(readOnly),Stop(event.empty()?nullptr:OpenEventW(SYNCHRONIZE,FALSE,event.c_str())),
             Busy(busy.empty()?nullptr:OpenEventW(EVENT_MODIFY_STATE,FALSE,busy.c_str())),
             Done(CreateEventW(nullptr,TRUE,FALSE,nullptr))
@@ -484,24 +486,57 @@ int wmain(int argc,wchar_t** argv)
         std::cout<<"NanaBox 9P2000.L filesystem\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp\n";
         if(argc==2&&std::wstring_view(argv[1])==L"--help")
         {
-            std::cout<<"Usage: nanabox-plan9-winfsp --hvsocket PORT SHARE MOUNTPOINT [--read-only] [--all-users] [--stop-event NAME --busy-event NAME]\n";
+            std::cout<<"Usage: nanabox-plan9-winfsp --hvsocket PORT SHARE MOUNTPOINT [--read-only] [--all-users] [--stop-event NAME --busy-event NAME]\n"
+                <<"       nanabox-plan9-winfsp --guest RUNTIME_GUID PORT SHARE MOUNTPOINT [--read-write] [--volume-prefix VM_ALIAS]\n";
             return 0;
         }
         if(argc<5)throw ProtocolError("Specify transport, port, share and mountpoint (see --help)");
-        auto mode=std::wstring_view(argv[1]);bool loopback=mode==L"--test-loopback";
-        if(!loopback&&mode!=L"--hvsocket")throw ProtocolError("Unknown 9P transport");
-        auto portText=std::wstring_view(argv[2]);
+        auto mode=std::wstring_view(argv[1]);bool loopback=mode==L"--test-loopback",guest=mode==L"--guest";
+        if(!loopback&&!guest&&mode!=L"--hvsocket")throw ProtocolError("Unknown 9P transport");
+        GUID runtime{};
+        int portIndex=2;
+        if(guest)
+        {
+            if(argc<6)throw ProtocolError("Specify a runtime GUID, port, share and mountpoint");
+            auto id=std::wstring(argv[2]);
+            if(id.size()==38&&id.front()==L'{'&&id.back()==L'}')id=id.substr(1,36);
+            if(id.size()!=36)throw ProtocolError("Invalid VM runtime GUID");
+            for(std::size_t i=0;i<id.size();++i)
+            {
+                auto c=id[i];
+                if(i==8||i==13||i==18||i==23) { if(c!=L'-')throw ProtocolError("Invalid VM runtime GUID"); }
+                else if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f')||(c>=L'A'&&c<=L'F')))
+                    throw ProtocolError("Invalid VM runtime GUID");
+            }
+            auto text=L"{"+id+L"}";
+            if(FAILED(CLSIDFromString(text.c_str(),&runtime))||IsEqualGUID(runtime,GUID{}))
+                throw ProtocolError("Invalid VM runtime GUID");
+            // A special partition address must not be used as a VM identity.
+            constexpr GUID parent{0xa42e7cda,0xd03f,0x480c,{0x9c,0xc2,0xa4,0xde,0x20,0xab,0xb8,0x78}};
+            constexpr GUID any{0xffffffff,0xffff,0xffff,{0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff}};
+            if(IsEqualGUID(runtime,parent)||IsEqualGUID(runtime,any))throw ProtocolError("A VM runtime GUID is required");
+            portIndex=3;
+        }
+        auto portText=std::wstring_view(argv[portIndex]);
         if(portText.empty()||portText.size()>10||!std::all_of(portText.begin(),portText.end(),[](wchar_t c){return c>=L'0'&&c<=L'9';}))
             throw ProtocolError("Invalid 9P port");
         auto port=std::stoull(std::wstring(portText));
         if(!port||port>=NoFid||(loopback&&port>65535))throw ProtocolError("Invalid 9P port");
-        auto share=Utf8(argv[3]);if(!ValidName(share)||share.size()>200||share.find_first_of(",;")!=std::string::npos)throw ProtocolError("Invalid 9P share name");
-        auto mount=Utf8(argv[4]);
-        bool readOnly=false,allUsers=false;std::wstring stopEvent,busyEvent;
-        for(int i=5;i<argc;++i)
+        auto share=Utf8(argv[portIndex+1]);if(!ValidName(share)||share.size()>200||share.find_first_of(",;")!=std::string::npos)throw ProtocolError("Invalid 9P share name");
+        auto mount=Utf8(argv[portIndex+2]);
+        bool readOnly=guest,allUsers=false;std::wstring stopEvent,busyEvent;std::string volumeAlias;
+        for(int i=portIndex+3;i<argc;++i)
         {
             auto arg=std::wstring_view(argv[i]);
             if(arg==L"--read-only")readOnly=true;
+            else if(arg==L"--read-write")readOnly=false;
+            else if(arg==L"--volume-prefix"&&i+1<argc)
+            {
+                if(!guest&&!loopback)throw ProtocolError("A host UNC prefix requires guest transport");
+                volumeAlias=Utf8(argv[++i]);
+                if(!ValidName(volumeAlias)||volumeAlias.size()>200||volumeAlias.find_first_of(",;")!=std::string::npos)
+                    throw ProtocolError("Invalid VM filesystem alias");
+            }
             else if(arg==L"--all-users")allUsers=true;
             else if(arg==L"--stop-event"&&i+1<argc)stopEvent=argv[++i];
             else if(arg==L"--busy-event"&&i+1<argc)busyEvent=argv[++i];
@@ -513,10 +548,11 @@ int wmain(int argc,wchar_t** argv)
         if(!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_APPLICATION_DIR))
             throw ProtocolError("Cannot configure safe WinFsp DLL loading");
         if(FspLoad(nullptr)<0)throw ProtocolError("Install WinFsp before mounting a 9P share");
-        Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent);
+        Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr);
         ctx.P9.Connect(share);
         {auto root=ctx.P9.Walk("/");auto a=ctx.P9.Getattr(root);if(!Directory(a))throw ProtocolError("9P root is not a directory");ctx.Gid=a.Gid;}
         auto options=std::string("uid=-1,gid=-1,FileInfoTimeout=0,DirInfoTimeout=0,FileSystemName=NanaBox9P,volname=NanaBox9P-")+std::to_string(GetCurrentProcessId());
+        if(!volumeAlias.empty())options+=",VolumePrefix=/vm$/"+volumeAlias;
         if(allUsers)options+=readOnly?",FileSecurity=D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)":",FileSecurity=D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1301bf;;;BU)";
         std::vector<std::string> args{"nanabox-plan9-winfsp","-f","-o",options,mount};
         std::vector<char*> raw;for(auto& arg:args)raw.push_back(arg.data());

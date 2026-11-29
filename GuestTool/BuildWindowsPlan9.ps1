@@ -1,9 +1,14 @@
-param(
+﻿param(
     [ValidateSet('x64','arm64')][string]$Architecture = 'x64',
-    [string]$OutputDirectory = $PSScriptRoot
+    [string]$OutputDirectory = $PSScriptRoot,
+    [string]$WinFspSdkDirectory
 )
 $ErrorActionPreference = 'Stop'
-$winfsp = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\WinFsp' -Name InstallDir -ErrorAction Stop).InstallDir
+$winfsp = if ($WinFspSdkDirectory) {
+    (Resolve-Path -LiteralPath $WinFspSdkDirectory -ErrorAction Stop).Path
+} else {
+    (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\WinFsp' -Name InstallDir -ErrorAction Stop).InstallDir
+}
 if (-not (Test-Path -LiteralPath (Join-Path $winfsp 'inc\fuse\fuse.h'))) { throw 'Install the WinFsp Developer SDK.' }
 $target = if ($Architecture -eq 'arm64') {'a64'} else {'x64'}
 $library = Join-Path $winfsp "lib\winfsp-$target.lib"

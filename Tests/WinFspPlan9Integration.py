@@ -198,6 +198,7 @@ class Server:
         finally:self.listener.close()
 
 kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+kernel.GetLogicalDrives.restype=ctypes.c_uint32
 kernel.CreateEventW.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_int,ctypes.c_wchar_p]
 kernel.CreateEventW.restype=ctypes.c_void_p
 kernel.SetEvent.argtypes=[ctypes.c_void_p]
@@ -229,7 +230,7 @@ def check_image_section(path):
         finally:kernel.CloseHandle(mapping)
     finally:kernel.CloseHandle(handle)
 
-def run(exe, readonly, mappings=False):
+def run(exe, readonly, mappings=False, volume_alias=None):
     server=Server()
     if mappings:
         server.root.children["image.exe"]=Node(contents=pathlib.Path(exe).read_bytes())
@@ -238,10 +239,21 @@ def run(exe, readonly, mappings=False):
     busy=kernel.CreateEventW(None,0,0,event_name+".Busy")
     assert event and busy
     with tempfile.TemporaryDirectory(prefix="NanaBox9P-") as temp:
-        mount=pathlib.Path(temp)/"mount"
+        if volume_alias is None:
+            mount=pathlib.Path(temp)/"mount"
+            mount_arg=str(mount)
+        else:
+            # Network-mode WinFsp filesystems use a UNC prefix and require a
+            # drive-letter or automatic mount point, not a directory mount.
+            used=kernel.GetLogicalDrives()
+            letters=[chr(code) for code in range(ord("Z"),ord("C"),-1) if not used&(1<<(code-ord("A")))]
+            if not letters:raise RuntimeError("No free drive letter for the per-share UNC test")
+            mount=pathlib.Path(letters[0]+":\\")
+            mount_arg=letters[0]+":"
         log=pathlib.Path(temp)/"client.log"
-        command=[exe,"--test-loopback",str(server.port),"TestShare",str(mount),"--stop-event",event_name,"--busy-event",event_name+".Busy"]
+        command=[exe,"--test-loopback",str(server.port),"TestShare",mount_arg,"--stop-event",event_name,"--busy-event",event_name+".Busy"]
         if readonly:command.append("--read-only")
+        if volume_alias is not None:command.extend(["--volume-prefix",volume_alias])
         with log.open("wb") as output:
             process=subprocess.Popen(command,stdout=output,stderr=subprocess.STDOUT)
             try:
@@ -254,6 +266,20 @@ def run(exe, readonly, mappings=False):
                 assert (mount/"Unicode-\u4e16\u754c.txt").read_bytes()==b"UTF-8"
                 assert "hello.txt" in os.listdir(mount)
                 assert (mount/"comma,semicolon;.txt").read_bytes()==b"valid punctuation"
+                if volume_alias is not None:
+                    # Validate the advertised per-share alias directly. Root
+                    # enumeration on the reserved host UNC is not part of the contract.
+                    share_unc=pathlib.Path("\\\\vm$\\"+volume_alias)
+                    assert (share_unc/"hello.txt").read_bytes()==(mount/"hello.txt").read_bytes()
+                    assert (share_unc/"Unicode-\u4e16\u754c.txt").read_bytes()==(mount/"Unicode-\u4e16\u754c.txt").read_bytes()
+                    assert set(os.listdir(share_unc))==set(os.listdir(mount))
+                    try:
+                        (share_unc/"hello.txt").write_bytes(b"must remain read-only")
+                    except OSError:
+                        pass
+                    else:
+                        raise AssertionError("Read-only volume alias accepted a write")
+                    assert (mount/"hello.txt").read_bytes()==b"Hello 9P"
                 if mappings:
                     # Windows page faults and mmap APIs may hold the Python GIL.
                     # Keep the 9P server independent of the mapping process.
@@ -332,6 +358,27 @@ def run(exe, readonly, mappings=False):
                 print(log.read_text(encoding="utf-8",errors="replace"))
     print("WinFsp 9P mount passed:", "read-only" if readonly else "read-write")
 
+def run_cli_rejections(exe):
+    with tempfile.TemporaryDirectory(prefix="NanaBox9P-cli-") as temp:
+        mount=str(pathlib.Path(temp)/"mount")
+        invalid=[
+            ("missing guest arguments",["--guest"]),
+            ("malformed runtime GUID",["--guest","not-a-guid","1","TestShare",mount]),
+            ("nil runtime GUID",["--guest","00000000-0000-0000-0000-000000000000","1","TestShare",mount]),
+            ("parent runtime GUID",["--guest","a42e7cda-d03f-480c-9cc2-a4de20abb878","1","TestShare",mount]),
+            ("any runtime GUID",["--guest","ffffffff-ffff-ffff-ffff-ffffffffffff","1","TestShare",mount]),
+            ("missing volume alias",["--test-loopback","1","TestShare",mount,"--volume-prefix"]),
+            ("comma in volume alias",["--test-loopback","1","TestShare",mount,"--volume-prefix","Bad,Alias"]),
+            ("semicolon in volume alias",["--test-loopback","1","TestShare",mount,"--volume-prefix","Bad;Alias"]),
+            ("slash in volume alias",["--test-loopback","1","TestShare",mount,"--volume-prefix","Bad/Alias"]),
+            ("backslash in volume alias",["--test-loopback","1","TestShare",mount,"--volume-prefix","Bad\\Alias"]),
+        ]
+        for label,args in invalid:
+            result=subprocess.run([exe,*args],capture_output=True,text=True,timeout=15)
+            if result.returncode==0:
+                raise AssertionError(f"Invalid CLI case was accepted: {label}")
+            print("Rejected invalid CLI case:",label)
+
 if __name__=="__main__":
     if len(sys.argv)==3 and sys.argv[1]=="--check-read-maps":
         mount=pathlib.Path(sys.argv[2])
@@ -348,7 +395,9 @@ if __name__=="__main__":
             os.fsync(stream.fileno())
     else:
         binary=str(pathlib.Path(sys.argv[1]).resolve())
+        run_cli_rejections(binary)
         run(binary,False)
         run(binary,True)
         run(binary,False,mappings=True)
         run(binary,True,mappings=True)
+        run(binary,True,volume_alias="UniqueAlias")
