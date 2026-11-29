@@ -158,7 +158,7 @@ namespace
     {
         Connection Wire;
         Client P9;
-        bool ReadOnly;
+        bool ReadOnly,HcsServer;
         std::uint32_t Gid=0;
         Handle Stop,Busy,Done;
         std::shared_mutex Lifecycle;
@@ -169,7 +169,7 @@ namespace
         Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr):
             Wire(port,loopback,runtime),
             P9([this](Bytes const& bytes,std::uint32_t max){return Wire.Exchange(bytes,max);},!loopback&&!runtime),
-            ReadOnly(readOnly),Stop(event.empty()?nullptr:OpenEventW(SYNCHRONIZE,FALSE,event.c_str())),
+            ReadOnly(readOnly),HcsServer(!loopback&&!runtime),Stop(event.empty()?nullptr:OpenEventW(SYNCHRONIZE,FALSE,event.c_str())),
             Busy(busy.empty()?nullptr:OpenEventW(EVENT_MODIFY_STATE,FALSE,busy.c_str())),
             Done(CreateEventW(nullptr,TRUE,FALSE,nullptr))
         {
@@ -389,7 +389,16 @@ namespace
             Ctx().Mutable();auto parts=Path(path);if(parts.empty())throw RemoteError(16);
             auto f=Ctx().P9.Walk(parts);auto a=Ctx().P9.Getattr(f);CheckType(a);
             if(Directory(a)!=directory)throw RemoteError(directory?20:21);
-            Ctx().P9.Remove(f);return 0;
+            if(Ctx().HcsServer)Ctx().P9.Remove(f);
+            else
+            {
+                // Standard 9P2000.L servers need AT_REMOVEDIR for directories.
+                // Tremove has no such flag and some backends translate it to
+                // a file-only unlink. Keep that legacy path for HCS shares.
+                auto parent=Parent(path);
+                Ctx().P9.UnlinkAt(parent.first,parent.second,directory);
+            }
+            return 0;
         });
     }
     int Unlink(char const* path){return Remove(path,false);}

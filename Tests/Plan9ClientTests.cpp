@@ -9,7 +9,7 @@ using namespace NanaBox::P9;
 int main()
 {
     std::set<std::uint32_t> fids;
-    unsigned reads=0,writes=0,clunks=0,removes=0;
+    unsigned reads=0,writes=0,clunks=0,removes=0,unlinkats=0;
     bool badTag=false,partial=false,shortRead=false;
     std::uint64_t initial=0x100000000ull;
     auto qid=[](Writer& w){w.U8(0).U32(1).U64(42);};
@@ -65,6 +65,14 @@ int main()
         case 8:assert(fids.count(req.U32()));response.U32(0).U32(4096).U64(100).U64(20).U64(10).U64(30).U64(15).U64(1).U32(255);break;
         case 72:assert(fids.count(req.U32())&&req.String()=="dir"&&req.U32()==0755&&req.U32()==100);qid(response);break;
         case 74:assert(fids.count(req.U32())&&req.String()=="old"&&fids.count(req.U32())&&req.String()=="new");break;
+        case 76:
+        {
+            assert(fids.count(req.U32()));auto name=req.String();auto flags=req.U32();
+            if(name=="file")assert(flags==0);
+            else if(name=="dir")assert(flags==0x200);
+            else assert(false);
+            ++unlinkats;break;
+        }
         case 120:assert(fids.erase(req.U32())==1);++clunks;break;
         case 122:assert(fids.erase(req.U32())==1);++removes;break;
         default:assert(false);
@@ -90,6 +98,9 @@ int main()
             auto dir=c.Readdir(root,0);assert(dir.size()==1&&dir[0].Name=="file"&&dir[0].Offset==99);
             assert(c.Readdir(root,99).empty());
             c.Mkdir(root,"dir",0755,100);c.Rename(root,"old",root,"new");
+            c.UnlinkAt(root,"file",false);c.UnlinkAt(root,"dir",true);assert(unlinkats==2);
+            try{c.UnlinkAt(root,"../escape",false);assert(false);}catch(RemoteError const& e){assert(e.Number==22);}
+            assert(unlinkats==2);
             auto newFile=c.Walk("/");c.Create(newFile,"new",0xc2,0644,100);c.Remove(newFile);
             assert(removes==1);
         }

@@ -147,6 +147,16 @@ class Server:
             parent=self.node(r.get("I"));old=r.string();dest=self.node(r.get("I"));new=r.string()
             if old not in parent.children:raise OSError(2,"Missing")
             dest.children[new]=parent.children.pop(old);return b""
+        if typ==76:
+            parent=self.node(r.get("I"));name=r.string();flags=r.get("I")
+            if flags not in (0,0x200):raise OSError(22,"Invalid unlink flags")
+            if not parent.directory:raise OSError(20,"Not a directory")
+            if name not in parent.children:raise OSError(2,"Missing")
+            child=parent.children[name]
+            if child.directory!=(flags==0x200):raise OSError(21 if child.directory else 20,"Wrong file type")
+            if child.directory and child.children:raise OSError(39,"Not empty")
+            del parent.children[name]
+            return b""
         if typ==122:
             fid=r.get("I");node=self.node(fid);del self.fids[fid]
             def remove(parent):
@@ -343,7 +353,7 @@ def run(exe, readonly, mappings=False, volume_alias=None):
                 if mappings:
                     print("Mapped data and PE image tests passed; cached section retained:",cached_section)
                 if readonly:assert not any(t in server.calls for t in (14,118,122,26,72,74))
-                else:assert all(t in server.calls for t in (14,118,116,122,26,72,74,50))
+                else:assert all(t in server.calls for t in (14,118,116,76,26,72,74,50))
             except Exception:
                 print('Server error:', repr(server.error), 'last requests:', server.calls[-40:], flush=True)
                 raise

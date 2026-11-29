@@ -1,4 +1,4 @@
-// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
+﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #pragma once
 
 #include <algorithm>
@@ -323,6 +323,11 @@ namespace NanaBox::P9
             // Tremove implicitly clunks the fid, even when removal fails.
             f.Owner=nullptr;f.Value=NoFid;
             Call(122,Writer().U32(id)).End();
+        }
+        void UnlinkAt(Fid const& parent,std::string_view name,bool directory)
+        {
+            if(!Component(name))throw RemoteError(22);
+            Call(76,Writer().U32(Number(parent)).String(name).U32(directory?0x200u:0u)).End();
         }
         void Rename(Fid const& oldParent,std::string_view oldName,Fid const& newParent,std::string_view newName)
         {
