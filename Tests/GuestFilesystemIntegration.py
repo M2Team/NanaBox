@@ -22,6 +22,85 @@ STARTF_USESHOWWINDOW = 0x00000001
 SW_HIDE = 0
 ACTIVE_SERVERS = []
 
+advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+kernel32.LocalFree.restype = ctypes.c_void_p
+kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+advapi.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+advapi.GetTokenInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
+                                       ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+advapi.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
+advapi.GetNamedSecurityInfoW.argtypes = [ctypes.c_wchar_p, ctypes.c_int, ctypes.c_uint32,
+                                         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                         ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+    ctypes.POINTER(ctypes.c_wchar_p), ctypes.POINTER(ctypes.c_uint32)]
+
+
+def current_user_sid():
+    token = ctypes.c_void_p()
+    if not advapi.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        needed = ctypes.c_uint32()
+        advapi.GetTokenInformation(token, 1, None, 0, ctypes.byref(needed))
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not advapi.GetTokenInformation(token, 1, buffer, needed.value, ctypes.byref(needed)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        sid = ctypes.c_void_p.from_buffer(buffer).value
+        text = ctypes.c_wchar_p()
+        if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return text.value
+        finally:
+            kernel32.LocalFree(text)
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def path_sddl(path):
+    descriptor = ctypes.c_void_p()
+    result = advapi.GetNamedSecurityInfoW(str(path), 1, 0x00000004,
+                                          None, None, None, None,
+                                          ctypes.byref(descriptor))
+    if result:
+        raise OSError(result, f"GetNamedSecurityInfoW failed for {path}")
+    try:
+        sddl = ctypes.c_wchar_p()
+        length = ctypes.c_uint32()
+        if not advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor, 1, 0x00000004, ctypes.byref(sddl), ctypes.byref(length)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            return sddl.value
+        finally:
+            kernel32.LocalFree(sddl)
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+def assert_caller_acl(path, writable, sid):
+    return assert_caller_acl_text(path_sddl(path), path, writable, sid)
+
+
+def assert_caller_acl_text(sddl, path, writable, sid):
+    trustees = __import__("re").findall(r"\(A;[^;]*;[^;]*;;;([^)]*)\)", sddl)
+    expected = {"SY", sid}
+    if set(trustees) != expected:
+        raise AssertionError(f"Unexpected ACL trustees for {path}: {sddl}")
+    if any(trustee in {"BU", "WD", "BA"} for trustee in trustees):
+        raise AssertionError(f"Broad ACL trustee found for {path}: {sddl}")
+    rights = "FA" if writable else "0x1200a9"
+    if f"(A;;{rights};;;{sid})" not in sddl:
+        raise AssertionError(f"Caller ACL rights do not match {'RW' if writable else 'RO'} for {path}: {sddl}")
+    if "(A;;FA;;;SY)" not in sddl:
+        raise AssertionError(f"SYSTEM full access missing for {path}: {sddl}")
+    return sddl
+
 
 def hidden_startup():
     startup = subprocess.STARTUPINFO()
@@ -122,13 +201,14 @@ def stop_server(process, log):
 
 
 class ClientMount:
-    def __init__(self, executable, port, mount, readonly=False, alias=None):
+    def __init__(self, executable, port, mount, readonly=False, alias=None, all_users=False):
         self.executable = executable
         self.port = port
         self.mount = pathlib.Path(mount)
         self.mount_arg = str(self.mount)
         self.readonly = readonly
         self.alias = alias
+        self.all_users = all_users
         self.event_name = "Local\\NanaBox.GuestFilesystem." + uuid.uuid4().hex
         self.stop_event = kernel.CreateEventW(None, 0, 0, self.event_name)
         self.busy_event = kernel.CreateEventW(None, 0, 0, self.event_name + ".Busy")
@@ -148,6 +228,8 @@ class ClientMount:
             command.append("--read-only")
         if self.alias:
             command.extend(["--volume-prefix", self.alias])
+        if self.all_users:
+            command.append("--all-users")
         self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                                         stdout=self.log_file, stderr=subprocess.STDOUT,
                                         creationflags=0x08000000)
@@ -350,22 +432,41 @@ def assert_rw_server(server_exe, client_exe, output, temp_root, state):
     state["rw"]["server_shutdown_exit"] = 0
 
 
-def assert_unc_alias(server_exe, client_exe, output, temp_root, state, writable):
-    label = "unc-rw" if writable else "unc-readonly"
+def assert_unc_alias(server_exe, client_exe, output, temp_root, state, writable,
+                     client_readonly=False, all_users=False):
+    label = ("unc-rw" if writable else "unc-readonly") + ("-client-ro" if client_readonly else "-client-rw")
+    if all_users:
+        label += "-all-users"
     export = temp_root / (label + "-export")
     write_initial_export(export)
     process, log, port = start_server(server_exe, export, writable, output / (label + "-server.log"))
     code, mount, mount_arg = free_drive_mountpoint()
-    client = ClientMount(client_exe, port, mount, alias="UniqueAlias")
+    client = ClientMount(client_exe, port, mount, readonly=client_readonly,
+                         alias="UniqueAlias", all_users=all_users)
+    sid = current_user_sid()
     # ClientMount normally passes its mount path. The network provider requires
     # the bare drive letter while Python accesses the corresponding drive root.
     client.mount_arg = mount_arg
     try:
         client.start(output / (label + "-client.log"))
         share = pathlib.Path("\\\\vm$\\UniqueAlias")
+        descriptors = {"drive_root": path_sddl(mount),
+                       "drive_file": path_sddl(mount / "hello.txt"),
+                       "unc_root": path_sddl(share),
+                       "unc_file": path_sddl(share / "hello.txt")}
+        for object_path, sddl in descriptors.items():
+            if all_users:
+                trustees = __import__("re").findall(r"\(A;[^;]*;[^;]*;;;([^)]*)\)", sddl)
+                if set(trustees) != {"SY", "BA", "BU"}:
+                    raise AssertionError(f"Explicit --all-users trustees changed for {object_path}: {sddl}")
+                expected = "0x1200a9" if client_readonly else "0x1301bf"
+                if f"(A;;;{expected};;;BU)" in sddl or f"(A;;{expected};;;BU)" not in sddl:
+                    raise AssertionError(f"Explicit --all-users rights changed for {object_path}: {sddl}")
+            else:
+                assert_caller_acl_text(sddl, object_path, not client_readonly, sid)
         assert (share / "hello.txt").read_bytes() == (mount / "hello.txt").read_bytes()
         assert (share / "Unicode-世界.txt").read_bytes() == (mount / "Unicode-世界.txt").read_bytes()
-        if writable:
+        if writable and not client_readonly:
             from_unc = share / "from-unc.txt"
             from_unc.write_bytes(b"UNC to drive")
             assert (mount / "from-unc.txt").read_bytes() == b"UNC to drive"
@@ -374,7 +475,7 @@ def assert_unc_alias(server_exe, client_exe, output, temp_root, state, writable)
             assert (share / "from-drive.txt").read_bytes() == b"drive to UNC"
             assert (export / "from-unc.txt").read_bytes() == b"UNC to drive"
             assert (export / "from-drive.txt").read_bytes() == b"drive to UNC"
-        else:
+        elif not writable and not client_readonly:
             try:
                 (share / "denied-by-unc.txt").write_bytes(b"must be denied")
             except OSError:
@@ -383,8 +484,16 @@ def assert_unc_alias(server_exe, client_exe, output, temp_root, state, writable)
                 raise AssertionError("Default read-only guest server accepted a UNC write")
             assert not (export / "denied-by-unc.txt").exists()
             assert (mount / "hello.txt").read_bytes() == b"Hello guest 9P"
+        else:
+            assert (share / "hello.txt").read_bytes() == b"Hello guest 9P"
         state[label] = {"mount_drive": chr(code), "unc": "\\\\vm$\\UniqueAlias",
-                        "bidirectional_visibility": writable, "readonly_write_denied": not writable}
+                        "bidirectional_visibility": writable and not client_readonly,
+                        "server_readonly_write_denied": not writable and not client_readonly,
+                        "client_readonly": client_readonly, "explicit_all_users": all_users,
+                        "caller_sid": sid, "security_descriptors": descriptors,
+                        "acl_trustees": (["SY", "BA", "BU"] if all_users else ["SY", sid]),
+                        "broad_trustees_absent": not all_users,
+                        "acl_policy_verified": True}
     finally:
         client.close()
     stop_server(process, log)
@@ -406,8 +515,10 @@ def main():
     try:
         assert_readonly_server(server_exe, client_exe, output, temp_root, state)
         assert_rw_server(server_exe, client_exe, output, temp_root, state)
-        assert_unc_alias(server_exe, client_exe, output, temp_root, state, False)
-        assert_unc_alias(server_exe, client_exe, output, temp_root, state, True)
+        assert_unc_alias(server_exe, client_exe, output, temp_root, state, False, True)
+        assert_unc_alias(server_exe, client_exe, output, temp_root, state, False, True, True)
+        assert_unc_alias(server_exe, client_exe, output, temp_root, state, False, False)
+        assert_unc_alias(server_exe, client_exe, output, temp_root, state, True, False)
         state["success"] = not state.get("issues")
     finally:
         cleanup_errors = []

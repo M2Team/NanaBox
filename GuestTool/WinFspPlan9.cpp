@@ -11,6 +11,7 @@
 typedef NTSTATUS* PNTSTATUS;
 #include <hvsocket.h>
 #include <objbase.h>
+#include <sddl.h>
 #include <winfsp/winfsp.h>
 #include <fuse.h>
 #include <fcntl.h>
@@ -50,6 +51,25 @@ namespace
         if(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),result.data(),n,nullptr,nullptr)!=n)
             throw RemoteError(22);
         return result;
+    }
+    std::string CallerFileSecurity(bool readOnly)
+    {
+        Handle token;
+        if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.Value))
+            throw ProtocolError("Cannot query the filesystem caller identity");
+        DWORD bytes=0;
+        if(GetTokenInformation(token.Value,TokenUser,nullptr,0,&bytes)||GetLastError()!=ERROR_INSUFFICIENT_BUFFER||
+            bytes<sizeof(TOKEN_USER)||bytes>65536)
+            throw ProtocolError("Cannot query the filesystem caller identity");
+        std::vector<unsigned char> data(bytes);
+        if(!GetTokenInformation(token.Value,TokenUser,data.data(),bytes,&bytes))
+            throw ProtocolError("Cannot query the filesystem caller identity");
+        struct LocalString { LPWSTR Value=nullptr;~LocalString(){LocalFree(Value);} } sid;
+        if(!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid,&sid.Value))
+            throw ProtocolError("Cannot encode the filesystem caller identity");
+        // The VM's file metadata cannot choose the host access principals.
+        // A broker must launch this worker under the authorized caller token.
+        return std::string("D:P(A;;FA;;;SY)(A;;")+(readOnly?"0x1200a9":"FA")+";;;"+Utf8(sid.Value)+")";
     }
     std::wstring Wide(std::string_view value)
     {
@@ -563,6 +583,7 @@ int wmain(int argc,wchar_t** argv)
         auto options=std::string("uid=-1,gid=-1,FileInfoTimeout=0,DirInfoTimeout=0,FileSystemName=NanaBox9P,volname=NanaBox9P-")+std::to_string(GetCurrentProcessId());
         if(!volumeAlias.empty())options+=",VolumePrefix=/vm$/"+volumeAlias;
         if(allUsers)options+=readOnly?",FileSecurity=D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)":",FileSecurity=D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1301bf;;;BU)";
+        else if(guest||!volumeAlias.empty())options+=",FileSecurity="+CallerFileSecurity(readOnly);
         std::vector<std::string> args{"nanabox-plan9-winfsp","-f","-o",options,mount};
         std::vector<char*> raw;for(auto& arg:args)raw.push_back(arg.data());
         auto ops=Operations();
