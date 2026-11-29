@@ -205,7 +205,7 @@ namespace
         std::shared_mutex Lifecycle;
         std::atomic<unsigned> OpenHandles{0};
         bool Closing=false;
-        std::thread Watch;
+        std::thread Watch,KeepAlive;
         std::atomic<bool> StartFailed{false};
         Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr,bool trace=false):
             Wire(port,loopback,runtime,trace),
@@ -218,7 +218,12 @@ namespace
                 throw ProtocolError("Cannot open mount control events");
         }
         ~Context(){StopWatch();}
-        void StopWatch(){if(Watch.joinable()){SetEvent(Done.Value);Watch.join();}}
+        void StopWatch()
+        {
+            SetEvent(Done.Value);
+            if(Watch.joinable())Watch.join();
+            if(KeepAlive.joinable())KeepAlive.join();
+        }
         void Mutable()const{if(ReadOnly)throw RemoteError(30);}
     };
     Context& Ctx(){return *static_cast<Context*>(fuse_get_context()->private_data);}
@@ -490,10 +495,35 @@ namespace
         auto& ctx=Ctx();
         ctx.Wire.Stage("filesystem-init");
         if(ctx.ReadOnly)conn->want|=conn->capable&FSP_FUSE_CAP_READ_ONLY;
-        if(ctx.Stop.Value)
+        auto fs=fuse_get_context()->fuse;
+        try
         {
-            auto fs=fuse_get_context()->fuse;
-            try
+            if(!ctx.HcsServer)
+            {
+                // Standard guest servers bound idle connections. Keep the
+                // mounted session alive using existing read-only 9P requests;
+                // do not weaken server deadlines or invent a control protocol.
+                ctx.KeepAlive=std::thread([&ctx,fs]{
+                    while(WaitForSingleObject(ctx.Done.Value,10000)==WAIT_TIMEOUT)
+                    {
+                        try
+                        {
+                            std::shared_lock<std::shared_mutex> lock(ctx.Lifecycle);
+                            if(ctx.Closing)return;
+                            auto root=ctx.P9.Walk("/");
+                            (void)ctx.P9.Getattr(root);
+                        }
+                        catch(...)
+                        {
+                            ctx.StartFailed=true;
+                            ctx.Wire.Stage("keepalive-failed");
+                            fuse_exit(fs);
+                            return;
+                        }
+                    }
+                });
+            }
+            if(ctx.Stop.Value)
             {
                 ctx.Watch=std::thread([&ctx,fs]{
                     HANDLE events[]={ctx.Done.Value,ctx.Stop.Value};
@@ -512,8 +542,8 @@ namespace
                     }
                 });
             }
-            catch(...){ctx.StartFailed=true;fuse_exit(fs);}
         }
+        catch(...){ctx.StartFailed=true;fuse_exit(fs);}
         return &ctx;
     }
     void Destroy(void* data){static_cast<Context*>(data)->StopWatch();}
