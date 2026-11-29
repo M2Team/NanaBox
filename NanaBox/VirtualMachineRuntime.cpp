@@ -136,7 +136,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
         NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter);
         if (Adapter.Connected)
         {
-            NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.Name, Adapter);
+            NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.Name, Adapter, !this->m_Configuration.SaveStateFile.empty());
             CreatedEndpoints.push_back(Adapter);
         }
     }
