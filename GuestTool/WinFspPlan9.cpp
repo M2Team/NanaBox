@@ -105,6 +105,18 @@ namespace
     class Connection
     {
         SOCKET Socket=INVALID_SOCKET;
+        bool Trace=false;
+        unsigned TraceRecords=0;
+        void TraceFrame(char const* direction,Bytes const& frame)
+        {
+            if(!Trace||frame.size()<7||TraceRecords>=10000)return;
+            ++TraceRecords;
+            // Header metadata only: never print paths, share names or payloads.
+            auto tag=static_cast<unsigned>(frame[5])|(static_cast<unsigned>(frame[6])<<8);
+            std::cerr<<"9P "<<direction<<" type="<<static_cast<unsigned>(frame[4])
+                <<" tag="<<tag<<" bytes="<<frame.size()<<'\n';
+            if(TraceRecords==10000)std::cerr<<"9P trace record limit reached\n";
+        }
         void Transfer(void* buffer,std::size_t size,bool writing)
         {
             auto bytes=static_cast<char*>(buffer);
@@ -117,7 +129,7 @@ namespace
             }
         }
     public:
-        Connection(unsigned port,bool loopback,GUID const* runtime=nullptr)
+        Connection(unsigned port,bool loopback,GUID const* runtime=nullptr,bool trace=false):Trace(trace)
         {
             WSADATA data{};
             if(WSAStartup(MAKEWORD(2,2),&data))throw ProtocolError("Winsock initialization failed");
@@ -167,14 +179,18 @@ namespace
         }
         ~Connection(){if(Socket!=INVALID_SOCKET)closesocket(Socket);WSACleanup();}
         Connection(Connection const&)=delete;
+        void Stage(char const* stage)
+        {if(Trace)std::cerr<<"9P stage "<<stage<<'\n';}
         Bytes Exchange(Bytes const& request,std::uint32_t maximum)
         {
+            TraceFrame("request",request);
             Transfer(const_cast<std::uint8_t*>(request.data()),request.size(),true);
             Bytes response(4);Transfer(response.data(),4,false);
             Reader header(response);
             auto length=header.U32();
             if(length<7||length>maximum)throw ProtocolError("Invalid 9P message length");
             response.resize(length);Transfer(response.data()+4,length-4,false);
+            TraceFrame("response",response);
             return response;
         }
     };
@@ -191,8 +207,8 @@ namespace
         bool Closing=false;
         std::thread Watch;
         std::atomic<bool> StartFailed{false};
-        Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr):
-            Wire(port,loopback,runtime),
+        Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr,bool trace=false):
+            Wire(port,loopback,runtime,trace),
             P9([this](Bytes const& bytes,std::uint32_t max){return Wire.Exchange(bytes,max);},!loopback&&!runtime),
             ReadOnly(readOnly),HcsServer(!loopback&&!runtime),Stop(event.empty()?nullptr:OpenEventW(SYNCHRONIZE,FALSE,event.c_str())),
             Busy(busy.empty()?nullptr:OpenEventW(EVENT_MODIFY_STATE,FALSE,busy.c_str())),
@@ -472,6 +488,7 @@ namespace
     void* Init(fuse_conn_info* conn)
     {
         auto& ctx=Ctx();
+        ctx.Wire.Stage("filesystem-init");
         if(ctx.ReadOnly)conn->want|=conn->capable&FSP_FUSE_CAP_READ_ONLY;
         if(ctx.Stop.Value)
         {
@@ -521,7 +538,8 @@ int wmain(int argc,wchar_t** argv)
         if(argc==2&&std::wstring_view(argv[1])==L"--help")
         {
             std::cout<<"Usage: nanabox-plan9-winfsp --hvsocket PORT SHARE MOUNTPOINT [--read-only] [--all-users] [--stop-event NAME --busy-event NAME]\n"
-                <<"       nanabox-plan9-winfsp --guest RUNTIME_GUID PORT SHARE MOUNTPOINT [--read-write] [--volume-prefix VM_ALIAS]\n";
+                <<"       nanabox-plan9-winfsp --guest RUNTIME_GUID PORT SHARE MOUNTPOINT [--read-write] [--volume-prefix VM_ALIAS]\n"
+                <<"       Add --trace-protocol for bounded header-only diagnostic output.\n";
             return 0;
         }
         if(argc<5)throw ProtocolError("Specify transport, port, share and mountpoint (see --help)");
@@ -558,7 +576,7 @@ int wmain(int argc,wchar_t** argv)
         if(!port||port>=NoFid||(loopback&&port>65535))throw ProtocolError("Invalid 9P port");
         auto share=Utf8(argv[portIndex+1]);if(!ValidName(share)||share.size()>200||share.find_first_of(",;")!=std::string::npos)throw ProtocolError("Invalid 9P share name");
         auto mount=Utf8(argv[portIndex+2]);
-        bool readOnly=guest,allUsers=false;std::wstring stopEvent,busyEvent;std::string volumeAlias;
+        bool readOnly=guest,allUsers=false,trace=false;std::wstring stopEvent,busyEvent;std::string volumeAlias;
         for(int i=portIndex+3;i<argc;++i)
         {
             auto arg=std::wstring_view(argv[i]);
@@ -572,6 +590,7 @@ int wmain(int argc,wchar_t** argv)
                     throw ProtocolError("Invalid VM filesystem alias");
             }
             else if(arg==L"--all-users")allUsers=true;
+            else if(arg==L"--trace-protocol")trace=true;
             else if(arg==L"--stop-event"&&i+1<argc)stopEvent=argv[++i];
             else if(arg==L"--busy-event"&&i+1<argc)busyEvent=argv[++i];
             else throw ProtocolError("Unknown 9P option");
@@ -582,8 +601,10 @@ int wmain(int argc,wchar_t** argv)
         if(!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_APPLICATION_DIR))
             throw ProtocolError("Cannot configure safe WinFsp DLL loading");
         if(FspLoad(nullptr)<0)throw ProtocolError("Install WinFsp before mounting a 9P share");
-        Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr);
+        Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr,trace);
+        ctx.Wire.Stage("attach");
         ctx.P9.Connect(share);
+        ctx.Wire.Stage("root-metadata");
         {auto root=ctx.P9.Walk("/");auto a=ctx.P9.Getattr(root);if(!Directory(a))throw ProtocolError("9P root is not a directory");ctx.Gid=a.Gid;}
         auto options=std::string("uid=-1,gid=-1,FileInfoTimeout=0,DirInfoTimeout=0,FileSystemName=NanaBox9P,volname=NanaBox9P-")+std::to_string(GetCurrentProcessId());
         if(!volumeAlias.empty())options+=",VolumePrefix=/vm$/"+volumeAlias;
@@ -592,6 +613,7 @@ int wmain(int argc,wchar_t** argv)
         std::vector<std::string> args{"nanabox-plan9-winfsp","-f","-o",options,mount};
         std::vector<char*> raw;for(auto& arg:args)raw.push_back(arg.data());
         auto ops=Operations();
+        ctx.Wire.Stage("filesystem-loop");
         auto result=fuse_main(static_cast<int>(raw.size()),raw.data(),&ops,&ctx);
         return result||ctx.StartFailed?1:0;
     }
