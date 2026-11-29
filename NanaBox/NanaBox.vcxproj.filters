@@ -18,6 +18,8 @@
       <Filter>Configuration</Filter>
     </ClCompile>
     <ClCompile Include="MainWindow.cpp" />
+    <ClCompile Include="RuntimeControl.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="RuntimeService.cpp" />
     <ClCompile Include="VirtualMachineRuntime.cpp">
       <Filter>HostCompute</Filter>
     </ClCompile>
@@ -54,6 +56,12 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="Utils.h" />
     <ClInclude Include="WorkspaceHistory.h" />
+    <ClInclude Include="WorkspaceCatalog.h" />
+    <ClInclude Include="ScsiTopology.h" />
+    <ClInclude Include="NetworkPortSettings.h" />
+    <ClInclude Include="ScsiReconciliation.h" />
+    <ClInclude Include="RuntimeControl.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="RuntimeService.h" />
     <ClInclude Include="ConfigurationManager.h">
       <Filter>Configuration</Filter>
     </ClInclude>
@@ -104,7 +112,6 @@
     <Page Include="NewVirtualHardDiskPage.xaml" />
     <Page Include="QuickStartPage.xaml" />
     <Page Include="AboutPage.xaml" />
-    <Page Include="SponsorPage.xaml" />
     <Page Include="ResizeVirtualHardDiskPage.xaml" />
     <Page Include="VirtualMachineSettingsPage.xaml" />
   </ItemGroup>
@@ -164,12 +171,6 @@
       <Filter>Strings\en</Filter>
     </PRIResource>
     <PRIResource Include="Strings\zh-Hans\AboutPage.resw">
-      <Filter>Strings\zh-Hans</Filter>
-    </PRIResource>
-    <PRIResource Include="Strings\en\SponsorPage.resw">
-      <Filter>Strings\en</Filter>
-    </PRIResource>
-    <PRIResource Include="Strings\zh-Hans\SponsorPage.resw">
       <Filter>Strings\zh-Hans</Filter>
     </PRIResource>
     <PRIResource Include="Strings\en\VirtualMachineSettingsPage.resw">

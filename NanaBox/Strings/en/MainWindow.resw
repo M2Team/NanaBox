@@ -213,14 +213,6 @@
     <value>Restore Virtual Machine Window Size</value>
     <comment>Restore Virtual Machine Window Size</comment>
   </data>
-  <data name="SponsorButton.AcquireText" xml:space="preserve">
-    <value>Sponsor NanaBox</value>
-    <comment>Sponsor NanaBox</comment>
-  </data>
-  <data name="SponsorButton.SponsoredText" xml:space="preserve">
-    <value>Appreciate your sponsorship</value>
-    <comment>Appreciate your sponsorship</comment>
-  </data>
   <data name="VirtualMachineSettingsButton.AutomationProperties.Name" xml:space="preserve">
     <value>Virtual Machine Settings</value>
     <comment>Virtual Machine Settings</comment>
@@ -242,7 +234,7 @@
     <value>Save state and close</value>
   </data>
   <data name="PowerOffAction.Text" xml:space="preserve">
-    <value>Force power off</value>
+    <value>Force shut down</value>
   </data>
   <data name="ForcePowerOffConfirm" xml:space="preserve">
     <value>Force power off the virtual machine? Unsaved guest data may be lost.</value>
@@ -253,4 +245,12 @@
   <data name="TypeClipboardTextButton.ToolTipService.ToolTip" xml:space="preserve">
     <value>Type clipboard text with the configured keyboard layout</value>
   </data>
+  <data name="RestartAction.Text" xml:space="preserve"><value>Restart</value></data>
+  <data name="ForceRestartAction.Text" xml:space="preserve"><value>Force restart</value></data>
+  <data name="ForceRestartConfirm" xml:space="preserve"><value>Force restart this virtual machine? Unsaved guest data may be lost.</value></data>
+  <data name="NetworkMenu.AutomationProperties.Name" xml:space="preserve"><value>Network adapters</value></data>
+  <data name="NetworkMenu.ToolTipService.ToolTip" xml:space="preserve"><value>Connect or disconnect a virtual network adapter</value></data>
+  <data name="NetworkAdapter" xml:space="preserve"><value>Network adapter</value></data>
+  <data name="ConnectAdapter" xml:space="preserve"><value>Connect</value></data>
+  <data name="DisconnectAdapter" xml:space="preserve"><value>Disconnect</value></data>
 </root>

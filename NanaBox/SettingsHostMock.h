@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "VirtualMachineSettingsPage.h"
 #include <Mile.Json.h>
 #include <map>
@@ -19,6 +19,7 @@ namespace NanaBox
             std::mutex Mutex;
             std::vector<HostNetworkInfo> Networks;
             Json Switches = Json::array();
+            Json HostNics = Json::array();
             Json Creators = Json::array();
             Json Machines = Json::array();
             std::map<std::string, Json> HcnObjects;
@@ -366,7 +367,7 @@ namespace NanaBox
                     else if (Action == "VmmsDiskDetach" || Action == "VmmsDiskQoS" || Action == "VmmsDvdMount" ||
                         Action == "VmmsDvdRemove" || Action == "VmmsNicRemove" || Action == "VmmsNicConnect" ||
                         Action == "VmmsNicDisconnect" || Action == "VmmsNicMac" || Action == "VmmsNicVlan" ||
-                        Action == "VmmsNicGuard" || Action == "VmmsIntegration")
+                        Action == "VmmsNicGuard" || Action == "VmmsNicRename" || Action == "VmmsIntegration")
                     {
                         auto& Devices = Machine.at("Devices");
                         auto Device = Find(Devices, Text("DeviceId"));
@@ -390,6 +391,7 @@ namespace NanaBox
                         }
                         else if (Action == "VmmsNicDisconnect") (*Device)["SwitchName"] = "";
                         else if (Action == "VmmsNicMac") (*Device)["MacAddress"] = Text("Mac");
+                        else if (Action == "VmmsNicRename") (*Device)["Name"] = Text("Name");
                         else if (Action == "VmmsNicVlan") (*Device)["Vlan"] = A.at("Vlan");
                         else if (Action == "VmmsNicGuard")
                             for (auto Key : {"DhcpGuard", "RouterGuard", "Spoofing"}) (*Device)[Key] = A.at(Key);
@@ -424,9 +426,37 @@ namespace NanaBox
                     {"PartitionableGpus", Json::array({Json{{"Id", "auto"}, {"Name", "Automatic GPU selection"}},
                         Json{{"Id", "mock-gpu-path"}, {"Name", "Mock partitionable GPU"}}})}};
             }
+            else if (Action == "HostSwitchUplinks")
+            {
+                auto Switch = Find(Data->Switches, Text("Id"));
+                if (!Switch->value("EmbeddedTeaming", false)) throw winrt::hresult_invalid_argument();
+                (*Switch)["UplinkIds"] = A.at("Adapters");
+                Result = {{"Items", Data->HostNics}, {"Switches", Data->Switches}};
+            }
+            else if (Action == "HostSwitchRename") Find(Data->Switches, Text("Id"))->at("Name") = Name();
+            else if (Action.starts_with("HostNic"))
+            {
+                if (Action == "HostNicCreate")
+                {
+                    auto Switch = Find(Data->Switches, Text("SwitchId"));
+                    Data->HostNics.push_back(Json{{"Id", NewId()}, {"Name", Text("Name")},
+                        {"SwitchId", Text("SwitchId")}, {"Switch", Switch->at("Name")}, {"Status", "Up"}, {"AdminStatus", "Up"}, {"AccessVlanId", 0}});
+                }
+                else if (Action != "HostNicList")
+                {
+                    auto Nic = Find(Data->HostNics, Text("Id"));
+                    if (Action == "HostNicDelete") Data->HostNics.erase(Nic);
+                    else if (Action == "HostNicRename") Nic->at("Name") = Text("Name");
+                    else if (Action == "HostNicEnable" || Action == "HostNicDisable") { (*Nic)["Status"] = Action == "HostNicEnable" ? "Up" : "Disabled"; (*Nic)["AdminStatus"] = Action == "HostNicEnable" ? "Up" : "Down"; }
+                    else if (Action == "HostNicVlan") (*Nic)["AccessVlanId"] = A.at("Vlan");
+                    else throw winrt::hresult_invalid_argument();
+                }
+                Result = {{"Items", Data->HostNics}, {"Switches", Data->Switches}};
+            }
             else if (Action == "SwitchList") Result = Data->Switches;
             else if (Action == "AdapterList")
-                Result = Json::array({Json{{"Name", "Mock Ethernet"}, {"Status", "Up"}}});
+                Result = Json::array({Json{{"Id", "00000000-0000-0000-0000-000000001001"}, {"Name", "Mock Ethernet"}, {"Description", "Mock Ethernet Adapter"}, {"Status", "Up"}},
+                    Json{{"Id", "00000000-0000-0000-0000-000000001002"}, {"Name", "Mock Ethernet 2"}, {"Description", "Mock Ethernet Adapter #2"}, {"Status", "Up"}}});
             else if (Action == "CreatorList") Result = Data->Creators;
             else if (Action == "SwitchCreate")
             {
@@ -437,7 +467,8 @@ namespace NanaBox
                 auto Type = Text("Type");
                 if (Type != "Private" && Type != "Internal" && Type != "External") throw winrt::hresult_invalid_argument();
                 if (Type == "External" && Text("Adapter") != "Mock Ethernet") throw winrt::hresult_invalid_argument();
-                Data->Switches.push_back(Json{{"Id", NewId()}, {"Name", FullName}, {"Type", Type}});
+                Data->Switches.push_back(Json{{"Id", NewId()}, {"Name", FullName}, {"Type", Type},
+                    {"EmbeddedTeaming", Type == "External" && A.value("Adapters", Json::array()).size() > 1}, {"UplinkIds", A.value("Adapters", Json::array())}});
                 Result["Name"] = FullName;
             }
             else if (Action == "SwitchDelete") Data->Switches.erase(Find(Data->Switches, Text("Id")));

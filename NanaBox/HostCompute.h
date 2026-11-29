@@ -222,6 +222,9 @@ namespace NanaBox
     void DeleteManagedNetwork(winrt::guid const& Id);
     winrt::hstring RunHostManagement(winrt::hstring const& Action, winrt::hstring const& Arguments);
     bool HostManagementSelfTest();
+    void ConfigureOwnedEndpointPort(winrt::guid const& EndpointId, std::string const& Owner,
+        winrt::hstring const& Settings);
+
 
     HcnEndpoint HcnCreateEndpoint(
         HcnNetwork const& NetworkHandle,

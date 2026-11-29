@@ -11,6 +11,10 @@
       <Style TargetType="local:ProgressRing">
         <Setter Property="Foreground" Value="{ThemeResource AccentFillColorDefaultBrush}" />
       </Style>
+      <Style x:Key="NanaBoxDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+        <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+      </Style>
     </ResourceDictionary>
   </Application.Resources>
 </Application>

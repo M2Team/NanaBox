@@ -1,20 +1,58 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('NanaBox-UI-' + [guid]::NewGuid())),
-    [switch]$HostIntegration
+    [switch]$HostIntegration,
+    [switch]$VisualOnly,
+    [switch]$VisualVariants,
+    [switch]$SkipScreenshots,
+    [switch]$PauseForDebugger,
+    [string]$CrashDumpTool,
+    [string]$VisualStartAt = 'TabGeneral',
+    [switch]$TraceLayout,
+    [ValidateSet('Windows','Linux')][string]$VisualGuest = 'Linux'
 )
 $ErrorActionPreference = 'Stop'
+if ($VisualOnly -and $SkipScreenshots) { throw 'Visual review cannot skip screenshots.' }
 . (Join-Path $PSScriptRoot 'ModalUI.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 $Executable = (Resolve-Path $Executable).Path
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $config = Join-Path $OutputDirectory 'ui-test.7b'
-$initial = @{NanaBox=@{Type='VirtualMachine';Version=1;Name='UI automation';GuestType='Windows';ProcessorCount=2;MemorySize=2048;Gpu=@{AssignmentMode='Disabled'}}} | ConvertTo-Json -Depth 10
+$initialSettings = @{NanaBox=@{Type='VirtualMachine';Version=1;Name='UI automation';GuestType='Windows';ProcessorCount=2;MemorySize=2048;Gpu=@{AssignmentMode='Disabled'}}}
+if ($VisualOnly) {
+    if ($HostIntegration) { throw 'Visual review uses the mock backend only.' }
+    $shareRoot = Join-Path $OutputDirectory 'Sample projects'
+    New-Item -ItemType Directory -Path $shareRoot -Force | Out-Null
+    $initialSettings.NanaBox.Name = 'Development workstation'
+    $initialSettings.NanaBox.GuestType = $VisualGuest
+    $initialSettings.NanaBox.ProcessorCount = 4
+    $initialSettings.NanaBox.MemorySize = 8192
+    if ($VisualVariants) { $initialSettings.NanaBox.Gpu = @{AssignmentMode='List';SelectedDevices=@('UI-test-GPU')} }
+    $initialSettings.NanaBox.NetworkAdapters = @(
+        @{Connected=$true;EndpointId=[guid]::NewGuid().ToString();MacAddress='00-15-5D-12-34-01'},
+        @{Connected=$false;EndpointId=[guid]::NewGuid().ToString();MacAddress='00-15-5D-12-34-02'})
+    $initialSettings.NanaBox.ScsiDevices = @(
+        @{Type='VirtualDisk';Path=(Join-Path $OutputDirectory 'System.vhdx')},
+        @{Type='VirtualDisk';Path=(Join-Path $OutputDirectory 'Projects.vhdx')})
+    $initialSettings.NanaBox.Plan9Shares = @(
+        @{Name='Projects';Path=$shareRoot;Port=564;ReadOnly=$false;AutoMount=$true;LinuxMetadata=$true},
+        @{Name='Archives';Path=$shareRoot;Port=565;ReadOnly=$true;AutoMount=$false})
+    $initialSettings.NanaBox.VirtualSmbShares = @(@{Name='Shared files';Path=$shareRoot;ReadOnly=$true;AutoMount=$true})
+}
+$initial = $initialSettings | ConvertTo-Json -Depth 10
 [IO.File]::WriteAllText($config,$initial,(New-Object Text.UTF8Encoding($true)))
 
 $mode = if ($HostIntegration) { '--edit-config-integration-test' } else { '--edit-config-test' }
-$process = Start-Process -FilePath $Executable -ArgumentList ($mode + ' "' + $config + '"') -PassThru
+$previousLayoutTraceFlag = [Environment]::GetEnvironmentVariable('NANABOX_TEST_TRACE_LAYOUT','Process')
+try {
+    if ($TraceLayout) { [Environment]::SetEnvironmentVariable('NANABOX_TEST_TRACE_LAYOUT','1','Process') }
+    $process = Start-NanaBoxUITestProcess $Executable ($mode + ' "' + $config + '"')
+} finally {
+    [Environment]::SetEnvironmentVariable('NANABOX_TEST_TRACE_LAYOUT',$previousLayoutTraceFlag,'Process')
+}
+$dumpMonitor = $null
+$visualManifest = New-Object 'System.Collections.Generic.List[object]'
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $pidCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$process.Id)
 $desc = [System.Windows.Automation.TreeScope]::Descendants
@@ -24,13 +62,19 @@ function Find-Control([string]$Id, [switch]$Optional) {
     do {
         if ($process.HasExited) { throw "NanaBox exited: $($process.ExitCode)" }
         $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
-        foreach ($w in $root.FindAll($children,$pidCondition)) {
+        foreach ($handle in [NanaBoxNativeDialogs]::Windows($process.Id,$false)) {
+            $w = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
             $e = $w.FindFirst($desc,$condition)
             if ($null -ne $e) { return $e }
         }
         if ($Optional) { return $null }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $until)
+    $process.Refresh()
+    Write-Warning ("UI lookup failed: Id={0}; PID={1}; Exited={2}; Executable={3}" -f $Id,$process.Id,$process.HasExited,$Executable)
+    foreach ($handle in [NanaBoxNativeDialogs]::Windows($process.Id,$false)) {
+        Write-Warning ([NanaBoxNativeDialogs]::DescribeWindow($handle))
+    }
     throw "UI control unavailable: $Id"
 }
 function Pattern($element, $pattern) {
@@ -81,6 +125,25 @@ function Set-Check([string]$id,[bool]$value) {
     throw "Toggle failed: $id"
 }
 function Select-Tab([string]$id) {
+    $parentId = switch -Regex ($id) {
+        '^DeviceGpu' { 'TabGpu'; break }
+        '^DeviceStorage' { 'TabStorage'; break }
+        '^DeviceNetwork' { 'TabNetwork'; break }
+        '^(Device(Plan9|Smb)|TabGuestMounts)' { 'TabShares'; break }
+        '^TabGuest(Clock|Files)$' { 'TabGuestTools'; break }
+        '^TabSession(Redirection|Display)$' { 'TabSession'; break }
+        '^TabHost(Switches|Firewall)$' { 'TabHostManagement'; break }
+        '^Tab(Advanced|Security|Firmware)$' { 'TabGeneral'; break }
+    }
+    if ($parentId) {
+        $parent = Find-Control $parentId
+        Scroll $parent
+        $expand = $null
+        if ($parent.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$expand) -and
+            $expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) {
+            $expand.Expand()
+        }
+    }
     $e = Find-Control $id
     Scroll $e
     $expectedHeading = $e.Current.Name
@@ -212,24 +275,146 @@ function Save-Config {
     throw 'Configuration was not saved'
 }
 function Capture([string]$name) {
+    if ($SkipScreenshots) { return }
     Start-Sleep -Milliseconds 350
-    $window = $root.FindAll($children,$pidCondition) | Where-Object { $_.Current.NativeWindowHandle -ne 0 -and -not $_.Current.IsOffscreen } | Select-Object -First 1
-    $bounds = $window.Current.BoundingRectangle
-    $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
-    $area = [System.Drawing.Rectangle]::Intersect($screen, (New-Object System.Drawing.Rectangle([int]$bounds.Left,[int]$bounds.Top,[int]$bounds.Width,[int]$bounds.Height)))
-    if ($area.Width -lt 1 -or $area.Height -lt 1) { throw 'Cannot capture the settings window' }
-    $bitmap = New-Object System.Drawing.Bitmap($area.Width,$area.Height)
-    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-    try {
-        $graphics.CopyFromScreen($area.Location,[System.Drawing.Point]::Empty,$area.Size)
-        $bitmap.Save((Join-Path $OutputDirectory ($name+'.png')))
-    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+    $windowHandle = [NanaBoxNativeDialogs]::MainWindow($process.Id)
+    if ($windowHandle -eq [IntPtr]::Zero) { throw 'No visible native NanaBox window for capture' }
+    Save-NanaBoxWindowScreenshot $Executable $windowHandle (Join-Path $OutputDirectory ($name+'.png'))
 }
 try {
+    if ($VisualOnly) {
+        $null = Find-Control 'NameTextBox'
+        $window = [System.Windows.Automation.AutomationElement]::FromHandle([NanaBoxNativeDialogs]::MainWindow($process.Id))
+        $scale = [NanaBoxNativeDialogs]::GetDpiForWindow([NanaBoxNativeDialogs]::MainWindow($process.Id)) / 96.0
+        if ($scale -le 0) { throw 'Cannot query visual review DPI' }
+        [NanaBoxNativeDialogs]::ResizeWithinWorkArea([NanaBoxNativeDialogs]::MainWindow($process.Id),[int](940 * $scale),[int](720 * $scale))
+        $reviewPages = @('General','Security','Firmware','Advanced','Gpu','Storage','Network','Shares','Session','SessionRedirection','SessionDisplay','Serial','GuestTools','GuestMounts','GuestClock','GuestFiles','HostManagement','HostSwitches','HostFirewall','Vmms','Hcn') | ForEach-Object { @{Id=('Tab'+$_);Section=$_} }
+        $reviewPages += @(
+            @{Id='DeviceStorage0';Section='Storage'}, @{Id='DeviceStorage1';Section='Storage'},
+            @{Id='DeviceNetwork0';Section='Network'}, @{Id='DeviceNetwork1';Section='Network'},
+            @{Id='DevicePlan90';Section='Shares'}, @{Id='DevicePlan91';Section='Shares'},
+            @{Id='DeviceSmb0';Section='Shares'})
+        if ($VisualVariants) {
+            # Enumerate every actual action form without running its mutation.
+            # Only the explicit read-only mock operations below are invoked.
+            [xml]$layout = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $PSScriptRoot) 'NanaBox\VirtualMachineSettingsPage.xaml'))
+            $namespaces = New-Object Xml.XmlNamespaceManager($layout.NameTable)
+            $namespaces.AddNamespace('x','http://schemas.microsoft.com/winfx/2006/xaml')
+            foreach ($form in @(
+                @{Navigation='TabVmms';Section='Vmms';Control='VmmsActionComboBox'},
+                @{Navigation='TabHcn';Section='Hcn';Control='HcnKindComboBox'})) {
+                $picker = $layout.SelectSingleNode("//*[@x:Name='$($form.Control)']",$namespaces)
+                foreach ($item in $picker.ChildNodes) {
+                    if ($item.LocalName -ne 'ComboBoxItem') { continue }
+                    $choice = $item.GetAttribute('AutomationProperties.AutomationId')
+                    if (-not $choice) { throw "Visual action has no automation ID: $($form.Control)" }
+                    $reviewPages += @{Id=$form.Navigation;Section=$form.Section;Variant=$choice;ChoiceControl=$form.Control;Choice=$choice}
+                }
+            }
+            $reviewPages += @(
+                @{Id='DeviceGpu0';Section='Gpu';Variant='expert';Toggle='GpuAdapterExpertCheckBox'},
+                @{Id='DeviceNetwork0';Section='Network';Variant='expert';Toggle='NetworkAdapterExpertCheckBox'},
+                @{Id='DeviceSmb0';Section='Shares';Variant='options';Toggle='VirtualSmbShowOptions'},
+                @{Id='TabNetwork';Section='Network';Variant='mirrored';Toggle='MirroredNetworkingCheckBox'},
+                @{Id='TabHostManagement';Section='HostManagement';Variant='nat';ChoiceControl='NetworkModeComboBox';Choice='NetworkModeNat'},
+                @{Id='TabHostManagement';Section='HostManagement';Variant='custom';Toggle='NetworkExpertCheckBox'},
+                @{Id='TabGuestTools';Section='GuestTools';Variant='heartbeat';Invoke='GuestHeartbeatButton';Result='GuestToolsResult'},
+                @{Id='TabGuestTools';Section='GuestTools';Variant='information';Invoke='GuestInformationButton';Result='GuestToolsResult'},
+                @{Id='TabGuestTools';Section='GuestTools';Variant='error';Invoke='GuestDiagnosticsButton';Result='GuestToolsResult'},
+                @{Id='TabGuestClock';Section='GuestTools';Variant='offset';Invoke='GuestClockQueryButton';Result='GuestToolsResult'},
+                @{Id='TabGuestMounts';Section='GuestTools';Variant='mounts';Invoke='GuestPlan9Button';Result='GuestToolsResult'},
+                @{Id='TabHostSwitches';Section='HostManagement';Variant='list';Invoke='SwitchListButton';Result='HostManagementResult'},
+                @{Id='TabHostFirewall';Section='HostManagement';Variant='list';Invoke='CreatorListButton';Result='HostManagementResult'},
+                @{Id='TabVmms';Section='Vmms';Variant='inventory';Invoke='VmmsListButton';Result='VmmsResultTextBox'})
+        }
+        $startIndex = -1
+        for ($index = 0; $index -lt $reviewPages.Count; $index++) {
+            if ($reviewPages[$index].Id -eq $VisualStartAt) { $startIndex = $index; break }
+        }
+        if ($startIndex -lt 0) { throw "Unknown visual navigation start: $VisualStartAt" }
+        $reviewPages = @($reviewPages | Select-Object -Skip $startIndex)
+        foreach ($reviewPage in $reviewPages) {
+            $section = $reviewPage.Section
+            if ($section -in @('GuestMounts','GuestClock','GuestFiles')) { $section = 'GuestTools' }
+            if ($section -in @('SessionRedirection','SessionDisplay')) { $section = 'Session' }
+            if ($section -in @('HostSwitches','HostFirewall')) { $section = 'HostManagement' }
+            Select-Tab $reviewPage.Id
+            if ($reviewPage.ChoiceControl) { Select-Choice $reviewPage.ChoiceControl $reviewPage.Choice }
+            if ($reviewPage.Toggle) { Set-Check $reviewPage.Toggle $true }
+            if ($reviewPage.Invoke) {
+                $resultPath = $config + '.' + $reviewPage.Result + '.result'
+                $previousWrite = if (Test-Path -LiteralPath $resultPath) { (Get-Item -LiteralPath $resultPath).LastWriteTimeUtc } else { [DateTime]::MinValue }
+                Invoke-Control $reviewPage.Invoke
+                $deadline = [DateTime]::UtcNow.AddSeconds(15)
+                do {
+                    if ((Test-Path -LiteralPath $resultPath) -and (Get-Item -LiteralPath $resultPath).LastWriteTimeUtc -gt $previousWrite) { break }
+                    if ([DateTime]::UtcNow -ge $deadline) { throw "Visual mock operation did not finish: $($reviewPage.Invoke)" }
+                    Start-Sleep -Milliseconds 100
+                } while ($true)
+            }
+            $viewer = Find-Control ('Section'+$section)
+            $scroll = $null
+            $canScroll = $viewer.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$scroll)
+            if ($canScroll -and $scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1,0) }
+            Start-Sleep -Milliseconds 250
+            $reachedBottom = $false
+            for ($page = 0; $page -lt 30; $page++) {
+                $variantSuffix = if ($reviewPage.Variant) { '-' + $reviewPage.Variant } else { '' }
+                $captureName = 'visual-'+$VisualGuest+'-'+$reviewPage.Id+$variantSuffix+'-'+$page.ToString('00')
+                Capture $captureName
+                $visualManifest.Add(@{Navigation=$reviewPage.Id;Variant=$reviewPage.Variant;Section=$section;Image=($captureName+'.png');
+                    ScrollPercent=$(if ($canScroll) { $scroll.Current.VerticalScrollPercent } else { 0 })})
+                if ($CrashDumpTool -and $reviewPage.Id -eq 'TabGeneral' -and $page -eq 0) {
+                    $dumpStart = New-Object Diagnostics.ProcessStartInfo
+                    $dumpStart.FileName = (Resolve-Path -LiteralPath $CrashDumpTool).Path
+                    $dumpStart.Arguments = '-accepteula -ma -e -n 1 ' + $process.Id + ' "' + (Join-Path $OutputDirectory 'ScrollCrash-full.dmp') + '"'
+                    $dumpStart.UseShellExecute = $false
+                    $dumpStart.CreateNoWindow = $true
+                    $dumpStart.RedirectStandardOutput = $true
+                    $dumpStart.RedirectStandardError = $true
+                    $dumpMonitor = [Diagnostics.Process]::Start($dumpStart)
+                    $dumpOutput = $dumpMonitor.StandardOutput.ReadToEndAsync()
+                    $dumpError = $dumpMonitor.StandardError.ReadToEndAsync()
+                    Start-Sleep -Seconds 2
+                    if ($dumpMonitor.HasExited) { throw "Crash monitor did not attach: $($dumpError.GetAwaiter().GetResult())" }
+                }
+                if ($PauseForDebugger -and $reviewPage.Id -eq 'TabGeneral' -and $page -eq 0) {
+                    # Attach only after the first visible page is verified. Attaching
+                    # while XAML initializes can interfere with automation discovery.
+                    $ready = Join-Path $OutputDirectory 'debug-ready.json'
+                    @{ProcessId=$process.Id;Executable=$Executable} | ConvertTo-Json | Set-Content -LiteralPath $ready -Encoding UTF8
+                    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+                    while (-not (Test-Path -LiteralPath ($ready+'.continue'))) {
+                        if ($process.HasExited) { throw "NanaBox exited while waiting for debugger: $($process.ExitCode)" }
+                        if ([DateTime]::UtcNow -ge $deadline) { throw 'Debugger attachment was not acknowledged within 45 seconds' }
+                        Start-Sleep -Milliseconds 200
+                    }
+                }
+                if (-not $canScroll -or -not $scroll.Current.VerticallyScrollable -or $scroll.Current.VerticalScrollPercent -ge 99.9) {
+                    $reachedBottom = $true
+                    break
+                }
+                $previous = $scroll.Current.VerticalScrollPercent
+                $viewSize = $scroll.Current.VerticalViewSize
+                $step = if ($viewSize -lt 100) { [Math]::Max(5,80 * $viewSize / (100 - $viewSize)) } else { 100 }
+                $target = [Math]::Min(100,$previous + $step)
+                $scroll.SetScrollPercent(-1,$target)
+                $deadline = [DateTime]::UtcNow.AddSeconds(3)
+                do {
+                    Start-Sleep -Milliseconds 100
+                    $actual = $scroll.Current.VerticalScrollPercent
+                } while ($actual -le ($previous + 0.01) -and [DateTime]::UtcNow -lt $deadline)
+                if ($actual -le ($previous + 0.01)) { throw "Visual review could not scroll: $section; previous=$previous actual=$actual target=$target viewSize=$viewSize" }
+            }
+            if (-not $reachedBottom) { throw "Visual review reached its viewport limit before the bottom: $($reviewPage.Id)" }
+        }
+        Write-Host "Captured settings sections and scroll pages starting at $VisualStartAt for $VisualGuest using the mock backend."
+        return
+    }
     $status = Get-Text 'ConfigurationStatusTextBox'
     if ($status -match 'VirtualMachineSettingsPage/|^\[') { throw "Unresolved settings resource: $status" }
-    $window = $root.FindAll($children,$pidCondition) | Select-Object -First 1
-    $work = [System.Windows.Forms.Screen]::FromHandle([IntPtr]$window.Current.NativeWindowHandle).WorkingArea
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle([NanaBoxNativeDialogs]::MainWindow($process.Id))
+    $work = [NanaBoxNativeDialogs]::PhysicalWorkArea([NanaBoxNativeDialogs]::MainWindow($process.Id))
     $initialBounds = $window.Current.BoundingRectangle
     if ($initialBounds.Left -lt ($work.Left-8) -or $initialBounds.Top -lt ($work.Top-8) -or
         $initialBounds.Right -gt ($work.Right+8) -or $initialBounds.Bottom -gt ($work.Bottom+8)) {
@@ -237,9 +422,12 @@ try {
     }
     $transform = Pattern $window ([System.Windows.Automation.TransformPattern]::Pattern)
     if (-not $transform.Current.CanResize) { throw 'Settings window is not resizable' }
-    $transform.Resize(680,520)
+    # UI Automation sizes are physical pixels; the test cases specify XAML DIPs.
+    $dpiScale = [NanaBoxNativeDialogs]::GetDpiForWindow([NanaBoxNativeDialogs]::MainWindow($process.Id)) / 96.0
+    if ($dpiScale -le 0) { throw 'Cannot query the test window DPI' }
+    [NanaBoxNativeDialogs]::ResizeWithinWorkArea([NanaBoxNativeDialogs]::MainWindow($process.Id),[int](680 * $dpiScale),[int](520 * $dpiScale))
     Start-Sleep -Milliseconds 400
-    foreach ($section in @('TabGeneral','TabGpu','TabStorage','TabNetwork','TabShares','TabSession','TabSerial','TabGuestTools','TabHostManagement','TabVmms','TabHcn','TabAdvanced')) {
+    foreach ($section in @('TabGeneral','TabGpu','TabStorage','TabNetwork','TabShares','TabSession','TabSessionRedirection','TabSessionDisplay','TabSerial','TabGuestTools','TabHostManagement','TabHostSwitches','TabHostFirewall','TabVmms','TabHcn','TabSecurity','TabFirmware','TabAdvanced')) {
         Select-Tab $section
         $item = Find-Control $section
         $bounds = $item.Current.BoundingRectangle
@@ -251,9 +439,9 @@ try {
     }
     Select-Tab 'TabNetwork'
     Capture 'network-small-window'
-    $transform.Resize(900,700)
+    [NanaBoxNativeDialogs]::ResizeWithinWorkArea([NanaBoxNativeDialogs]::MainWindow($process.Id),[int](900 * $dpiScale),[int](700 * $dpiScale))
     Start-Sleep -Milliseconds 400
-    foreach ($section in @('TabGeneral','TabGpu','TabStorage','TabNetwork','TabShares','TabSession','TabSerial','TabGuestTools','TabHostManagement','TabVmms','TabHcn','TabAdvanced')) {
+    foreach ($section in @('TabGeneral','TabGpu','TabStorage','TabNetwork','TabShares','TabSession','TabSessionRedirection','TabSessionDisplay','TabSerial','TabGuestTools','TabHostManagement','TabHostSwitches','TabHostFirewall','TabVmms','TabHcn','TabSecurity','TabFirmware','TabAdvanced')) {
         Select-Tab $section
         Capture $section
     }
@@ -292,6 +480,7 @@ try {
     Set-Check 'DeferredCommitCheckBox' $true
     Set-Text 'StorageIopsMaximumTextBox' '1000'
     Set-Text 'StorageBandwidthMaximumTextBox' '10485760'
+    Select-Tab 'TabSecurity'
     Set-Check 'SecureBootCheckBox' $true
     Set-Check 'TpmCheckBox' $true
     Set-Check 'VirtualizationExtensionsCheckBox' $true
@@ -299,6 +488,7 @@ try {
     if (-not $HostIntegration) {
         Invoke-Control 'GuestHeartbeatButton'
         $null = Wait-Result 'GuestToolsResult' {param($v) $v.Success -and $v.ResourceType -eq 'Heartbeat' -and $v.Data.Alive}
+        Select-Tab 'TabGuestMounts'
         Invoke-Control 'GuestPlan9Button'
         $result = Wait-Result 'GuestToolsResult' {param($v) $v.Success -and $v.ResourceType -eq 'Plan9Shares'}
         Assert-Equal $result.Data.Shares[0].MountPoint '/media/Projects' 'Plan9 guest mount point'
@@ -315,6 +505,7 @@ try {
         Select-Tab 'TabGeneral'
         Select-Choice 'GuestTypeComboBox' 'GuestWindows'
         Select-Tab 'TabGuestTools'
+        Select-Tab 'TabGuestMounts'
         Invoke-Control 'GuestPlan9Button'
         $result = Wait-Result 'GuestToolsResult' {param($v) $v.Success -and $v.ResourceType -eq 'VirtualSmbShares'}
         Assert-Equal $result.Data.Backend 'VirtualSmb' 'Native Windows share backend'
@@ -341,12 +532,14 @@ try {
         Select-Tab 'TabGuestTools'
         Assert-Missing 'GuestVsmbMountButton'
         Assert-Missing 'GuestVsmbUnmountButton'
+        Select-Tab 'TabGuestTools'
         Invoke-Control 'GuestInformationButton'
         $null = Wait-Result 'GuestToolsResult' {param($v) $v.Success -and $v.ResourceType -eq 'GuestInformation' -and $v.Data.HostName -eq 'mock-guest'}
         Invoke-Control 'GuestDiagnosticsButton'
         $null = Wait-Result 'GuestToolsResult' {param($v) -not $v.Success -and $v.ResourceType -eq 'Diagnostics' -and $v.Error -like '*Injected guest query failure*'}
         Invoke-Control 'GuestHeartbeatButton'
         $null = Wait-Result 'GuestToolsResult' {param($v) $v.Success -and $v.ResourceType -eq 'Heartbeat' -and $v.Data.Alive}
+        Select-Tab 'TabGuestClock'
         Invoke-Control 'GuestClockQueryButton'
         $null = Wait-Result 'GuestToolsResult' {param($v) $v.Success -and $v.ResourceType -eq 'TimeQuery' -and $v.Data.GuestOffsetMilliseconds -eq 123}
         Invoke-ModalAction $process.Id 'GuestClockSyncButton' { Invoke-NativeDialogButton $process.Id 6 }
@@ -354,6 +547,7 @@ try {
         $uploadPath = Join-Path $OutputDirectory 'guest-upload.bin'
         $downloadPath = Join-Path $OutputDirectory 'guest-download.bin'
         [IO.File]::WriteAllBytes($uploadPath, [byte[]](0,255,128,32,0,42))
+        Select-Tab 'TabGuestFiles'
         Set-Text 'GuestFileNameTextBox' 'exchange.bin'
         Set-Text 'GuestFilePathTextBox' $uploadPath
         Set-Check 'GuestFileOverwriteCheckBox' $false
@@ -485,12 +679,14 @@ try {
     $null = Find-Control 'ScsiDeviceTypeLabel'
     Invoke-ModalAction $process.Id 'ScsiBrowse' { Invoke-NativeDialogButton $process.Id 2 }
     Assert-Equal (Get-Text 'ScsiDevicePathLabel') 'test.vhdx' 'Canceled SCSI selection'
+    Select-Tab 'TabStorage'
     Set-Text 'GuestStateFileTextBox' 'test.vmgs'
     Set-Text 'RuntimeStateFileTextBox' 'test.vmrs'
 
-    Select-Tab 'TabHostManagement'
+    Select-Tab 'TabHostSwitches'
     Set-Text 'ManagedSwitchNameTextBox' 'UI-test'
     Select-Choice 'ManagedSwitchTypeComboBox' 'ManagedSwitchTypeComboBoxPrivate'
+    Select-Tab 'TabHostFirewall'
     Set-Text 'FirewallCreatorNameTextBox' 'UI-test'
     Select-Choice 'FirewallInboundComboBox' 'FirewallInboundComboBoxBlock'
     Select-Choice 'FirewallOutboundComboBox' 'FirewallOutboundComboBoxAllow'
@@ -502,6 +698,7 @@ try {
     Select-Choice 'FirewallProtocolComboBox' 'FirewallProtocolComboBoxTCP'
     Set-Text 'FirewallPortsTextBox' '18080'
     foreach ($id in @('SwitchListButton','SwitchCreateButton','SwitchDeleteButton','AdapterListButton','CreatorListButton','CreatorRegisterButton','FirewallInspectButton','UseCreatorButton','FirewallConfigureButton','RuleCreateButton','RuleEnableButton','RuleDisableButton','RuleDeleteButton')) {
+        Select-Tab $(if ($id -match '^(Switch|Adapter)') { 'TabHostSwitches' } else { 'TabHostFirewall' })
         $null = Find-Control $id
     }
     & {
@@ -510,6 +707,7 @@ try {
         $creator = $null
         $networkCreated = $false
         try {
+            Select-Tab 'TabHostSwitches'
             Set-Text 'ManagedSwitchNameTextBox' $name
             Invoke-Control 'AdapterListButton'
             $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'AdapterList'}
@@ -530,6 +728,7 @@ try {
             if ($HostIntegration -and (Get-VMSwitch | Where-Object Name -eq $managed)) { throw 'Switch was not removed' }
             if (Select-ByName 'ManagedSwitchesComboBox' ($managed+' (') -Optional) { throw 'Deleted switch still displayed' }
 
+            Select-Tab 'TabHostFirewall'
             Invoke-Control 'CreatorListButton'
             $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'CreatorList'}
             Set-Text 'FirewallCreatorNameTextBox' $name
@@ -547,7 +746,7 @@ try {
             Select-Tab 'TabNetwork'
             Assert-Equal (Get-Text 'MirroredFirewallCreatorTextBox') $creator 'Selected firewall creator'
             Set-Text 'MirroredFirewallCreatorTextBox' '06b34f94-82ae-4ad9-9f35-3a2a7da8508c'
-            Select-Tab 'TabHostManagement'
+            Select-Tab 'TabHostFirewall'
             Select-Choice 'FirewallInboundComboBox' 'FirewallInboundComboBoxAllow'
             Select-Choice 'FirewallOutboundComboBox' 'FirewallOutboundComboBoxBlock'
             Confirm-Change 'FirewallConfigureButton'
@@ -1046,9 +1245,10 @@ try {
         $result = Invoke-Vmms 'VmmsRemove'
         Assert-Equal @($result.Items).Count 0 'Imported VMs removed'
     }
-    Select-Tab 'TabSession'
+    Select-Tab 'TabSessionRedirection'
     Invoke-Control 'RefreshDriveButton'
     Invoke-Control 'RefreshDeviceButton'
+    Select-Tab 'TabSession'
     Set-Check 'RedirectKeyCombinationsCheckBox' $false
     Select-Choice 'ClipboardKeyboardLayoutComboBox' 'ClipboardKeyboardLayoutComboBox_00000407'
     Assert-Equal (Find-Control 'ClipboardWindowsUnicodeCheckBox').Current.IsEnabled $false 'Windows Unicode control disabled for Linux'
@@ -1056,6 +1256,7 @@ try {
     foreach ($id in @('FullScreen','CtrlEsc','AltEsc','AltTab','AltShiftTab','AltSpace','CtrlAltDel','FocusReleaseLeft','FocusReleaseRight')) {
         Select-Choice ($id+'HotkeyComboBox') ($id+'HotkeyComboBox_65')
     }
+    Select-Tab 'TabSessionRedirection'
     foreach ($id in @('Audio','AudioCapture','Drives','Printers','Ports','SmartCards','Clipboard','Devices','POSDevices','DynamicDrives','DynamicDevices')) {
         Set-Check ('Redirect'+$id+'CheckBox') $true
     }
@@ -1064,10 +1265,12 @@ try {
     Set-Text 'HcsSchemaMinorTextBox' '5'
     Set-Check 'HcsExtensionsExpertCheckBox' $true
     Set-StructuredProperties 'AdditionalHcsSettingsEditor' '{"Chipset":{"UseUtc":true}}'
+    Select-Tab 'TabFirmware'
     foreach ($id in @('BaseBoardSerialNumber','ChassisSerialNumber','ChassisAssetTag','Manufacturer','ProductName','ChipsetVersion','SerialNumber','SKUNumber','Family')) {
         Set-Text ($id+'TextBox') ('Test-'+$id)
     }
     Set-Text 'UUIDTextBox' '12345678-1234-1234-1234-123456789abc'
+    Select-Tab 'TabSessionDisplay'
     Set-Text 'HorizontalResolutionTextBox' '1280'
     Set-Text 'VerticalResolutionTextBox' '720'
     Set-Check 'DisableDpiScalingCheckBox' $true
@@ -1075,6 +1278,7 @@ try {
     Set-Range 'DpiScale' 175
     Set-Check 'ContentResizingCheckBox' $false
     Set-Check 'ConnectionBarCheckBox' $false
+    Select-Tab 'TabAdvanced'
     Set-Text 'PoliciesTextBox' 'test-policy'
     Select-Tab 'TabShares'
     Invoke-Control 'AddPlan9ShareButton'
@@ -1091,6 +1295,7 @@ try {
     Set-Check 'Plan9AllowSubPathsLabel' $true
     Set-Check 'Plan9UnlimitedConnectionsLabel' $true
     Set-Text 'Plan9AllowedFilesLabel' 'example.txt'
+    Select-Tab 'TabShares'
     Invoke-Control 'AddVirtualSmbShareButton'
     Set-Text 'VirtualSmbSharePathLabel' 'C:\Temp'
     Set-Text 'VirtualSmbShareNameLabel' 'test-smb'
@@ -1173,17 +1378,22 @@ try {
     Invoke-Control 'ClearCom1'
     Invoke-Control 'ClearCom2'
     Select-Tab 'TabGpu'
+    Select-Tab 'DeviceGpu0'
     Invoke-Control 'GpuRemove'
     Select-Choice 'AssignmentModeComboBox' 'ChoiceMirrorItem'
     Select-Tab 'TabNetwork'
     Set-Check 'MirroredBindCoordinationCheckBox' $false
     Set-Check 'MirroredLoopbackCheckBox' $false
     Set-Check 'MirroredHostAddressLoopbackCheckBox' $false
+    Select-Tab 'DeviceNetwork0'
     Invoke-Control 'NetworkRemove'
     Select-Tab 'TabStorage'
+    Select-Tab 'DeviceStorage0'
     Invoke-Control 'ScsiRemove'
     Select-Tab 'TabShares'
+    Select-Tab 'DevicePlan90'
     Invoke-Control 'Plan9Remove'
+    Select-Tab 'DeviceSmb0'
     Invoke-Control 'SmbRemove'
     $saved = Save-Config
     Assert-Equal $saved.Gpu.AssignmentMode 'Mirror' 'All GPUs'
@@ -1217,14 +1427,36 @@ try {
     Assert-Equal (Get-Text 'NameTextBox') 'External edit' 'External change reloaded'
     Set-Text 'NameTextBox' 'Recovered edit'
     Invoke-Control 'ValidateConfigurationButton'
-    if ((Get-Text 'ConfigurationStatusTextBox') -notlike '*No changes have been saved*') { throw 'Validation result missing' }
+    $validationMessages = @(Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'NanaBox\Strings') -Recurse -Filter 'VirtualMachineSettingsPage.resw' | ForEach-Object {
+        [xml]$resources = [IO.File]::ReadAllText($_.FullName)
+        $resources.SelectSingleNode('/root/data[@name="ConfigurationValid"]/value').InnerText
+    })
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    do {
+        $validationStatus = Get-Text 'ConfigurationStatusTextBox'
+        if ($validationStatus -cin $validationMessages) { break }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($validationStatus -cnotin $validationMessages) { throw "Validation result missing: $validationStatus" }
     Assert-Equal (Get-Content -LiteralPath $config -Raw | ConvertFrom-Json).NanaBox.Name 'External edit' 'Validation does not change file'
     $saved = Save-Config
     Assert-Equal $saved.Name 'Recovered edit' 'Save after conflict recovery'
-    Write-Host 'Settings UI round trip passed'
+    Write-Host ('Settings UI round trip passed; screenshots skipped: ' + [bool]$SkipScreenshots)
 } catch {
     try { Capture 'failure' } catch { Write-Warning $_ }
     throw
 } finally {
+    if ($VisualOnly) {
+        ConvertTo-Json -InputObject @($visualManifest.ToArray()) -Depth 4 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'visual-manifest.json') -Encoding UTF8
+    }
+    if ($dumpMonitor) {
+        if (-not $dumpMonitor.WaitForExit(30000)) {
+            $dumpMonitor.Kill()
+            $dumpMonitor.WaitForExit()
+        }
+        [IO.File]::WriteAllText((Join-Path $OutputDirectory 'procdump.stdout.log'),$dumpOutput.GetAwaiter().GetResult())
+        [IO.File]::WriteAllText((Join-Path $OutputDirectory 'procdump.stderr.log'),$dumpError.GetAwaiter().GetResult())
+        $dumpMonitor.Dispose()
+    }
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
 }

@@ -5,32 +5,10 @@
 #endif
 
 #include <ShObjIdl_core.h>
-
-namespace
-{
-    DWORD GetShellProcessId()
-    {
-        HWND ShellWindowHandle = ::GetShellWindow();
-        if (!ShellWindowHandle)
-        {
-            return static_cast<DWORD>(-1);
-        }
-
-        DWORD ShellProcessId = static_cast<DWORD>(-1);
-        if (!::GetWindowThreadProcessId(ShellWindowHandle, &ShellProcessId))
-        {
-            return static_cast<DWORD>(-1);
-        }
-        return ShellProcessId;
-    }
-}
+#include <winrt/Windows.UI.Xaml.Automation.h>
 
 namespace winrt
 {
-    using Windows::Foundation::IAsyncAction;
-    using Windows::Services::Store::StoreProduct;
-    using Windows::Services::Store::StoreProductQueryResult;
-    using Windows::System::DispatcherQueuePriority;
     using Windows::UI::Xaml::Controls::AppBarToggleButton;
 }
 
@@ -38,9 +16,9 @@ namespace winrt::NanaBox::implementation
 {
     MainWindowControl::MainWindowControl(
         _In_ HWND WindowHandle, bool EnableStore) :
-        m_WindowHandle(WindowHandle), m_EnableStore(EnableStore)
+        m_WindowHandle(WindowHandle)
     {
-
+        UNREFERENCED_PARAMETER(EnableStore);
     }
 
     void MainWindowControl::InitializeComponent()
@@ -48,20 +26,43 @@ namespace winrt::NanaBox::implementation
         MainWindowControlT::InitializeComponent();
         this->m_TogglesReady = true;
 
-        this->m_DispatcherQueue =
-            winrt::DispatcherQueue::GetForCurrentThread();
 
-        if (this->m_EnableStore)
+    }
+
+    void MainWindowControl::SetNetworkAdapters(
+        std::vector<::NanaBox::NetworkAdapterConfiguration> const& Adapters,
+        bool Enabled, std::function<void(size_t, bool)> ChangeConnection)
+    {
+        using namespace winrt::Windows::UI::Xaml::Controls;
+        auto Items = this->NetworkFlyout().Items();
+        Items.Clear();
+        this->NetworkMenuButton().IsEnabled(Enabled && !Adapters.empty());
+        for (size_t Index = 0; Index < Adapters.size(); ++Index)
         {
-            try
+            auto const& Adapter = Adapters[Index];
+            MenuFlyoutSubItem Device;
+            auto Name = Adapter.Name.empty()
+                ? Mile::WinRT::GetLocalizedString(L"MainWindow/NetworkAdapter") + L" " + winrt::to_hstring(Index + 1)
+                : winrt::to_hstring(Adapter.Name);
+            Device.Text(Name);
+            winrt::Windows::UI::Xaml::Automation::AutomationProperties::SetAutomationId(
+                Device, L"NetworkAdapter" + winrt::to_hstring(Index));
+            for (bool Connected : {true, false})
             {
-                this->m_StoreContext = winrt::StoreContext::GetDefault();
-                if (this->m_StoreContext)
-                    winrt::check_hresult(
-                        this->m_StoreContext.as<IInitializeWithWindow>()->Initialize(
-                            this->m_WindowHandle));
+                ToggleMenuFlyoutItem Action;
+                Action.Text(Mile::WinRT::GetLocalizedString(Connected
+                    ? L"MainWindow/ConnectAdapter" : L"MainWindow/DisconnectAdapter"));
+                Action.IsChecked(Adapter.Connected == Connected);
+                Action.IsEnabled(Enabled && Adapter.Connected != Connected);
+                winrt::Windows::UI::Xaml::Automation::AutomationProperties::SetAutomationId(
+                    Action, (Connected ? L"ConnectAdapter" : L"DisconnectAdapter") + winrt::to_hstring(Index));
+                Action.Click([ChangeConnection, Index, Connected](auto const&, auto const&)
+                {
+                    if (ChangeConnection) ChangeConnection(Index, Connected);
+                });
+                Device.Items().Append(Action);
             }
-            catch (...) { this->m_StoreContext = nullptr; }
+            Items.Append(Device);
         }
     }
 
@@ -71,16 +72,6 @@ namespace winrt::NanaBox::implementation
         this->m_SynchronizingToggle = true;
         auto Restore = Mile::ScopeExitTaskHandler([&]() { this->m_SynchronizingToggle = Previous; });
         Button.IsChecked(Checked);
-    }
-
-    void MainWindowControl::PageLoaded(
-        winrt::IInspectable const& sender,
-        winrt::RoutedEventArgs const& e)
-    {
-        UNREFERENCED_PARAMETER(sender);
-        UNREFERENCED_PARAMETER(e);
-
-        if (this->m_EnableStore) this->RefreshSponsorButtonContent();
     }
 
     void MainWindowControl::EnhancedSessionButtonChanged(
@@ -147,7 +138,8 @@ namespace winrt::NanaBox::implementation
             Sender.as<winrt::Windows::UI::Xaml::Controls::MenuFlyoutItem>().Tag());
         unsigned Command = NanaBox::MainWindowCommands::ShutdownVirtualMachine;
         if (Action == L"PowerOff") Command = NanaBox::MainWindowCommands::PowerOffVirtualMachine;
-        else if (Action == L"Save") Command = NanaBox::MainWindowCommands::SaveVirtualMachine;
+        else if (Action == L"Restart") Command = NanaBox::MainWindowCommands::RestartVirtualMachine;
+        else if (Action == L"ForceRestart") Command = NanaBox::MainWindowCommands::ForceRestartVirtualMachine;
         ::PostMessageW(this->m_WindowHandle, WM_COMMAND, MAKEWPARAM(Command, BN_CLICKED), 0);
     }
 
@@ -324,198 +316,4 @@ namespace winrt::NanaBox::implementation
             0);
     }
 
-    void MainWindowControl::SponsorButtonClick(
-        winrt::IInspectable const& sender,
-        winrt::RoutedEventArgs const& e)
-    {
-        UNREFERENCED_PARAMETER(sender);
-        UNREFERENCED_PARAMETER(e);
-
-        ::PostMessageW(this->m_WindowHandle, WM_COMMAND,
-            MAKEWPARAM(NanaBox::MainWindowCommands::Sponsor, BN_CLICKED), 0);
-    }
-
-    void MainWindowControl::AcquireSponsorEdition()
-    {
-        auto Weak = this->get_weak();
-        auto Dispatcher = this->m_DispatcherQueue;
-        winrt::handle(Mile::CreateThread([Weak, Dispatcher]()
-        {
-            DWORD ShellProcessId = ::GetShellProcessId();
-            if (static_cast<DWORD>(-1) == ShellProcessId)
-            {
-                return;
-            }
-
-            HANDLE ShellProcessHandle = nullptr;
-
-            auto Handler = Mile::ScopeExitTaskHandler([&]()
-            {
-                if (ShellProcessHandle)
-                {
-                    ::CloseHandle(ShellProcessHandle);
-                }
-            });
-
-            ShellProcessHandle = ::OpenProcess(
-                PROCESS_CREATE_PROCESS,
-                FALSE,
-                ShellProcessId);
-            if (!ShellProcessHandle)
-            {
-                return;
-            }
-
-            SIZE_T AttributeListSize = 0;
-            ::InitializeProcThreadAttributeList(
-                nullptr,
-                1,
-                0,
-                &AttributeListSize);
-
-            std::vector<std::uint8_t> AttributeListBuffer =
-                std::vector<std::uint8_t>(AttributeListSize);
-
-            PPROC_THREAD_ATTRIBUTE_LIST AttributeList =
-                reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(
-                    &AttributeListBuffer[0]);
-
-            if (!::InitializeProcThreadAttributeList(
-                AttributeList,
-                1,
-                0,
-                &AttributeListSize))
-            {
-                return;
-            }
-
-            auto FreeAttributes = Mile::ScopeExitTaskHandler([&]()
-            {
-                ::DeleteProcThreadAttributeList(AttributeList);
-            });
-
-            if (!::UpdateProcThreadAttribute(
-                AttributeList,
-                0,
-                PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
-                &ShellProcessHandle,
-                sizeof(ShellProcessHandle),
-                nullptr,
-                nullptr))
-            {
-                return;
-            }
-
-            STARTUPINFOEXW StartupInfoEx = {};
-            PROCESS_INFORMATION ProcessInformation = {};
-            StartupInfoEx.StartupInfo.cb = sizeof(STARTUPINFOEXW);
-            StartupInfoEx.lpAttributeList = AttributeList;
-
-            std::wstring ApplicationName = ::GetCurrentProcessModulePath();
-
-            if (!::CreateProcessW(
-                ApplicationName.c_str(),
-                const_cast<LPWSTR>(L"NanaBox --AcquireSponsorEdition"),
-                nullptr,
-                nullptr,
-                TRUE,
-                CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-                nullptr,
-                nullptr,
-                &StartupInfoEx.StartupInfo,
-                &ProcessInformation))
-            {
-                return;
-            }
-
-            ::CloseHandle(ProcessInformation.hThread);
-            ::WaitForSingleObjectEx(ProcessInformation.hProcess, INFINITE, FALSE);
-            ::CloseHandle(ProcessInformation.hProcess);
-
-            ::RegDeleteKeyValueW(
-                HKEY_CURRENT_USER,
-                L"Software\\NanaBox",
-                L"SponsorEdition");
-
-            if (Dispatcher)
-                Dispatcher.TryEnqueue(winrt::DispatcherQueuePriority::Normal, [Weak]()
-                {
-                    if (auto Instance = Weak.get()) Instance->RefreshSponsorButtonContent();
-                });
-        }));
-    }
-
-    bool MainWindowControl::CheckSponsorEditionLicense(winrt::StoreContext const& Context)
-    {
-        {
-            DWORD Data = 0;
-            DWORD Length = sizeof(DWORD);
-            if (ERROR_SUCCESS == ::RegGetValueW(
-                HKEY_CURRENT_USER,
-                L"Software\\NanaBox",
-                L"SponsorEdition",
-                RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY,
-                nullptr,
-                &Data,
-                &Length))
-            {
-                return Data;
-            }
-        }
-
-        bool Sponsored = false;
-
-        if (Context)
-        {
-            winrt::StoreProductQueryResult ProductQueryResult =
-                Context.GetStoreProductsAsync(
-                    { L"Durable" },
-                    { L"9P3KMWM424WK" }).get();
-            for (auto Item : ProductQueryResult.Products())
-            {
-                winrt::StoreProduct Product = Item.Value();
-                Sponsored = Product.IsInUserCollection();
-            }
-        }
-
-        {
-            DWORD Data = Sponsored;
-            ::RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                L"Software\\NanaBox",
-                L"SponsorEdition",
-                REG_DWORD,
-                &Data,
-                sizeof(DWORD));
-        }
-
-        return Sponsored;
-    }
-
-    void MainWindowControl::RefreshSponsorButtonContent()
-    {
-        auto Weak = this->get_weak();
-        auto Dispatcher = this->m_DispatcherQueue;
-        auto Context = this->m_StoreContext;
-        winrt::handle(Mile::CreateThread([Weak, Dispatcher, Context]()
-        {
-            try
-            {
-                winrt::init_apartment(winrt::apartment_type::multi_threaded);
-                auto Apartment = Mile::ScopeExitTaskHandler([]() { winrt::uninit_apartment(); });
-                bool Sponsored = MainWindowControl::CheckSponsorEditionLicense(Context);
-                if (Dispatcher)
-                    Dispatcher.TryEnqueue(winrt::DispatcherQueuePriority::Normal, [Weak, Sponsored]()
-                    {
-                        if (auto Instance = Weak.get())
-                            Instance->SponsorButton().Content(
-                                winrt::box_value(Mile::WinRT::GetLocalizedString(
-                                    Sponsored
-                                    ? L"MainWindow/SponsorButton/SponsoredText"
-                                    : L"MainWindow/SponsorButton/AcquireText")));
-                    });
-            }
-            catch (...) {}
-        }));
-    }
 }

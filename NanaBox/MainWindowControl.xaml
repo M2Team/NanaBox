@@ -6,7 +6,6 @@
   xmlns:local="using:NanaBox"
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   IsTextScaleFactorEnabled="False"
-  Loaded="PageLoaded"
   mc:Ignorable="d">
   <Grid>
     <Grid.ColumnDefinitions>
@@ -20,8 +19,8 @@
     </Grid.RowDefinitions>
     <CommandBar
       Grid.Column="0"
-      HorizontalAlignment="Stretch"
-      HorizontalContentAlignment="Stretch"
+      HorizontalAlignment="Left"
+      HorizontalContentAlignment="Left"
       VerticalContentAlignment="Center"
       Background="Transparent"
       DefaultLabelPosition="Collapsed"
@@ -54,24 +53,30 @@
         Icon="Pause"
         LabelPosition="Collapsed"
         ToolTipService.ToolTip="[Pause Virtual Machine]" AutomationProperties.AutomationId="PauseVirtualMachineButton" />
-      <AppBarButton
-        x:Name="RestartVirtualMachineButton"
-        x:Uid="/MainWindow/RestartVirtualMachineButton"
-        Width="48"
-        AutomationProperties.Name="[Restart Virtual Machine]"
-        Click="RestartVirtualMachineButtonClick"
-        Icon="Refresh"
-        LabelPosition="Collapsed"
-        ToolTipService.ToolTip="[Restart Virtual Machine]" AutomationProperties.AutomationId="RestartVirtualMachineButton" />
-      <AppBarButton x:Name="PowerMenuButton" Icon="Stop" Width="48" LabelPosition="Collapsed"
+      <AppBarButton x:Name="PowerMenuButton" Width="48" LabelPosition="Collapsed"
         x:Uid="/MainWindow/PowerMenu" AutomationProperties.Name="Power options" ToolTipService.ToolTip="Power options" AutomationProperties.AutomationId="PowerMenu">
+        <AppBarButton.Icon><FontIcon Glyph="&#xE7E8;" /></AppBarButton.Icon>
         <AppBarButton.Flyout>
           <MenuFlyout>
-            <MenuFlyoutItem x:Name="ShutdownAction" x:Uid="/MainWindow/ShutdownAction" Text="Shut down guest" Tag="Shutdown" Click="PowerActionClick" AutomationProperties.AutomationId="ShutdownAction" />
-            <MenuFlyoutItem x:Name="SaveAction" x:Uid="/MainWindow/SaveAction" Text="Save state and close" Tag="Save" Click="PowerActionClick" AutomationProperties.AutomationId="SaveAction" />
-            <MenuFlyoutItem x:Uid="/MainWindow/PowerOffAction" Text="Force power off" Tag="PowerOff" Click="PowerActionClick" AutomationProperties.AutomationId="PowerOffAction" />
+            <MenuFlyoutItem x:Name="RestartAction" x:Uid="/MainWindow/RestartAction" Text="Restart" Tag="Restart" Click="PowerActionClick" AutomationProperties.AutomationId="RestartAction">
+              <MenuFlyoutItem.Icon><SymbolIcon Symbol="Refresh" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutItem x:Name="ShutdownAction" x:Uid="/MainWindow/ShutdownAction" Text="Shut down" Tag="Shutdown" Click="PowerActionClick" AutomationProperties.AutomationId="ShutdownAction">
+              <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7E8;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutSeparator />
+            <MenuFlyoutItem x:Name="ForceRestartAction" Foreground="{ThemeResource SystemFillColorCriticalBrush}" x:Uid="/MainWindow/ForceRestartAction" Text="Force restart" Tag="ForceRestart" Click="PowerActionClick" AutomationProperties.AutomationId="ForceRestartAction">
+              <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7BA;" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
+            <MenuFlyoutItem Foreground="{ThemeResource SystemFillColorCriticalBrush}" x:Uid="/MainWindow/PowerOffAction" Text="Force shut down" Tag="PowerOff" Click="PowerActionClick" AutomationProperties.AutomationId="PowerOffAction">
+              <MenuFlyoutItem.Icon><SymbolIcon Symbol="Stop" /></MenuFlyoutItem.Icon>
+            </MenuFlyoutItem>
           </MenuFlyout>
         </AppBarButton.Flyout>
+      </AppBarButton>
+      <AppBarButton x:Name="NetworkMenuButton" x:Uid="/MainWindow/NetworkMenu" Width="48" LabelPosition="Collapsed" AutomationProperties.Name="Network adapters" ToolTipService.ToolTip="Network adapters" AutomationProperties.AutomationId="NetworkMenu">
+        <AppBarButton.Icon><FontIcon Glyph="&#xE839;" /></AppBarButton.Icon>
+        <AppBarButton.Flyout><MenuFlyout x:Name="NetworkFlyout" /></AppBarButton.Flyout>
       </AppBarButton>
       <AppBarSeparator />
       <AppBarButton
@@ -124,47 +129,6 @@
         Icon="Video"
         LabelPosition="Collapsed"
         ToolTipService.ToolTip="[Record Video]" AutomationProperties.AutomationId="RecordVideoButton" />
-      <AppBarSeparator />
-      <AppBarButton
-        x:Uid="/MainWindow/CreateVirtualHardDiskButton"
-        Width="48"
-        AutomationProperties.Name="[Create Virtual Hard Disk]"
-        Click="CreateVirtualHardDiskButtonClick"
-        Icon="Add"
-        LabelPosition="Collapsed"
-        ToolTipService.ToolTip="[Create Virtual Hard Disk]" AutomationProperties.AutomationId="CreateVirtualHardDiskButton" />
-      <AppBarButton
-        x:Uid="/MainWindow/ResizeVirtualHardDiskButton"
-        Width="48"
-        AutomationProperties.Name="[Resize Virtual Hard Disk]"
-        Click="ResizeVirtualHardDiskButtonClick"
-        Icon="Zoom"
-        LabelPosition="Collapsed"
-        ToolTipService.ToolTip="[Resize Virtual Hard Disk]" AutomationProperties.AutomationId="ResizeVirtualHardDiskButton" />
-      <AppBarButton
-        x:Uid="/MainWindow/CompactVirtualHardDiskButton"
-        Width="48"
-        AutomationProperties.Name="[Compact Virtual Hard Disk]"
-        Click="CompactVirtualHardDiskButtonClick"
-        Icon="BackToWindow"
-        LabelPosition="Collapsed"
-        ToolTipService.ToolTip="[Compact Virtual Hard Disk]" AutomationProperties.AutomationId="CompactVirtualHardDiskButton" />
-      <AppBarButton
-        x:Uid="/MainWindow/AboutButton"
-        Width="48"
-        AutomationProperties.Name="[About NanaBox]"
-        Click="AboutButtonClick"
-        Icon="Help"
-        LabelPosition="Collapsed"
-        ToolTipService.ToolTip="[About NanaBox]" AutomationProperties.AutomationId="AboutButton" />
     </CommandBar>
-    <Button
-      x:Name="SponsorButton"
-      Grid.Column="2"
-      Margin="0,0,6,0"
-      VerticalAlignment="Center"
-      Background="Transparent"
-      Click="SponsorButtonClick"
-      Content="[Sponsor NanaBox]" AutomationProperties.AutomationId="SponsorButton" />
   </Grid>
 </Page>

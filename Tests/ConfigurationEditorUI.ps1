@@ -1,8 +1,9 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('NanaBox-Editor-' + [guid]::NewGuid()))
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ModalUI.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $marker = 'NanaBox editor ' + [guid]::NewGuid().ToString('N')
@@ -10,8 +11,15 @@ $marker = 'NanaBox editor ' + [guid]::NewGuid().ToString('N')
 $file = Join-Path $OutputDirectory ($marker + ' ' + [char]0x914D + [char]0x7F6E + '.7b')
 $initial = @{NanaBox=@{Type='VirtualMachine';Version=1;Name='Editor test';GuestType='Windows';ProcessorCount=2;MemorySize=2048;Gpu=@{AssignmentMode='Disabled'}}} | ConvertTo-Json -Depth 10
 [IO.File]::WriteAllText($file, $initial, (New-Object Text.UTF8Encoding($true)))
-$before = Get-FileHash -LiteralPath $file
-$process = Start-Process -FilePath (Resolve-Path $Executable).Path -ArgumentList ('--edit-config "' + $file + '"') -PassThru
+# Avoid depending on edition-specific PowerShell module auto-loading.
+function Get-ConfigurationHash([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try { return [Convert]::ToBase64String($sha256.ComputeHash($stream)) }
+    finally { $sha256.Dispose(); $stream.Dispose() }
+}
+$before = Get-ConfigurationHash $file
+$process = Start-NanaBoxUITestProcess $Executable ('--edit-config "' + $file + '"')
 $editor = $null
 try {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -43,7 +51,7 @@ try {
         $titles = (Get-Process -Name notepad -ErrorAction SilentlyContinue | Select-Object -ExpandProperty MainWindowTitle) -join '; '
         throw "Notepad did not open the requested configuration. Window titles: $titles"
     }
-    if ((Get-FileHash -LiteralPath $file).Hash -ne $before.Hash) { throw 'Opening the editor modified the configuration' }
+    if ((Get-ConfigurationHash $file) -ne $before) { throw 'Opening the editor modified the configuration' }
     Write-Host "Opened the requested configuration in Notepad: $($editor.MainWindowTitle)"
 } finally {
     if ($editor -and -not $editor.HasExited) { [void]$editor.CloseMainWindow() }

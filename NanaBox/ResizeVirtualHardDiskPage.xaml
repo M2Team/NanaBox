@@ -12,17 +12,18 @@
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    <StackPanel Grid.Row="0" Padding="24,0">
+    <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Padding="24,20,24,24">
       <TextBlock
         x:Uid="/ResizeVirtualHardDiskPage/GridTitleTextBlock"
         Margin="0,0,0,12"
-        FontSize="24"
+        FontSize="22"
         FontWeight="SemiBold"
-        Text="[Resize Virtual Hard Disk]"
+        Text="Resize Virtual Hard Disk"
         TextWrapping="Wrap" />
       <TextBlock
         x:Uid="/ResizeVirtualHardDiskPage/ContentTextBlock"
-        Text="[Specify the new size for the virtual hard disk.]"
+        Text="Specify the new size for the virtual hard disk."
         TextWrapping="Wrap" />
       <Grid Padding="0,2,0,0" ColumnSpacing="8">
         <Grid.ColumnDefinitions>
@@ -33,18 +34,21 @@
           x:Name="FileNameTextBox"
           x:Uid="/ResizeVirtualHardDiskPage/FileNameTextBox"
           Grid.Column="0"
-          IsReadOnly="True"
-          PlaceholderText="[Please use &quot;...&quot; button to specify the save location.]" AutomationProperties.AutomationId="FileNameTextBox" />
+          PlaceholderText="VHD or VHDX file path" AutomationProperties.Name="Virtual disk file path" AutomationProperties.AutomationId="FileNameTextBox" />
         <Button
           x:Name="FileNameBrowseButton"
+          x:Uid="/ResizeVirtualHardDiskPage/FileNameBrowseButton"
           Grid.Column="1"
           Click="FileNameBrowseButtonClickHandler"
-          Content="..." AutomationProperties.AutomationId="FileNameBrowseButton" />
+          Width="36" Padding="0" HorizontalContentAlignment="Center" AutomationProperties.Name="Browse for a virtual disk file"
+          ToolTipService.ToolTip="Browse for a virtual disk file" AutomationProperties.AutomationId="FileNameBrowseButton">
+          <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE8B7;" FontSize="16" />
+        </Button>
       </Grid>
       <TextBlock
         x:Uid="/ResizeVirtualHardDiskPage/SizeTextBlock"
         Padding="0,2"
-        Text="[Size (at least 3 MiB and must be a multiple of 512 bytes)]" />
+        Text="Size (at least 3 MiB and must be a multiple of 512 bytes)" />
       <Grid Padding="0,2,0,0" ColumnSpacing="8">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
@@ -80,8 +84,8 @@
         TextWrapping="Wrap"
         Visibility="Collapsed" />
     </StackPanel>
-
-    <Grid Grid.Row="1" Padding="24">
+    </ScrollViewer>
+    <Grid Grid.Row="1" Padding="24,16">
       <Grid.Background>
         <SolidColorBrush Opacity="0.2" Color="{ThemeResource SystemChromeHighColor}" />
       </Grid.Background>
@@ -94,13 +98,13 @@
         x:Uid="/ResizeVirtualHardDiskPage/ResizeButton"
         HorizontalAlignment="Stretch"
         Click="ResizeButtonClick"
-        Content="[Resize]" AutomationProperties.AutomationId="ResizeButton" />
+        Content="Resize" AutomationProperties.AutomationId="ResizeButton"  Style="{StaticResource AccentButtonStyle}"/>
       <Button
         x:Uid="/ResizeVirtualHardDiskPage/CancelButton"
         Grid.Column="2"
         HorizontalAlignment="Stretch"
         Click="CancelButtonClick"
-        Content="[Cancel]"
+        Content="Cancel"
         TabIndex="1" AutomationProperties.AutomationId="CancelButton" />
     </Grid>
   </Grid>

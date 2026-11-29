@@ -10,6 +10,14 @@
 #include <Shlwapi.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <cmath>
+#include <limits>
+#include <atomic>
+#include <memory>
+#include <set>
+#include <deque>
+#include <winrt/Windows.UI.Xaml.Automation.h>
+#include <winrt/Windows.UI.Core.h>
 #pragma comment(lib, "Shlwapi.lib")
 
 #include <dwmapi.h>
@@ -539,6 +547,35 @@ int ShowXamlWindow(
     return ::MileXamlContentWindowDefaultMessageLoop();
 }
 
+static int MeasureXamlDialogHeight(HWND WindowHandle, double Width, int Height, LPVOID Content)
+{
+    // Measure dialogs at their actual client width instead of stretching short
+    // messages across a fixed-height empty canvas. The requested height remains
+    // an upper bound for long or scrollable content.
+    try
+    {
+        winrt::Windows::Foundation::IInspectable Object{nullptr};
+        winrt::copy_from_abi(Object, Content);
+        if (auto Element = Object.try_as<winrt::Windows::UI::Xaml::FrameworkElement>())
+        {
+            RECT Client{}, Outer{};
+            ::GetClientRect(WindowHandle, &Client);
+            ::GetWindowRect(WindowHandle, &Outer);
+            double Scale = static_cast<double>(::GetDpiForWindow(WindowHandle)) / USER_DEFAULT_SCREEN_DPI;
+            if (Scale <= 0) Scale = 1;
+            double FrameWidth = (Outer.right - Outer.left - Client.right + Client.left) / Scale;
+            double FrameHeight = (Outer.bottom - Outer.top - Client.bottom + Client.top) / Scale;
+            Element.Measure({static_cast<float>((std::max)(1.0, Width - FrameWidth)),
+                std::numeric_limits<float>::infinity()});
+            double Desired = Element.DesiredSize().Height + FrameHeight;
+            if (std::isfinite(Desired) && Desired > 0)
+                Height = (std::min)(Height, (std::max)(140, static_cast<int>(std::ceil(Desired))));
+        }
+    }
+    catch (...) { /* Keep the requested size if a custom content type cannot be measured. */ }
+    return Height;
+}
+
 int ShowXamlDialog(
     _In_opt_ HWND WindowHandle,
     _In_ int Width,
@@ -568,13 +605,15 @@ int ShowXamlDialog(
         ::EnableWindow(ParentWindowHandle, FALSE);
     }
 
-    if (FAILED(::MileXamlSetXamlContentForContentWindow(
+    if (FAILED(::SetXamlWindowContent(
         WindowHandle,
         Content)))
     {
         ::DestroyWindow(WindowHandle);
         return -1;
     }
+
+    Height = ::MeasureXamlDialogHeight(WindowHandle, Width, Height, Content);
 
     int Result = ::ShowXamlWindow(
         WindowHandle,
@@ -585,11 +624,171 @@ int ShowXamlDialog(
     return Result;
 }
 
+void FitXamlDialogHeight(HWND WindowHandle, LPVOID Content, int MaximumHeight)
+{
+    RECT Bounds{};
+    if (!::IsWindow(WindowHandle) || !::GetWindowRect(WindowHandle, &Bounds)) return;
+    double Scale = static_cast<double>(::GetDpiForWindow(WindowHandle)) / USER_DEFAULT_SCREEN_DPI;
+    if (Scale <= 0) Scale = 1;
+    int Height = static_cast<int>(std::ceil(::MeasureXamlDialogHeight(
+        WindowHandle, (Bounds.right - Bounds.left) / Scale, MaximumHeight, Content) * Scale));
+    // Validation can reveal extra content. Grow once as needed; do not shrink
+    // or recenter the form while the user is correcting an input.
+    if (Height <= Bounds.bottom - Bounds.top) return;
+    int Top = Bounds.top;
+    MONITORINFO Monitor{sizeof(MONITORINFO)};
+    if (::GetMonitorInfoW(::MonitorFromWindow(WindowHandle, MONITOR_DEFAULTTONEAREST), &Monitor))
+    {
+        Height = (std::min)(Height, static_cast<int>(Monitor.rcWork.bottom - Monitor.rcWork.top));
+        Top = std::clamp(Top, static_cast<int>(Monitor.rcWork.top),
+            static_cast<int>(Monitor.rcWork.bottom) - Height);
+    }
+    ::SetWindowPos(WindowHandle, nullptr, Bounds.left, Top, Bounds.right - Bounds.left,
+        Height, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+
+namespace
+{
+    thread_local std::map<HWND, winrt::weak_ref<winrt::Windows::UI::Xaml::FrameworkElement>> XamlRoots;
+    struct PendingXamlMessage { HWND Owner; std::wstring Text, Title; };
+    thread_local std::set<HWND> ActiveXamlDialogs;
+    thread_local std::map<HWND, winrt::weak_ref<winrt::Windows::UI::Xaml::Controls::ContentDialog>> ActiveDialogControls;
+    thread_local std::deque<PendingXamlMessage> PendingXamlMessages;
+
+    LRESULT CALLBACK XamlRootLifetime(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam,
+        UINT_PTR Id, DWORD_PTR)
+    {
+        if (Message == WM_CLOSE || Message == WM_NCDESTROY)
+            if (auto Found = ActiveDialogControls.find(Window); Found != ActiveDialogControls.end())
+                if (auto Dialog = Found->second.get()) try { Dialog.Hide(); } catch (...) {}
+        if (Message == WM_NCDESTROY)
+        {
+            XamlRoots.erase(Window);
+            ::RemoveWindowSubclass(Window, XamlRootLifetime, Id);
+        }
+        return ::DefSubclassProc(Window, Message, WParam, LParam);
+    }
+}
+
+HRESULT SetXamlWindowContent(HWND WindowHandle, LPVOID Content) noexcept
+{
+    try
+    {
+        auto Status = ::MileXamlSetXamlContentForContentWindow(WindowHandle, Content);
+        if (FAILED(Status)) return Status;
+        winrt::Windows::Foundation::IInspectable Object{nullptr};
+        winrt::copy_from_abi(Object, Content);
+        if (auto Element = Object.try_as<winrt::Windows::UI::Xaml::FrameworkElement>())
+        {
+            XamlRoots[WindowHandle] = winrt::make_weak(Element);
+            if (!::SetWindowSubclass(WindowHandle, XamlRootLifetime, 0x4e424344, 0))
+            {
+                XamlRoots.erase(WindowHandle);
+                auto Error = ::GetLastError();
+                return Error ? HRESULT_FROM_WIN32(Error) : E_FAIL;
+            }
+        }
+        return Status;
+    }
+    catch (...) { return winrt::to_hresult(); }
+}
+
+winrt::Windows::Foundation::IAsyncOperation<int> ShowModernMessageBoxAsync(
+    HWND ParentWindowHandle, winrt::hstring Text, winrt::hstring Title, UINT Flags)
+{
+    using namespace winrt::Windows::UI::Xaml;
+    using namespace winrt::Windows::UI::Xaml::Controls;
+    auto Found = XamlRoots.find(ParentWindowHandle);
+    auto Root = Found == XamlRoots.end() ? FrameworkElement{nullptr} : Found->second.get();
+    if (!Root || !Root.XamlRoot())
+        throw winrt::hresult_illegal_method_call(L"A loaded XAML owner is required for this dialog.");
+
+    if (!ActiveXamlDialogs.empty())
+    {
+        if ((Flags & MB_TYPEMASK) == MB_YESNO) co_return IDNO;
+        bool Duplicate = std::any_of(PendingXamlMessages.begin(), PendingXamlMessages.end(),
+            [&](auto const& Item) { return Item.Owner == ParentWindowHandle && Item.Text == Text && Item.Title == Title; });
+        if (!Duplicate && PendingXamlMessages.size() < 16)
+            PendingXamlMessages.push_back({ParentWindowHandle, Text.c_str(), Title.c_str()});
+        co_return IDOK;
+    }
+    ActiveXamlDialogs.insert(ParentWindowHandle);
+    auto EndModal = Mile::ScopeExitTaskHandler([&]() { ActiveXamlDialogs.erase(ParentWindowHandle); ActiveDialogControls.erase(ParentWindowHandle); });
+    co_await winrt::resume_foreground(Root.Dispatcher());
+    if (!::IsWindow(ParentWindowHandle)) co_return IDNO;
+    ContentDialog Dialog;
+    ActiveDialogControls[ParentWindowHandle] = winrt::make_weak(Dialog);
+    Dialog.XamlRoot(Root.XamlRoot());
+    Dialog.Title(winrt::box_value(winrt::hstring(Title)));
+    TextBlock Body;
+    Body.Text(Text);
+    Body.TextWrapping(TextWrapping::Wrap);
+    Body.IsTextSelectionEnabled(true);
+    ScrollViewer Scroll;
+    Scroll.Content(Body);
+    Scroll.MaxHeight(360);
+    Scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
+    Scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
+    Dialog.Content(Scroll);
+    const bool Confirm = (Flags & MB_TYPEMASK) == MB_YESNO;
+    const bool Chinese = PRIMARYLANGID(::GetUserDefaultUILanguage()) == LANG_CHINESE;
+    Dialog.CloseButtonText(Confirm ? (Chinese ? L"取消" : L"Cancel") : (Chinese ? L"关闭" : L"Close"));
+    Dialog.DefaultButton(ContentDialogButton::Close);
+    if (Confirm)
+    {
+        Dialog.PrimaryButtonText(Chinese ? L"继续" : L"Continue");
+        if ((Flags & MB_ICONMASK) == MB_ICONWARNING)
+        {
+            auto Style = Application::Current().Resources().TryLookup(winrt::box_value(L"NanaBoxDangerButtonStyle")).try_as<winrt::Windows::UI::Xaml::Style>();
+            if (Style) Dialog.PrimaryButtonStyle(Style);
+        }
+    }
+    winrt::Windows::UI::Xaml::Automation::AutomationProperties::SetAutomationId(Dialog, L"ModernConfirmationDialog");
+    auto Choice = co_await Dialog.ShowAsync();
+    int Result = Confirm ? (Choice == ContentDialogResult::Primary ? IDYES : IDNO) : IDOK;
+    auto Current = XamlRoots.find(ParentWindowHandle);
+    if (!::IsWindow(ParentWindowHandle) || Current == XamlRoots.end() || Current->second.get() != Root)
+        Result = IDNO;
+    ActiveXamlDialogs.erase(ParentWindowHandle);
+    while (!PendingXamlMessages.empty())
+    {
+        auto Pending = std::move(PendingXamlMessages.front());
+        PendingXamlMessages.pop_front();
+        if (::IsWindow(Pending.Owner))
+            co_await ::ShowModernMessageBoxAsync(Pending.Owner, winrt::hstring(Pending.Text), winrt::hstring(Pending.Title), MB_OK);
+    }
+    auto Owner = XamlRoots.find(ParentWindowHandle);
+    if (!::IsWindow(ParentWindowHandle) || Owner == XamlRoots.end() || Owner->second.get() != Root) Result = IDNO;
+    co_return Result;
+}
+
+namespace
+{
+    winrt::fire_and_forget PresentModernMessage(HWND Owner, winrt::hstring Instruction, winrt::hstring Content)
+    {
+        try { co_await ::ShowModernMessageBoxAsync(Owner, Content, Instruction, MB_OK); }
+        catch (...)
+        {
+            auto Error = Mile::WinRT::ToHResultError();
+            ::OutputDebugStringW(Error.message().c_str());
+            ::ShowMessageDialog(nullptr, Instruction, Content);
+        }
+    }
+
+}
+
 void ShowMessageDialog(
     _In_opt_ HWND ParentWindowHandle,
     _In_ winrt::hstring const& InstructionText,
     _In_ winrt::hstring const& ContentText)
 {
+    auto Owner = XamlRoots.find(ParentWindowHandle);
+    if (Owner != XamlRoots.end() && Owner->second.get())
+    {
+        PresentModernMessage(ParentWindowHandle, InstructionText, ContentText);
+        return;
+    }
     winrt::handle Thread = winrt::handle(Mile::CreateThread([ParentWindowHandle, InstructionText, ContentText]()
     {
         winrt::check_hresult(::MileXamlThreadInitialize());
@@ -906,7 +1105,7 @@ winrt::handle ShowVirtualMachineSettingsWindow(
     _In_ HWND ParentWindowHandle,
     std::wstring const& ConfigurationFilePath,
     std::wstring const& Name,
-    _In_opt_ NanaBox::MainWindow* MainWindow)
+    _In_opt_ NanaBox::MainWindow* MainWindow, bool HostOnly)
 {
     return winrt::handle(Mile::CreateThread([=]()
     {
@@ -928,12 +1127,13 @@ winrt::handle ShowVirtualMachineSettingsWindow(
             WindowHandle,
             ConfigurationFilePath,
             Name,
-            MainWindow);
+            MainWindow, std::function<std::string(std::string const&)>{},
+            std::shared_ptr<NanaBox::SettingsHostOperations>{}, HostOnly);
         if (ParentWindowHandle)
         {
             ::EnableWindow(ParentWindowHandle, FALSE);
         }
-        if (FAILED(::MileXamlSetXamlContentForContentWindow(
+        if (FAILED(::SetXamlWindowContent(
             WindowHandle,
             winrt::get_abi(Window))))
         {

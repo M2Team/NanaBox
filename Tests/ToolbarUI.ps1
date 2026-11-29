@@ -1,19 +1,20 @@
-param(
+﻿param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [string]$OutputDirectory = (Join-Path $env:TEMP ('NanaBox-Toolbar-' + [guid]::NewGuid()))
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ModalUI.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $log = Join-Path $OutputDirectory 'toolbar-commands.txt'
 $exe = (Resolve-Path -LiteralPath $Executable).Path
-$process = Start-Process -FilePath $exe -ArgumentList ('--test-toolbar "' + $log + '"') -PassThru
+$process = Start-NanaBoxUITestProcess $exe ('--test-toolbar "' + $log + '"')
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $desc = [System.Windows.Automation.TreeScope]::Descendants
 $children = [System.Windows.Automation.TreeScope]::Children
 $pidCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,[int]$process.Id)
 $expected = New-Object 'System.Collections.Generic.List[int]'
-function Find-Control([string]$id) {
+function Find-Control([string]$id,[switch]$Optional) {
     $deadline = [DateTime]::UtcNow.AddSeconds(25)
     $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
     do {
@@ -23,6 +24,7 @@ function Find-Control([string]$id) {
                 if ($element.Current.IsEnabled -and -not $element.Current.IsOffscreen) { return $element }
             }
         }
+        if ($Optional) { return $null }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Toolbar control unavailable: $id"
@@ -68,11 +70,12 @@ try {
     Assert-Command 'FullScreenButton' 0x1003
     Assert-Command 'PauseVirtualMachineButton' 0x1004 -Toggle
     Assert-Command 'PauseVirtualMachineButton' 0x1005 -Toggle
-    Assert-Command 'RestartVirtualMachineButton' 0x1006
+    Click-Control 'PowerMenu'
+    Assert-Command 'RestartAction' 0x1006
     Click-Control 'PowerMenu'
     Assert-Command 'ShutdownAction' 0x1011
     Click-Control 'PowerMenu'
-    Assert-Command 'SaveAction' 0x1013
+    Assert-Command 'ForceRestartAction' 0x1016
     Click-Control 'PowerMenu'
     Assert-Command 'PowerOffAction' 0x1012
     Assert-Command 'VirtualMachineSettingsButton' 0x1007
@@ -83,14 +86,14 @@ try {
     Assert-Command 'CopyScreenshotButton' 0x100B
     Assert-Command 'RecordVideoButton' 0x100C -Toggle
     Assert-Command 'RecordVideoButton' 0x100C -Toggle
-    Assert-Command 'CreateVirtualHardDiskButton' 0x100D
-    Assert-Command 'ResizeVirtualHardDiskButton' 0x100E
-    Assert-Command 'CompactVirtualHardDiskButton' 0x100F
-    Assert-Command 'AboutButton' 0x1010
-    Assert-Command 'SponsorButton' 0x1014
+    foreach ($id in @('CreateVirtualHardDiskButton','ResizeVirtualHardDiskButton','CompactVirtualHardDiskButton','AboutButton','RestartVirtualMachineButton','SaveAction')) {
+        if (Find-Control $id -Optional) { throw "Removed toolbar control is visible: $id" }
+    }
+    if (Find-Control 'SponsorButton' -Optional) { throw 'Removed sponsorship button is still visible' }
     Start-Sleep -Milliseconds 300
     $actual = @(Read-CommandLog)
     if (($actual -join ',') -ne ($expected -join ',')) { throw 'Unexpected trailing command' }
+    Save-NanaBoxWindowScreenshot $exe ([NanaBoxNativeDialogs]::MainWindow($process.Id)) (Join-Path $OutputDirectory 'toolbar.png')
     Write-Host "Verified $($expected.Count) toolbar commands."
 } finally {
     if (-not $process.HasExited) {

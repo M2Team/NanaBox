@@ -15,6 +15,8 @@
 #pragma comment(lib, "advapi32.lib")
 
 #include <Mile.Json.h>
+#include "NetworkPortSettings.h"
+#include "Utils.h"
 #include "../GuestTool/WddmMapping.h"
 #include <functional>
 #include <wbemidl.h>
@@ -1058,7 +1060,178 @@ namespace
     // Only this fixed command set is executable. User data is supplied as encoded JSON.
     // Keep each raw literal below MSVC's 16,380-byte limit. Adjacent parts
     // form one script; the script tests reconstruct the same complete text.
+    constexpr wchar_t NetworkSelectionScript[] = LR"PS(
+function HasPhysicalHostConfiguration($adapter) {
+    $index = $adapter.ifIndex
+    if (@(Get-NetIPAddress -ErrorAction Stop | Where-Object { $_.InterfaceIndex -eq $index -and $_.IPAddress -notlike 'fe80:*' -and $_.IPAddress -notlike '169.254.*' }).Count) { return $true }
+    if (@(Get-NetRoute -ErrorAction Stop | Where-Object { $_.InterfaceIndex -eq $index -and ($_.Protocol -eq 'NetMgmt' -or $_.DestinationPrefix -in @('0.0.0.0/0','::/0')) }).Count) { return $true }
+    foreach ($protocol in @('Tcpip','Tcpip6')) {
+        $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\' + $protocol + '\Parameters\Interfaces\' + ([guid]$adapter.InterfaceGuid).ToString('B')
+        if (Test-Path -LiteralPath $key) {
+            $settings = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+            if ($settings.NameServer) { return $true }
+        }
+    }
+    return $false
+}
+
+function SelectPhysicalUplinks($data, $existing) {
+    $all = @(Get-NetAdapter -Physical -ErrorAction Stop)
+    $selected = @()
+    $ids = @($data.Adapters | Where-Object { $_ })
+    if ($ids.Count) {
+        foreach ($id in $ids) {
+            $parsed = [guid]$id
+            $match = @($all | Where-Object { $_.InterfaceGuid -eq $parsed })
+            if ($match.Count -ne 1) { throw 'A selected physical adapter is unavailable. Refresh the adapter list.' }
+            $selected += $match[0]
+        }
+    } else {
+        $selected = @($all | Where-Object Name -eq $data.Adapter)
+    }
+    if ($selected.Count -lt 1 -or $selected.Count -gt 8 -or @($selected.InterfaceGuid | Select-Object -Unique).Count -ne $selected.Count) { throw 'Select one to eight distinct physical adapters.' }
+    if ($selected.Count -gt 1) {
+        if (-not (Get-Command New-VMSwitch).Parameters.ContainsKey('EnableEmbeddedTeaming')) { throw 'This host does not expose Switch Embedded Teaming.' }
+        if (@($selected | Where-Object { [string]$_.PhysicalMediaType -match '802.11|Wireless|Wi-Fi' }).Count) { throw 'SET requires compatible Ethernet adapters; wireless uplinks cannot be teamed.' }
+        $models = @($selected | ForEach-Object { ([string]$_.InterfaceDescription -replace '\s*#\d+$','') + '|' + [string]$_.DriverVersion } | Select-Object -Unique)
+        if ($models.Count -ne 1) { throw 'SET requires symmetric adapters with matching models and drivers.' }
+    }
+    $switches = @(Get-VMSwitch)
+    foreach ($adapter in $selected) {
+        foreach ($switch in $switches) {
+            $descriptions = @($switch.NetAdapterInterfaceDescriptions)
+            if (-not $descriptions.Count) { $descriptions = @($switch.NetAdapterInterfaceDescription) }
+            if ($switch.SwitchType -eq 'External' -and $adapter.InterfaceDescription -in $descriptions -and (-not $existing -or $switch.Id -ne $existing.Id)) {
+                throw 'A selected physical adapter already belongs to another external switch.'
+            }
+        }
+    }
+    return $selected
+}
+)PS";
+
     constexpr wchar_t ManagementScript[] = LR"PS(
+
+# Run both in the caller's finally block and in an independent hidden watchdog.
+function RepairExternalHostPath($snapshot) {
+    $switch = @(Get-VMSwitch | Where-Object Name -eq $snapshot.SwitchName)
+    if ($switch.Count -gt 1) { throw 'Ambiguous recovery switch.' }
+    if ($switch.Count -eq 1) {
+        $actual = @($switch[0].NetAdapterInterfaceDescriptions)
+        if (-not $actual.Count) { $actual = @($switch[0].NetAdapterInterfaceDescription) }
+        $expected = @($snapshot.Descriptions)
+        if (-not $expected.Count) { $expected = @($snapshot.Description) }
+        if ($switch[0].SwitchType -ne 'External' -or @(Compare-Object $actual $expected).Count) { throw 'Recovery switch identity changed.' }
+        if (-not @(Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $switch[0].Id).Count) {
+            Set-VMSwitch -VMSwitch $switch[0] -AllowManagementOS $true -Confirm:$false
+        }
+        $hostNic = @(Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $switch[0].Id)
+        $macs = @($hostNic | ForEach-Object { $_.MacAddress -replace '[-:]','' })
+        $target = @()
+        for ($attempt = 0; $attempt -lt 20 -and $target.Count -eq 0; $attempt++) {
+            $target = @(Get-NetAdapter -IncludeHidden | Where-Object {
+                $_.InterfaceDescription -like 'Hyper-V Virtual Ethernet Adapter*' -and ($_.MacAddress -replace '[-:]','') -in $macs
+            })
+            if (-not $target.Count) { Start-Sleep -Milliseconds 250 }
+        }
+        if ($target.Count -ne 1) { throw 'Cannot identify the host management interface for recovery.' }
+    } else {
+        if (@($snapshot.Members).Count -gt 1) {
+            foreach ($member in $snapshot.Members) { RepairExternalHostPath $member }
+            return
+        }
+        $target = @(Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceGuid -eq [guid]$snapshot.InterfaceGuid })
+        if ($target.Count -ne 1) { throw 'The original host interface is unavailable.' }
+    }
+    foreach ($binding in $snapshot.Bindings) {
+        $record = @(Get-NetAdapterBinding -Name '*' -AllBindings | Where-Object { $_.Name -eq $target[0].Name -and $_.ComponentID -eq $binding.ComponentID })
+        if ($record.Count -ne 1) { throw 'Cannot identify the protocol binding for recovery.' }
+        Set-NetAdapterBinding -InputObject $record[0] -Enabled ([bool]$binding.Enabled) -Confirm:$false
+    }
+    foreach ($ip in $snapshot.Addresses) {
+        $exists = @(Get-NetIPAddress -InterfaceIndex $target[0].ifIndex -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $ip.IPAddress)
+        if (-not $exists.Count) { New-NetIPAddress -InterfaceIndex $target[0].ifIndex -IPAddress $ip.IPAddress -PrefixLength $ip.PrefixLength -SkipAsSource ([bool]$ip.SkipAsSource) | Out-Null }
+    }
+    foreach ($route in $snapshot.Routes) {
+        if (-not @(Get-NetRoute -InterfaceIndex $target[0].ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -eq $route.DestinationPrefix -and $_.NextHop -eq $route.NextHop }).Count) {
+            New-NetRoute -InterfaceIndex $target[0].ifIndex -DestinationPrefix $route.DestinationPrefix -NextHop $route.NextHop -RouteMetric $route.RouteMetric | Out-Null
+        }
+    }
+    foreach ($family in $snapshot.Families) {
+        Set-NetIPInterface -InterfaceIndex $target[0].ifIndex -AddressFamily $family.AddressFamily -Dhcp $family.Dhcp -ErrorAction Stop
+    }
+    foreach ($dns in $snapshot.DnsFamilies) {
+        $record = @(Get-DnsClientServerAddress -InterfaceIndex $target[0].ifIndex -AddressFamily $dns.AddressFamily -ErrorAction Stop)
+        if ($record.Count -ne 1) { throw 'Cannot identify the DNS address family for recovery.' }
+        if (@($dns.Servers).Count) { Set-DnsClientServerAddress -InputObject $record[0] -ServerAddresses $dns.Servers }
+        else { Set-DnsClientServerAddress -InputObject $record[0] -ResetServerAddresses }
+    }
+}
+function ReadExternalAdapterSnapshot($name, $adapter) {
+    $snapshot = @{
+        SwitchName=$name; InterfaceGuid=[string]$adapter.InterfaceGuid; Description=$adapter.InterfaceDescription
+        Bindings=@(Get-NetAdapterBinding -Name '*' -AllBindings | Where-Object { $_.Name -eq $adapter.Name -and $_.ComponentID -in @('ms_tcpip','ms_tcpip6') } | Select-Object ComponentID,Enabled)
+        Families=@(Get-NetIPInterface -ErrorAction Stop | Where-Object InterfaceIndex -eq $adapter.ifIndex | Select-Object @{n='AddressFamily';e={[string]$_.AddressFamily}},@{n='Dhcp';e={[string]$_.Dhcp}})
+        Addresses=@(Get-NetIPAddress -ErrorAction Stop | Where-Object { $_.InterfaceIndex -eq $adapter.ifIndex -and $_.PrefixOrigin -eq 'Manual' -and $_.IPAddress -notlike 'fe80:*' } | Select-Object IPAddress,PrefixLength,SkipAsSource)
+        Routes=@(Get-NetRoute -ErrorAction Stop | Where-Object { $_.InterfaceIndex -eq $adapter.ifIndex -and $_.Protocol -eq 'NetMgmt' } | Select-Object DestinationPrefix,NextHop,RouteMetric)
+        DnsFamilies=@(foreach ($protocol in @('Tcpip','Tcpip6')) {
+            $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\' + $protocol + '\Parameters\Interfaces\' + ([guid]$adapter.InterfaceGuid).ToString('B')
+            $configured = (Get-ItemProperty -LiteralPath $key -Name NameServer -ErrorAction SilentlyContinue).NameServer
+            [pscustomobject]@{AddressFamily=$(if ($protocol -eq 'Tcpip') {'IPv4'} else {'IPv6'}); Servers=@(if ($configured) { $configured -split '[,;\s]+' | Where-Object { $_ } })}
+        })
+    }
+    return $snapshot
+}
+function StartNetworkRecoveryWatchdog($script) {
+    $bootstrap = '$ErrorActionPreference="Stop";$source=[Console]::In.ReadToEnd();& ([ScriptBlock]::Create($source))'
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = Join-Path $PSHOME 'powershell.exe'
+    $start.Arguments = '-NoLogo -NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
+)PS"
+LR"PS(    $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+    $start.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    $start.RedirectStandardInput = $true; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $output = $process.StandardOutput.ReadToEndAsync(); $errorRead = $process.StandardError.ReadToEndAsync()
+    try { $process.StandardInput.Write($script); $process.StandardInput.Close() }
+    catch { $process.Dispose(); throw }
+    return [pscustomobject]@{Process=$process;Output=$output;Error=$errorRead}
+}
+function NewProtectedExternalSwitch($name, $adapters) {
+    $adapters = @($adapters)
+    $configured = @($adapters | Where-Object { HasPhysicalHostConfiguration $_ })
+    if ($configured.Count -gt 1) { throw 'Multiple uplinks currently carry host IP configurations. Move secondary host addresses to separate host virtual adapters before teaming.' }
+    $primary = if ($configured.Count) { $configured[0] } else { $adapters[0] }
+    $members = @($adapters | ForEach-Object { ReadExternalAdapterSnapshot $name $_ })
+    $snapshot = @{} + (ReadExternalAdapterSnapshot $name $primary)
+    $snapshot.Members = $members
+    $snapshot.Descriptions = @($adapters | ForEach-Object InterfaceDescription)
+    $token = 'Local\NanaBox.NetworkRecovery.' + [guid]::NewGuid().ToString('N')
+    $done = [Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$token)
+    $ready = [Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$token+'.Ready')
+    $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $snapshot -Depth 8 -Compress)))
+    $watchdog = '$ErrorActionPreference="Stop";function RepairExternalHostPath {' + ${function:RepairExternalHostPath}.ToString() + '};' +
+        '$snapshot=ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("'+$payload+'")));' +
+        '$done=[Threading.EventWaitHandle]::OpenExisting("'+$token+'");$ready=[Threading.EventWaitHandle]::OpenExisting("'+$token+'.Ready");' +
+        '$null=$ready.Set();try{if(-not $done.WaitOne(20000)){for($i=0;$i -lt 6;$i++){try{RepairExternalHostPath $snapshot;break}catch{Start-Sleep -Seconds 5}}}}finally{$ready.Dispose();$done.Dispose()}'
+    $watch = $null
+    try {
+        # The watchdog must be running before any binding changes are attempted.
+        $watch = StartNetworkRecoveryWatchdog $watchdog
+        if (-not $ready.WaitOne(10000)) { throw 'Network recovery watchdog did not start; no switch was created.' }
+        try {
+            $parameters = @{Name=$name;NetAdapterName=@($adapters | ForEach-Object Name);AllowManagementOS=$true}
+            if ($adapters.Count -gt 1) { $parameters.EnableEmbeddedTeaming = $true }
+            New-VMSwitch @parameters | Out-Null
+        }
+        finally {
+            RepairExternalHostPath $snapshot
+            $null = $done.Set()
+        }
+    } finally { $ready.Dispose(); $done.Dispose(); if ($watch) { $watch.Process.Dispose() } }
+}
+
+
 function ManagedCreator($id) {
     $id = ([guid]$id).ToString('B')
     $c = @(Get-NetFirewallHyperVVMCreator | Where-Object { [guid]$_.VMCreatorId -eq [guid]$id })
@@ -1093,9 +1266,8 @@ try {
             if ($name -eq 'NanaBox.Managed.' -or $a.Name.Length -gt 100) { throw 'Invalid switch name.' }
             if (@(Get-VMSwitch | Where-Object Name -eq $name).Count) { throw 'Switch name already exists.' }
             if ($a.Type -eq 'External') {
-                $adapter = @(Get-NetAdapter -Physical | Where-Object Name -eq $a.Adapter)
-                if ($adapter.Count -ne 1) { throw 'Specify the exact physical adapter name.' }
-                New-VMSwitch -Name $name -NetAdapterName $adapter[0].Name -AllowManagementOS $true | Out-Null
+                $adapters = @(SelectPhysicalUplinks $a $null)
+                NewProtectedExternalSwitch $name $adapters
             } elseif ($a.Type -in @('Internal','Private')) {
                 New-VMSwitch -Name $name -SwitchType $a.Type | Out-Null
             } else { throw 'Invalid switch type.' }
@@ -1111,7 +1283,7 @@ try {
         }
         'AdapterList' {
             @(Get-NetAdapter -Physical | ForEach-Object {
-                [pscustomobject]@{Name=$_.Name; Description=$_.InterfaceDescription; Status=[string]$_.Status}
+                [pscustomobject]@{Id=[string]$_.InterfaceGuid; Name=$_.Name; Description=$_.InterfaceDescription; Status=[string]$_.Status; PhysicalMediaType=[string]$_.PhysicalMediaType; DriverVersion=[string]$_.DriverVersion}
             })
         }
         'CreatorList' {
@@ -1121,7 +1293,8 @@ try {
         }
         'CreatorRegister' {
             $name = 'NanaBox.Managed.' + $a.Name.Trim()
-            if ($name -eq 'NanaBox.Managed.' -or $a.Name.Length -gt 100) { throw 'Invalid creator name.' }
+)PS"
+LR"PS(            if ($name -eq 'NanaBox.Managed.' -or $a.Name.Length -gt 100) { throw 'Invalid creator name.' }
             $id = [guid]::NewGuid().ToString('B')
             $r = Invoke-CimMethod -Namespace root/standardcimv2 -ClassName MSFT_NetFirewallHyperVVMCreator -MethodName RegisterHyperVVMCreator -Arguments @{VMCreatorId=$id;FriendlyName=$name}
             if ($r.ReturnValue -ne 0) { throw ('Registration failed: ' + $r.ReturnValue) }
@@ -1164,8 +1337,7 @@ try {
             @{Success=$true}
         }
         'RuleDisable' {
-)PS"
-        LR"PS(            $id = ManagedCreator $a.Id
+            $id = ManagedCreator $a.Id
             $rule = Rule $id $a.Rule
             Disable-NetFirewallHyperVRule -InputObject $rule | Out-Null
             @{Success=$true}
@@ -1185,6 +1357,158 @@ try {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
 }
+)PS";
+
+    constexpr wchar_t HostNetworkScript[] = LR"PS(
+function HostNic($id) {
+    $items = @(Get-VMNetworkAdapter -ManagementOS | Where-Object { [string]$_.Id -eq [string]$id })
+    if ($items.Count -ne 1) { throw 'Select an existing host virtual adapter.' }
+    return $items[0]
+}
+function HostSwitch($id) {
+    $items = @(Get-VMSwitch | Where-Object { $_.Id -eq [guid]$id })
+    if ($items.Count -ne 1) { throw 'Select an existing virtual switch.' }
+    return $items[0]
+}
+function HostName($name) {
+    if ([string]::IsNullOrWhiteSpace($name) -or $name.Length -gt 128 -or $name -match '[\x00-\x1f]') { throw 'Enter a name of 1 to 128 characters.' }
+    return [string]$name.Trim()
+}
+function HostInterface($nic) {
+    $mac = $nic.MacAddress -replace '[-:]',''
+    $items = @(Get-NetAdapter -IncludeHidden | Where-Object {
+        ($_.MacAddress -replace '[-:]','') -eq $mac -and $_.InterfaceDescription -like 'Hyper-V Virtual Ethernet Adapter*'
+    })
+    if ($items.Count -gt 1) { throw 'The host interface could not be identified uniquely.' }
+    if ($items.Count -eq 1) { return $items[0] }
+}
+function NormalizeHostIPAddress($value) {
+    $ip = [Net.IPAddress]::Parse(([string]$value -split '%',2)[0])
+    if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+    return $ip.ToString()
+}
+function AssertHostNicSafe($nic) {
+    $interface = HostInterface $nic
+    if (-not $interface) { throw 'The host interface cannot be identified safely. No network setting was changed.' }
+    $routes = @(Get-NetRoute -InterfaceIndex $interface.ifIndex -ErrorAction Stop | Where-Object { $_.DestinationPrefix -in @('0.0.0.0/0','::/0') })
+    if ($routes.Count) { throw 'This adapter carries a host default route. Use a local console to reconfigure the management connection first.' }
+    $addresses = @(Get-NetIPAddress -InterfaceIndex $interface.ifIndex -ErrorAction Stop | ForEach-Object { NormalizeHostIPAddress $_.IPAddress })
+    $rdpPort = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name PortNumber -ErrorAction Stop).PortNumber
+    $rdp = @(Get-NetTCPConnection -State Established -ErrorAction Stop | Where-Object { $_.LocalPort -in @(3389,$rdpPort) -and (NormalizeHostIPAddress $_.LocalAddress) -in $addresses })
+    if ($rdp.Count) { throw 'This adapter carries an active Remote Desktop connection.' }
+}
+try {
+    switch ($a.Action) {
+        'SwitchDelete' {
+            $switch = HostSwitch $a.Id
+            if ($switch.Name -notlike 'NanaBox.Managed.*') { throw 'Only NanaBox-managed switches can be deleted here.' }
+            if (@(Get-VM | Get-VMNetworkAdapter | Where-Object SwitchId -eq $switch.Id).Count) { throw 'Disconnect all virtual machine adapters first.' }
+            foreach ($nic in @(Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $switch.Id)) { AssertHostNicSafe $nic }
+            Remove-VMSwitch -VMSwitch $switch -Confirm:$false
+            [Console]::WriteLine('{"Success":true}')
+            exit 0
+        }
+
+        'HostSwitchUplinks' {
+            $switch = HostSwitch $a.Id
+            if (-not $switch.EmbeddedTeamingEnabled) { throw 'This switch was created without SET. Create a SET switch to use multiple uplinks.' }
+            foreach ($nic in @(Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchId -eq $switch.Id)) { AssertHostNicSafe $nic }
+            $adapters = @(SelectPhysicalUplinks $a $switch)
+            $oldDescriptions = @($switch.NetAdapterInterfaceDescriptions)
+            foreach ($adapter in $adapters) {
+                if ($adapter.InterfaceDescription -notin $oldDescriptions) {
+                    if (HasPhysicalHostConfiguration $adapter) { throw 'A new SET member already carries host addresses, routes, or static DNS. Move that host configuration before adding it.' }
+                }
+            }
+            try { Set-VMSwitchTeam -VMSwitch $switch -NetAdapterName @($adapters | ForEach-Object Name) -Confirm:$false }
+            catch {
+                $failure = $_
+                try { Set-VMSwitchTeam -VMSwitch $switch -NetAdapterInterfaceDescription $oldDescriptions -Confirm:$false }
+                catch { throw ('SET update failed: ' + $failure.Exception.Message + '; restoring members failed: ' + $_.Exception.Message) }
+                throw $failure
+            }
+        }
+        'HostNicList' {}
+        'HostNicCreate' {
+            $switch = HostSwitch $a.SwitchId
+            if ($switch.SwitchType -eq 'Private') { throw 'A private switch cannot connect the management operating system.' }
+            $name = HostName $a.Name
+            if (@(Get-VMNetworkAdapter -ManagementOS | Where-Object Name -eq $name).Count) { throw 'A host adapter with that name already exists.' }
+            Add-VMNetworkAdapter -ManagementOS -SwitchName $switch.Name -Name $name | Out-Null
+        }
+        'HostNicRename' {
+            $nic = HostNic $a.Id
+            $name = HostName $a.Name
+            if (@(Get-VMNetworkAdapter -ManagementOS | Where-Object { $_.Name -eq $name -and $_.Id -ne $nic.Id }).Count) { throw 'A host adapter with that name already exists.' }
+            $interface = HostInterface $nic
+            if (-not $interface) { throw 'The host interface cannot be identified safely.' }
+            $alias = 'vEthernet (' + $name + ')'
+            if (@(Get-NetAdapter -IncludeHidden | Where-Object { $_.Name -eq $alias -and $_.InterfaceGuid -ne $interface.InterfaceGuid }).Count) { throw 'A host interface with that name already exists.' }
+            $original = $nic.Name
+            Rename-VMNetworkAdapter -VMNetworkAdapter $nic -NewName $name -Confirm:$false
+            try { if ($interface.Name -ne $alias) { Rename-NetAdapter -InputObject $interface -NewName $alias -Confirm:$false } }
+            catch {
+                $failure = $_
+                try { Rename-VMNetworkAdapter -VMNetworkAdapter $nic -NewName $original -Confirm:$false }
+)PS"
+LR"PS(                catch { throw ('Renaming the host interface failed: ' + $failure.Exception.Message + '; restoring the adapter name failed: ' + $_.Exception.Message) }
+                throw $failure
+            }
+        }
+        'HostNicEnable' {
+            $nic = HostNic $a.Id
+            $interface = HostInterface $nic
+            if (-not $interface) { throw 'The host interface is unavailable.' }
+            Enable-NetAdapter -InputObject $interface -Confirm:$false
+        }
+        'HostNicDisable' {
+            $nic = HostNic $a.Id
+            AssertHostNicSafe $nic
+            $interface = HostInterface $nic
+            if (-not $interface) { throw 'The host interface is unavailable.' }
+            Disable-NetAdapter -InputObject $interface -Confirm:$false
+        }
+        'HostNicDelete' {
+            $nic = HostNic $a.Id
+            AssertHostNicSafe $nic
+            Remove-VMNetworkAdapter -VMNetworkAdapter $nic -Confirm:$false
+        }
+        'HostNicVlan' {
+            $nic = HostNic $a.Id
+            AssertHostNicSafe $nic
+            $vlan = [int]$a.Vlan
+            if ($vlan -lt 0 -or $vlan -gt 4094) { throw 'VLAN must be 0 (untagged) or 1 to 4094.' }
+            if ($vlan -eq 0) { Set-VMNetworkAdapterVlan -VMNetworkAdapter $nic -Untagged }
+            else { Set-VMNetworkAdapterVlan -VMNetworkAdapter $nic -Access -VlanId $vlan }
+        }
+        'HostSwitchRename' {
+            $switch = HostSwitch $a.Id
+            if ($switch.Name -eq 'Default Switch') { throw 'The Windows-managed Default Switch cannot be renamed.' }
+            $name = HostName $a.Name
+            if ($switch.Name -like 'NanaBox.Managed.*' -and $name -notlike 'NanaBox.Managed.*') { $name = 'NanaBox.Managed.' + $name }
+            Rename-VMSwitch -VMSwitch $switch -NewName $name -Confirm:$false
+            [Console]::WriteLine('{"Success":true}')
+            exit 0
+        }
+        default { throw 'Unsupported host network operation.' }
+    }
+    $items = @(Get-VMNetworkAdapter -ManagementOS | ForEach-Object {
+        $nic = $_
+        $interface = HostInterface $nic
+        $addresses = if ($interface) { @(Get-NetIPAddress -InterfaceIndex $interface.ifIndex -ErrorAction SilentlyContinue | ForEach-Object IPAddress) } else { @() }
+        $vlan = Get-VMNetworkAdapterVlan -VMNetworkAdapter $nic
+        [pscustomobject]@{Id=[string]$nic.Id; Name=$nic.Name; SwitchId=[string]$nic.SwitchId; Switch=$nic.SwitchName; MacAddress=$nic.MacAddress; InterfaceAlias=$(if ($interface) {$interface.Name} else {''}); Addresses=$addresses; Status=$(if ($interface) {[string]$interface.Status} else {'Unavailable'}); AdminStatus=$(if ($interface) {[string]$interface.AdminStatus} else {'Unknown'}); VlanMode=[string]$vlan.OperationMode; AccessVlanId=$vlan.AccessVlanId}
+    })
+    $physical = @(Get-NetAdapter -Physical)
+    $switches = @(Get-VMSwitch | ForEach-Object {
+        $switch = $_
+        $descriptions = @($switch.NetAdapterInterfaceDescriptions)
+        if (-not $descriptions.Count) { $descriptions = @($switch.NetAdapterInterfaceDescription) }
+        [pscustomobject]@{Id=[string]$switch.Id; Name=$switch.Name; Type=[string]$switch.SwitchType; EmbeddedTeaming=[bool]$switch.EmbeddedTeamingEnabled; UplinkIds=@($physical | Where-Object InterfaceDescription -in $descriptions | ForEach-Object { [string]$_.InterfaceGuid })}
+    })
+    [Console]::WriteLine((ConvertTo-Json -Depth 8 -Compress -InputObject @{Items=$items;Switches=$switches}))
+    exit 0
+} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
 )PS";
 
     constexpr wchar_t VmmsManagementScript[] = LR"PS(
@@ -1548,6 +1872,10 @@ try {
                 Connect-VMNetworkAdapter -VMNetworkAdapter (Select-Device @(Get-VMNetworkAdapter -VM $vm) $a.DeviceId Nic) -VMSwitch $switch[0] -Confirm:$false | Out-Null
             }
             'VmmsNicDisconnect' { Disconnect-VMNetworkAdapter -VMNetworkAdapter (Select-Device @(Get-VMNetworkAdapter -VM $vm) $a.DeviceId Nic) -Confirm:$false | Out-Null }
+            'VmmsNicRename' {
+                $nic = Select-Device @(Get-VMNetworkAdapter -VM $vm) $a.DeviceId Nic
+                Rename-VMNetworkAdapter -VMNetworkAdapter $nic -NewName (RequireName $a.Name) -Confirm:$false | Out-Null
+            }
             'VmmsNicMac' {
                 $nic = Select-Device @(Get-VMNetworkAdapter -VM $vm) $a.DeviceId Nic
                 $mac = ([string]$a.Mac) -replace '[:-]',''
@@ -1707,6 +2035,110 @@ namespace
         }
         return Result;
     }
+}
+
+void NanaBox::ConfigureOwnedEndpointPort(winrt::guid const& EndpointId, std::string const& Owner,
+    winrt::hstring const& Settings)
+{
+    auto Policy = NanaBox::ToNetworkPortSettings(nlohmann::json::parse(winrt::to_string(Settings)));
+    auto Endpoint = NanaBox::HcnOpenOwnedEndpoint(EndpointId, Owner);
+    if (!Endpoint) throw winrt::hresult_error(HCN_E_ENDPOINT_NOT_FOUND);
+    auto PortName = "NanaBox.Endpoint." + winrt::to_string(::FromGuid(EndpointId));
+    auto Properties = nlohmann::json::parse(winrt::to_string(NanaBox::HcnQueryEndpointProperties(Endpoint)));
+    if (Properties.value("Name", "") != PortName)
+        throw winrt::hresult_access_denied(L"The endpoint does not have its expected owned port identity.");
+    auto Payload = nlohmann::json{{"PortName", PortName}, {"Settings", NanaBox::FromNetworkPortSettings(Policy)}}.dump();
+    std::wstring Script = L"$a=ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('";
+    Script += EncodeHostCommand(Payload.data(), Payload.size());
+    Script += L"')));";
+    Script += LR"NBPORT(
+$ErrorActionPreference='Stop'
+$namespace='root\virtualization\v2'
+$service=@(Get-WmiObject -Namespace $namespace -Class Msvm_VirtualEthernetSwitchManagementService)
+if($service.Count -ne 1){throw 'The switch management service is not available.'}
+$service=$service[0]
+$ports=@(Get-WmiObject -Namespace $namespace -Class Msvm_EthernetSwitchPort | Where-Object {$_.ElementName -ceq $a.PortName})
+if($ports.Count -ne 1){throw 'The exact owned endpoint switch port is not available yet.'}
+$allocations=@($ports[0].GetRelated('Msvm_EthernetPortAllocationSettingData'))
+if($allocations.Count -ne 1){throw 'The owned endpoint has no unique port allocation.'}
+$allocation=$allocations[0]
+function Invoke-PortFeature([string]$Method,[string[]]$Features){
+    $parameters=$service.GetMethodParameters($Method)
+    $parameters['FeatureSettings']=$Features
+    if($Method -eq 'AddFeatureSettings'){$parameters['AffectedConfiguration']=$allocation.__PATH}
+    $result=$service.InvokeMethod($Method,$parameters,$null)
+    if([uint32]$result.ReturnValue -eq 4096){
+        $deadline=[DateTime]::UtcNow.AddSeconds(20)
+        $job=[wmi]$result.Job
+        do{$job.Get();if([int]$job.JobState -in 7,8,9,10){break};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $deadline)
+        if([int]$job.JobState -ne 7 -or [uint32]$job.ErrorCode -ne 0){throw ('Switch port feature job failed: '+$job.ErrorDescription)}
+    }elseif([uint32]$result.ReturnValue -ne 0){throw ('Switch port feature operation failed: '+$result.ReturnValue)}
+}
+$mirror=if($a.Settings.PortMirroring -eq 'Source'){2}elseif($a.Settings.PortMirroring -eq 'Destination'){1}else{0}
+$wanted=[ordered]@{
+    Msvm_EthernetSwitchPortSecuritySettingData=@{
+        AllowMacSpoofing=[bool]$a.Settings.AllowMacSpoofing
+        EnableDhcpGuard=(-not [bool]$a.Settings.AllowDhcpServer)
+        EnableRouterGuard=[bool]$a.Settings.RouterGuard
+        MonitorMode=[byte]$mirror
+        AllowTeaming=[bool]$a.Settings.AllowTeaming
+    }
+    Msvm_EthernetSwitchPortVlanSettingData=@{OperationMode=[uint32]$(if($a.Settings.VlanId){1}else{0});AccessVlanId=[uint16]$a.Settings.VlanId}
+    Msvm_EthernetSwitchPortBandwidthSettingData=@{Reservation=[uint64]$a.Settings.MinimumBandwidth;Limit=[uint64]$a.Settings.MaximumBandwidth;Weight=[uint64]0}
+    Msvm_EthernetSwitchPortOffloadSettingData=@{VMQOffloadWeight=[uint32]$(if($a.Settings.VmqEnabled){100}else{0});IPSecOffloadLimit=[uint32]$a.Settings.IpsecOffloadMaximumSecurityAssociation}
+}
+$changes=New-Object 'System.Collections.Generic.List[object]'
+# Resolve every feature and property before changing any of them.
+foreach($class in $wanted.Keys){
+    $prior=@($allocation.GetRelated($class))
+    if($prior.Count -gt 1){throw ('Ambiguous existing switch port feature: '+$class)}
+    $before=$null
+    if($prior.Count){$feature=$prior[0];$before=$feature.GetText([System.Management.TextFormat]::CimDtd20)}
+    else{$featureClass=[System.Management.ManagementClass]::new($namespace+':'+$class);$feature=$featureClass.CreateInstance()}
+    foreach($key in $wanted[$class].Keys){
+        if($null -eq $feature.Properties[$key]){throw ('This host does not expose switch port property '+$class+'.'+$key)}
+        $feature[$key]=$wanted[$class][$key]
+    }
+    $changes.Add([pscustomobject]@{Class=$class;Before=$before;After=$feature.GetText([System.Management.TextFormat]::CimDtd20);Attempted=$false})
+}
+try{
+    foreach($change in $changes){
+        $change.Attempted=$true
+        $method=if($null -eq $change.Before){'AddFeatureSettings'}else{'ModifyFeatureSettings'}
+        Invoke-PortFeature $method ([string[]]@($change.After))
+    }
+    $readback=[ordered]@{}
+    foreach($class in $wanted.Keys){
+        $actual=@($allocation.GetRelated($class))
+        if($actual.Count -ne 1){throw ('Cannot verify switch port feature '+$class)}
+        $values=[ordered]@{}
+        foreach($key in $wanted[$class].Keys){
+            if($actual[0][$key] -ne $wanted[$class][$key]){throw ('Switch rejected setting '+$class+'.'+$key)}
+            $values[$key]=$actual[0][$key]
+        }
+        $readback[$class]=$values
+    }
+    ConvertTo-Json -InputObject @{Success=$true;Features=$readback} -Depth 8 -Compress
+}catch{
+    $original=$_.Exception.Message
+    $rollback=New-Object 'System.Collections.Generic.List[string]'
+    for($index=$changes.Count-1;$index -ge 0;$index--){
+        $change=$changes[$index];if(-not $change.Attempted){continue}
+        try{
+            if($null -ne $change.Before){Invoke-PortFeature 'ModifyFeatureSettings' ([string[]]@($change.Before))}
+            else{
+                $created=@($allocation.GetRelated($change.Class))
+                if($created.Count -gt 1){throw 'Ambiguous rollback feature'}
+                if($created.Count){Invoke-PortFeature 'RemoveFeatureSettings' ([string[]]@($created[0].__PATH))}
+            }
+        }catch{$rollback.Add($_.Exception.Message)}
+    }
+    if($rollback.Count){$original+='; rollback: '+($rollback -join '; ')}
+    throw $original
+}
+)NBPORT";
+    auto Result = nlohmann::json::parse(RunHostScript(Script, 180000));
+    if (!Result.value("Success", false)) throw winrt::hresult_error(E_FAIL, L"Switch port configuration was not verified.");
 }
 
 bool NanaBox::HostManagementSelfTest()
@@ -2095,6 +2527,23 @@ winrt::hstring NanaBox::RunHostManagement(winrt::hstring const& Action, winrt::h
     Data["Action"] = winrt::to_string(Action);
     if (std::wstring_view(Action.c_str()).starts_with(L"Hcn"))
         return winrt::to_hstring(HcnManagement(winrt::to_string(Action), Data).dump());
+    if (Action == L"SwitchDelete")
+    {
+        auto Id = winrt::guid(Data.at("Id").get<std::string>());
+        for (auto const& Entry : ReadHcnIds(false))
+        {
+            HcnEndpoint Endpoint;
+            winrt::cotaskmem_string Error;
+            auto Status = ::HcnOpenEndpoint(winrt::guid(Entry.get<std::string>()), Endpoint.put(), Error.put());
+            if (Status == HCN_E_ENDPOINT_NOT_FOUND) continue;
+            ::CheckHcnCall(Status, Error);
+            auto Properties = nlohmann::json::parse(winrt::to_string(HcnQueryEndpointProperties(Endpoint)));
+            auto NetworkId = Properties.value("HostComputeNetwork", std::string());
+            if (NetworkId.empty()) NetworkId = Properties.value("VirtualNetwork", std::string());
+            if (!NetworkId.empty() && winrt::guid(NetworkId) == Id)
+                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY), L"Disconnect and release HCN endpoints before deleting the switch.");
+        }
+    }
     if (Action == L"HcsServiceProperties" || Action == L"HcsSystemProperties")
     {
         auto Query = Data.value("Query", nlohmann::json::object());
@@ -2135,6 +2584,9 @@ winrt::hstring NanaBox::RunHostManagement(winrt::hstring const& Action, winrt::h
         L"$a=ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('";
     Script += EncodeHostCommand(Payload.data(), Payload.size());
     Script += L"')));";
-    Script += Vmms ? VmmsManagementScript : ManagementScript;
-    return winrt::to_hstring(nlohmann::json::parse(RunHostScript(Script, Vmms ? 30u * 60u * 1000u : 60000u)).dump());
+    bool HostNetwork = std::wstring_view(Action.c_str()).starts_with(L"HostNic") || Action == L"HostSwitchRename" || Action == L"SwitchDelete" || Action == L"HostSwitchUplinks";
+    if (!Vmms) Script += NetworkSelectionScript;
+    Script += Vmms ? VmmsManagementScript : HostNetwork ? HostNetworkScript : ManagementScript;
+    return winrt::to_hstring(nlohmann::json::parse(RunHostScript(Script, Vmms ? 30u * 60u * 1000u :
+        (Action == L"SwitchCreate" || Action == L"HostSwitchUplinks") ? 180000u : 60000u)).dump());
 }

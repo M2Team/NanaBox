@@ -2,6 +2,11 @@
 #include "VirtualMachineRuntime.h"
 #include "Utils.h"
 #include "PowerTransition.h"
+#include "RuntimeControl.h"
+#include "NetworkReconciliation.h"
+#include "Plan9Reconciliation.h"
+#include "ScsiReconciliation.h"
+#include <map>
 #include <Mile.Helpers.h>
 #include <Shlwapi.h>
 #include <algorithm>
@@ -18,11 +23,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
     if (this->m_Configuration.Name.empty()) throw winrt::hresult_invalid_argument(L"Virtual machine name is required.");
     if (!this->m_VmMutex)
     {
-        std::wstring Name(HcsVmId.c_str());
-        ::CharUpperBuffW(Name.data(), static_cast<DWORD>(Name.size()));
-        std::uint64_t Hash = 14695981039346656037ull;
-        for (auto Ch : Name) { Hash ^= Ch; Hash *= 1099511628211ull; }
-        std::wstring MutexName = L"Global\\NanaBox.VM." + std::to_wstring(Hash);
+        auto MutexName = NanaBox::RuntimeVmMutexName(this->m_Configuration.Name);
         winrt::handle Mutex(::CreateMutexW(nullptr, FALSE, MutexName.c_str()));
         winrt::check_pointer(Mutex.get());
         DWORD Wait = ::WaitForSingleObject(Mutex.get(), 0);
@@ -159,7 +160,12 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
         if (Exited) Exited(Generation);
     });
 
+    // Configure switch ports before guest CPUs can send any network traffic.
+    for (auto const& Adapter : this->m_Configuration.NetworkAdapters)
+        if (Adapter.Connected) NanaBox::ComputeNetworkApplyPortSettings(this->m_Configuration.Name, Adapter);
+
     this->m_VirtualMachine->Start();
+    this->m_UnverifiedNetworkAdapters.clear();
 
     NanaBox::ComputeSystemUpdateGpu(
         this->m_VirtualMachine,
@@ -259,6 +265,8 @@ void NanaBox::VirtualMachineRuntime::ReleaseExitedResources()
 }
 void NanaBox::VirtualMachineRuntime::SetPaused(bool Paused)
 {
+    if (!Paused && !this->m_UnverifiedNetworkAdapters.empty())
+        throw winrt::hresult_illegal_method_call(L"Disconnect or repair the adapter with an unverified port policy before resuming the guest.");
     if (!this->m_VirtualMachine || this->m_VirtualMachinePaused == Paused) return;
     if (Paused)
     {
@@ -390,4 +398,467 @@ bool NanaBox::VirtualMachineRuntime::AcceptExit(UINT_PTR Generation)
     this->m_PowerTransitionPending = false;
     this->ReleaseExitedResources();
     return true;
+}
+
+void NanaBox::VirtualMachineRuntime::AttachNetworkAdapter(NetworkAdapterConfiguration& Adapter)
+{
+    Adapter.Connected = false;
+    auto AttachedConfiguration = Adapter;
+    AttachedConfiguration.Connected = true;
+    NanaBox::ComputeSystemAddNetworkAdapter(this->m_VirtualMachine, AttachedConfiguration);
+    Adapter.Connected = true;
+    try
+    {
+        NanaBox::ComputeNetworkApplyPortSettings(this->m_Configuration.Name, Adapter);
+        this->m_UnverifiedNetworkAdapters.erase(Adapter.EndpointId);
+    }
+    catch (...)
+    {
+        auto Failure = Mile::WinRT::ToHResultError();
+        try
+        {
+            NanaBox::ComputeSystemRemoveNetworkAdapter(this->m_VirtualMachine, Adapter);
+            Adapter.Connected = false;
+            this->m_UnverifiedNetworkAdapters.erase(Adapter.EndpointId);
+        }
+        catch (...)
+        {
+            this->m_UnverifiedNetworkAdapters.insert(Adapter.EndpointId);
+            throw winrt::hresult_error(Failure.code(), Failure.message() +
+                L"\nThe guest remains paused because adapter rollback failed: " + Mile::WinRT::ToHResultError().message());
+        }
+        throw Failure;
+    }
+}
+
+void NanaBox::VirtualMachineRuntime::SetNetworkAdapterConnected(size_t Index, bool Connected)
+{
+    if (!this->m_VirtualMachineRunning || this->m_PowerTransitionPending || !this->m_VirtualMachine)
+        throw winrt::hresult_illegal_method_call();
+    auto& Current = this->m_Configuration.NetworkAdapters.at(Index);
+    if (Current.Connected == Connected) return;
+    auto Expected = ::ReadAllTextFromUtf8TextFile(this->m_ConfigurationFilePath);
+    if (Expected != this->m_PersistedConfigurationContent)
+        throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),
+            L"Reload pending configuration changes before changing the network connection.");
+    bool OwnPause = Current.PortSettings.Configured && !this->m_VirtualMachinePaused;
+    if (OwnPause) this->SetPaused(true);
+    bool Finished = false;
+    auto Resume = [&]() { if (OwnPause && this->m_UnverifiedNetworkAdapters.empty()) this->SetPaused(false); };
+    auto Guard = Mile::ScopeExitTaskHandler([&]() { if (!Finished) try { Resume(); } catch (...) {} });
+    auto Desired = Current;
+    Desired.Connected = Connected;
+    bool CreatedEndpoint = false;
+    if (Connected)
+    {
+        auto Endpoint = NanaBox::HcnOpenOwnedEndpoint(winrt::guid(Current.EndpointId), this->m_Configuration.Name);
+        if (!Endpoint)
+        {
+            NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.Name, Desired);
+            CreatedEndpoint = true;
+        }
+        try { this->AttachNetworkAdapter(Desired); }
+        catch (...)
+        {
+            auto Failure = Mile::WinRT::ToHResultError();
+            if (Desired.Connected) Current = Desired;
+            if (CreatedEndpoint && !Desired.Connected)
+                try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Desired); }
+                catch (...) { throw winrt::hresult_error(Failure.code(), Failure.message() + L"\nEndpoint cleanup: " + Mile::WinRT::ToHResultError().message()); }
+            throw Failure;
+        }
+    }
+    else
+    {
+        NanaBox::ComputeSystemRemoveNetworkAdapter(this->m_VirtualMachine, Current);
+        this->m_UnverifiedNetworkAdapters.erase(Current.EndpointId);
+    }
+
+    auto Updated = this->m_Configuration;
+    Updated.NetworkAdapters[Index] = Desired;
+    try
+    {
+        auto Content = NanaBox::SerializeConfiguration(Updated);
+        ::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, Content, &Expected);
+        this->m_Configuration = std::move(Updated);
+        this->m_PersistedConfigurationContent = std::string("\xEF\xBB\xBF") + Content;
+    }
+    catch (...)
+    {
+        auto Failure = Mile::WinRT::ToHResultError();
+        try
+        {
+            if (Connected)
+            {
+                NanaBox::ComputeSystemRemoveNetworkAdapter(this->m_VirtualMachine, Desired);
+                this->m_UnverifiedNetworkAdapters.erase(Desired.EndpointId);
+            }
+            else
+            {
+                auto Restored = Current;
+                try { this->AttachNetworkAdapter(Restored); }
+                catch (...) { Current = Restored; throw; }
+            }
+        }
+        catch (...)
+        {
+            // Retain the actual runtime state when recovery fails.
+            if (Connected) Current = Desired;
+            throw winrt::hresult_error(Failure.code(), Failure.message() + L"\nRestore network connection: " + Mile::WinRT::ToHResultError().message());
+        }
+        if (CreatedEndpoint)
+            try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Desired); }
+            catch (...) { throw winrt::hresult_error(Failure.code(), Failure.message() + L"\nEndpoint cleanup: " + Mile::WinRT::ToHResultError().message()); }
+        throw Failure;
+    }
+    Resume(); Finished = true;
+}
+
+void NanaBox::VirtualMachineRuntime::ApplyDeviceConfiguration(VirtualMachineConfiguration& Configuration, std::wstring& Errors)
+{
+    if (!this->m_VirtualMachineRunning || !this->m_VirtualMachine || this->m_PowerTransitionPending)
+        throw winrt::hresult_error(E_PENDING, L"The virtual machine is changing power state.");
+    auto Report = [&](std::wstring const& Setting)
+    {
+        auto Error = Mile::WinRT::ToHResultError();
+        Errors += Setting + L": " + Error.message().c_str() + L"\n";
+    };
+    NanaBox::NormalizeNetworkAdapterIds(Configuration.NetworkAdapters);
+    if (this->m_Configuration.MemorySize != Configuration.MemorySize)
+    {
+        try
+        {
+            NanaBox::ComputeSystemUpdateMemorySize(
+                this->m_VirtualMachine,
+                Configuration.MemorySize);
+            this->m_Configuration.MemorySize =
+                Configuration.MemorySize;
+        }
+        catch (...)
+        {
+            Report(L"Memory");
+        }
+    }
+
+    if (0 != ::_stricmp(
+        this->m_Configuration.ComPorts.ComPort1.c_str(),
+        Configuration.ComPorts.ComPort1.c_str()))
+    {
+        try
+        {
+            if (this->m_Configuration.ComPorts.ComPort1.empty())
+            {
+                NanaBox::ComputeSystemAddComPort(
+                    this->m_VirtualMachine,
+                    0,
+                    Configuration.ComPorts.ComPort1);
+            }
+            else if (Configuration.ComPorts.ComPort1.empty())
+            {
+                NanaBox::ComputeSystemRemoveComPort(
+                    this->m_VirtualMachine,
+                    0,
+                    this->m_Configuration.ComPorts.ComPort1);
+            }
+            else
+            {
+                NanaBox::ComputeSystemUpdateComPort(
+                    this->m_VirtualMachine,
+                    0,
+                    Configuration.ComPorts.ComPort1);
+            }
+
+            this->m_Configuration.ComPorts.ComPort1 =
+                Configuration.ComPorts.ComPort1;
+        }
+        catch (...)
+        {
+            Report(L"COM1");
+        }
+    }
+
+    if (0 != ::_stricmp(
+        this->m_Configuration.ComPorts.ComPort2.c_str(),
+        Configuration.ComPorts.ComPort2.c_str()))
+    {
+        try
+        {
+            if (this->m_Configuration.ComPorts.ComPort2.empty())
+            {
+                NanaBox::ComputeSystemAddComPort(
+                    this->m_VirtualMachine,
+                    1,
+                    Configuration.ComPorts.ComPort2);
+            }
+            else if (Configuration.ComPorts.ComPort2.empty())
+            {
+                NanaBox::ComputeSystemRemoveComPort(
+                    this->m_VirtualMachine,
+                    1,
+                    this->m_Configuration.ComPorts.ComPort2);
+            }
+            else
+            {
+                NanaBox::ComputeSystemUpdateComPort(
+                    this->m_VirtualMachine,
+                    1,
+                    Configuration.ComPorts.ComPort2);
+            }
+
+            this->m_Configuration.ComPorts.ComPort2 =
+                Configuration.ComPorts.ComPort2;
+        }
+        catch (...)
+        {
+            Report(L"COM2");
+        }
+    }
+
+    if (this->m_Configuration.Gpu.AssignmentMode != Configuration.Gpu.AssignmentMode ||
+        this->m_Configuration.Gpu.SelectedDevices != Configuration.Gpu.SelectedDevices)
+    try
+    {
+        NanaBox::ComputeSystemUpdateGpu(
+            this->m_VirtualMachine,
+            Configuration.Gpu);
+        this->m_Configuration.Gpu.AssignmentMode = Configuration.Gpu.AssignmentMode;
+        this->m_Configuration.Gpu.SelectedDevices = Configuration.Gpu.SelectedDevices;
+        this->PublishPlan9Inventory();
+    }
+    catch (...)
+    {
+        Report(L"GPU assignment");
+    }
+
+    {
+        auto ReportAdapter = [&](NanaBox::NetworkAdapterConfiguration const& Adapter, char const* Operation)
+        {
+            Report(winrt::to_hstring(std::string(Operation) + " network adapter " + Adapter.EndpointId).c_str());
+        };
+        bool HasPortPolicies = std::any_of(Configuration.NetworkAdapters.begin(), Configuration.NetworkAdapters.end(),
+            [](auto const& Adapter) { return Adapter.PortSettings.Configured; }) ||
+            std::any_of(this->m_Configuration.NetworkAdapters.begin(), this->m_Configuration.NetworkAdapters.end(),
+                [](auto const& Adapter) { return Adapter.PortSettings.Configured; });
+        bool NetworkChanged = Configuration.NetworkAdapters.size() != this->m_Configuration.NetworkAdapters.size();
+        for (auto const& Adapter : Configuration.NetworkAdapters)
+        {
+            auto Previous = std::find_if(this->m_Configuration.NetworkAdapters.begin(), this->m_Configuration.NetworkAdapters.end(),
+                [&](auto const& Entry) { return Entry.EndpointId == Adapter.EndpointId; });
+            if (Previous == this->m_Configuration.NetworkAdapters.end() || !NanaBox::SameNetworkAdapter(*Previous, Adapter)) NetworkChanged = true;
+        }
+        bool OwnPause = HasPortPolicies && NetworkChanged && !this->m_VirtualMachinePaused;
+        if (OwnPause) this->SetPaused(true);
+        auto Resume = Mile::ScopeExitTaskHandler([&]()
+        {
+            if (OwnPause && this->m_UnverifiedNetworkAdapters.empty())
+                try { this->SetPaused(false); } catch (...) { Report(L"Resume after network configuration"); }
+        });
+        this->m_Configuration.NetworkAdapters = NanaBox::ReconcileNetworkAdapters(
+            this->m_Configuration.NetworkAdapters, Configuration.NetworkAdapters,
+            [&](NanaBox::NetworkAdapterConfiguration& Adapter)
+            {
+                if (Adapter.Connected)
+                {
+                    NanaBox::ComputeSystemRemoveNetworkAdapter(this->m_VirtualMachine, Adapter);
+                    Adapter.Connected = false;
+                    this->m_UnverifiedNetworkAdapters.erase(Adapter.EndpointId);
+                }
+                NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter);
+            },
+            [&](NanaBox::NetworkAdapterConfiguration& Adapter)
+            {
+                NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter);
+                NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.Name, Adapter);
+                try
+                {
+                    this->AttachNetworkAdapter(Adapter);
+                }
+                catch (...)
+                {
+                    if (!Adapter.Connected)
+                        try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter); } catch (...) {}
+                    throw;
+                }
+            },
+            ReportAdapter);
+    }
+
+    {
+        NanaBox::NormalizeScsiTopology(this->m_Configuration);
+        NanaBox::NormalizeScsiTopology(Configuration);
+        std::map<std::string, std::string> BackingIdentities;
+        auto Identity = [&](auto const& Device) -> std::string const&
+        {
+            auto Key = std::to_string(static_cast<unsigned>(Device.Type)) + ":" + Device.Path;
+            auto Found = BackingIdentities.find(Key);
+            if (Found == BackingIdentities.end())
+                Found = BackingIdentities.emplace(Key, NanaBox::GetScsiBackingIdentity(Device)).first;
+            return Found->second;
+        };
+        auto SameBacking = [&](auto const& Left, auto const& Right)
+        {
+            return Left.Type == Right.Type && !Left.Path.empty() && !Right.Path.empty() && Identity(Left) == Identity(Right);
+        };
+        try
+        {
+            this->m_Configuration.ScsiDevices = NanaBox::ReconcileScsiDevices(
+                this->m_Configuration, Configuration, SameBacking,
+                [&](auto const& Device)
+                {
+                    NanaBox::ValidateScsiDeviceConfiguration(winrt::to_hstring(this->m_Configuration.Name), Device);
+                    NanaBox::ComputeSystemAddScsiDevice(this->m_VirtualMachine, Device);
+                },
+                [&](auto const& Device)
+                {
+                    NanaBox::ValidateScsiDeviceConfiguration(winrt::to_hstring(this->m_Configuration.Name), Device);
+                    NanaBox::ComputeSystemUpdateScsiDevice(this->m_VirtualMachine, Device);
+                },
+                [&](char const* Operation, auto const& Device)
+                {
+                    Report((std::wstring(winrt::to_hstring(Operation)) + L" SCSI device " +
+                        winrt::to_hstring(Device.ControllerId).c_str() + L":" + std::to_wstring(Device.Location)).c_str());
+                });
+            for (auto& Controller : this->m_Configuration.ScsiControllers)
+                for (auto const& Desired : Configuration.ScsiControllers)
+                    if (NanaBox::ScsiControllerKey(Controller.Id) == NanaBox::ScsiControllerKey(Desired.Id)) Controller.Name = Desired.Name;
+        }
+        catch (...) { Report(L"SCSI configuration"); }
+    }
+
+    {
+        auto const& Current = this->m_Configuration.Plan9Shares;
+        auto const& Desired = Configuration.Plan9Shares;
+        auto SameProvider = [](auto const& Left, auto const& Right)
+        {
+            return NanaBox::MakeHcsPlan9Share(Left) == NanaBox::MakeHcsPlan9Share(Right);
+        };
+        bool Changed = Current.size() != Desired.size() ||
+            !std::equal(Current.begin(), Current.end(), Desired.begin(), Desired.end(),
+                [&](auto const& Left, auto const& Right)
+                { return Left.AutoMount == Right.AutoMount && SameProvider(Left, Right); });
+        if (Changed)
+        {
+            try
+            {
+                if (this->m_Configuration.GuestType != NanaBox::GuestType::Linux || this->m_VirtualMachinePaused)
+                    throw winrt::hresult_invalid_argument(L"Live Plan 9 changes require a running Linux guest.");
+                for (auto const& Share : Desired)
+                {
+                    NanaBox::ValidatePlan9HostDirectory(Share);
+                    for (auto const& Builtin : this->m_Plan9Builtins)
+                    {
+                        NanaBox::Plan9ShareConfiguration Identity;
+                        Identity.Name = Builtin.at("Name").get<std::string>();
+                        if (NanaBox::EqualPlan9ShareName(Share, Identity))
+                            throw winrt::hresult_invalid_argument(L"The share name is reserved for the host driver store.");
+                    }
+                }
+                // No inventory update can remount a share during its removal.
+                this->m_Plan9MountManager.reset();
+                this->m_Configuration.Plan9Shares = NanaBox::ReconcilePlan9Shares(
+                    Current, Desired, NanaBox::EqualPlan9ShareName, SameProvider,
+                    [&](auto const& Share)
+                    {
+                        NanaBox::PrepareGuestPlan9ShareRemoval(winrt::guid(this->m_VirtualMachineGuid),
+                            Share.Name, Share.Port);
+                    },
+                    [&](auto const& Share)
+                    {
+                        NanaBox::ComputeSystemModifyPlan9Share(this->m_VirtualMachine, Share, false);
+                    },
+                    [&](auto const& Share)
+                    {
+                        NanaBox::ComputeSystemModifyPlan9Share(this->m_VirtualMachine, Share, true);
+                    },
+                    [&](auto const& Share, char const* Action)
+                    {
+                        Report(winrt::to_hstring(std::string(Action) + " Plan9 share " + Share.Name).c_str());
+                    });
+            }
+            catch (...)
+            {
+                Report(L"Plan9 shares");
+            }
+            try { this->PublishPlan9Inventory(); }
+            catch (...) { Report(L"Publish Plan9 inventory"); }
+        }
+    }
+
+    {
+        auto const& Current = this->m_Configuration.VirtualSmbShares;
+        auto const& Desired = Configuration.VirtualSmbShares;
+        auto SameProvider = [](auto const& Left, auto const& Right)
+        {
+            return NanaBox::MakeHcsVirtualSmbShare(Left) == NanaBox::MakeHcsVirtualSmbShare(Right);
+        };
+        bool Changed = Current.size() != Desired.size() ||
+            !std::equal(Current.begin(), Current.end(), Desired.begin(), Desired.end(),
+                [&](auto const& Left, auto const& Right)
+                { return Left.AutoMount == Right.AutoMount && SameProvider(Left, Right); });
+        if (Changed)
+        {
+            try
+            {
+                if (this->m_Configuration.GuestType != NanaBox::GuestType::Windows || this->m_VirtualMachinePaused)
+                    throw winrt::hresult_invalid_argument(L"Live VSMB changes require a running Windows guest.");
+                NanaBox::ValidatePlan9Shares(Configuration);
+                this->m_Configuration.VirtualSmbShares = NanaBox::ReconcileVirtualSmbAdditions(
+                    Current, Desired, NanaBox::EqualVirtualSmbShareName, SameProvider,
+                    [&](auto const& Share)
+                    {
+                        if (this->m_VirtualSmbManifest.empty())
+                            throw winrt::hresult_invalid_argument(L"Configure the first VSMB export while the VM is off.");
+                        // Prepare the inventory entry before invoking HCS. Publish it only on success.
+                        auto Entry = nlohmann::json{{"Name", Share.Name}, {"AutoMount", Share.AutoMount},
+                            {"ReadOnly", Share.ReadOnly}, {"NoDirectmap", Share.NoDirectmap}};
+                        auto Inventory = this->m_VirtualSmbManifest;
+                        Inventory.push_back(std::move(Entry));
+                        NanaBox::ComputeSystemAddVirtualSmbShare(this->m_VirtualMachine, Share);
+                        this->m_VirtualSmbManifest = std::move(Inventory);
+                    },
+                    [&](auto const& Share, char const* Action)
+                    {
+                        auto Label = winrt::to_hstring(std::string(Action) + " VSMB share " + Share.Name);
+                        if (std::string_view(Action) == "Add") Report(Label.c_str());
+                        else if (std::string_view(Action) == "Limit")
+                            Errors += std::wstring(Label.c_str()) + L": The VSMB share limit has been reached.\n";
+                        else Errors += std::wstring(Label.c_str()) + L": Shut down the VM before removing or replacing a VSMB export.\n";
+                    });
+                for (auto& Entry : this->m_VirtualSmbManifest)
+                    for (auto const& Share : this->m_Configuration.VirtualSmbShares)
+                        if (Entry.at("Name") == Share.Name) Entry["AutoMount"] = Share.AutoMount;
+            }
+            catch (...)
+            {
+                Report(L"VSMB shares");
+            }
+            try { this->PublishPlan9Inventory(); }
+            catch (...) { Report(L"Publish VSMB inventory"); }
+        }
+    }
+
+}
+
+void NanaBox::VirtualMachineRuntime::ReloadConfiguration()
+{
+    if (!this->m_VirtualMachineRunning || !this->m_VirtualMachine || this->m_PowerTransitionPending)
+        throw winrt::hresult_error(E_PENDING, L"The virtual machine is changing power state.");
+    auto Expected = ::ReadAllTextFromUtf8TextFile(this->m_ConfigurationFilePath);
+    auto Desired = NanaBox::DeserializeConfiguration(Expected);
+    std::wstring Errors;
+    this->ApplyDeviceConfiguration(Desired, Errors);
+    // Presentation properties do not modify the compute system. A connection
+    // frontend validates and applies them when initializing its own RDP client.
+    this->m_Configuration.Keyboard = Desired.Keyboard;
+    this->m_Configuration.EnhancedSession = Desired.EnhancedSession;
+    auto& Video = this->m_Configuration.VideoMonitor;
+    Video.DisableBasicSessionDpiScaling = Desired.VideoMonitor.DisableBasicSessionDpiScaling;
+    Video.EnableDpiScalingValueOverride = Desired.VideoMonitor.EnableDpiScalingValueOverride;
+    Video.OverriddenDpiScalingValue = Desired.VideoMonitor.OverriddenDpiScalingValue;
+    Video.EnableContentResizing = Desired.VideoMonitor.EnableContentResizing;
+    Video.ShowFullScreenModeConnectionBar = Desired.VideoMonitor.ShowFullScreenModeConnectionBar;
+    auto Actual = NanaBox::SerializeConfiguration(this->m_Configuration);
+    ::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, Actual, &Expected);
+    this->m_PersistedConfigurationContent = std::string("\xEF\xBB\xBF") + Actual;
+    if (!Errors.empty()) throw winrt::hresult_error(E_FAIL, winrt::hstring(Errors));
 }

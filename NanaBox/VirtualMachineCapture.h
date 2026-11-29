@@ -12,8 +12,9 @@ namespace NanaBox
 {
     winrt::IRandomAccessStream CaptureVirtualMachine(
         _In_ HWND WindowHandle,
-        _In_ HWND ToolbarHandle,
+        _In_opt_ HWND ToolbarHandle,
         _In_opt_ HANDLE StopEvent,
         std::wstring const& FilePath,
-        std::function<void()> const& RecordingStarted);
+        std::function<void()> const& RecordingStarted,
+        _Out_opt_ std::wstring* DiagnosticContext = nullptr);
 }

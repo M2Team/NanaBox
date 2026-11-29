@@ -12,6 +12,8 @@
 
 #include "ConfigurationManager.h"
 #include "WorkspaceHistory.h"
+#include "WorkspaceCatalog.h"
+#include <winrt/Windows.UI.Xaml.Input.h>
 #include <filesystem>
 #include <shellapi.h>
 #include <winrt/Windows.UI.Xaml.Automation.h>
@@ -23,30 +25,44 @@ namespace
 {
     struct WelcomeString { wchar_t const* Key; wchar_t const* English; wchar_t const* Chinese; };
     constexpr WelcomeString WelcomeStrings[] = {
+        {L"WorkspaceFolderShort", L"Folder", L"\u6587\u4ef6\u5939"},
+        {L"WorkspaceRemoveShort", L"Remove", L"\u79fb\u9664"},
+        {L"WorkspaceFolderCount", L"workspaces", L"\u4e2a\u5de5\u4f5c\u533a"},
+        {L"WorkspaceConfigCount", L"configurations", L"\u4e2a\u865a\u62df\u673a\u914d\u7f6e"},
+        {L"WorkspaceSelectMachine", L"Select a virtual machine", L"\u9009\u62e9\u4e00\u53f0\u865a\u62df\u673a"},
+        {L"WorkspaceScanIncomplete", L"Some entries could not be scanned or the scan limit was reached. Choose a more specific workspace folder.", L"\u90e8\u5206\u9879\u76ee\u672a\u80fd\u626b\u63cf\u6216\u5df2\u8fbe\u5230\u626b\u63cf\u4e0a\u9650\uff0c\u8bf7\u9009\u62e9\u66f4\u5177\u4f53\u7684\u5de5\u4f5c\u533a\u76ee\u5f55\u3002"},
+        {L"WorkspaceFolderUnavailable", L"The workspace folder is unavailable. Reconnect it or remove it from the library.", L"\u5de5\u4f5c\u533a\u76ee\u5f55\u4e0d\u53ef\u7528\u3002\u8bf7\u6062\u590d\u76ee\u5f55\u8fde\u63a5\uff0c\u6216\u5c06\u5176\u4ece\u7ba1\u7406\u5217\u8868\u79fb\u9664\u3002"},
+        {L"WorkspaceFolderEmpty", L"This workspace has no .7b configurations. Add configurations to this folder, then refresh.", L"\u6b64\u5de5\u4f5c\u533a\u4e2d\u6ca1\u6709 .7b \u914d\u7f6e\u3002\u5c06\u914d\u7f6e\u653e\u5165\u76ee\u5f55\u540e\u5237\u65b0\u5373\u53ef\u3002"},
+        {L"WorkspaceFolderTitle", L"Choose a folder containing virtual machine configurations", L"\u9009\u62e9\u5305\u542b\u865a\u62df\u673a\u914d\u7f6e\u7684\u5de5\u4f5c\u533a\u76ee\u5f55"},
+        {L"WorkspaceFolderRemove", L"Remove this workspace from the library", L"\u4ece\u7ba1\u7406\u5217\u8868\u79fb\u9664\u6b64\u5de5\u4f5c\u533a"},
+        {L"WorkspaceFolderAdd", L"Add workspace folder", L"\u6dfb\u52a0\u5de5\u4f5c\u533a\u76ee\u5f55"},
+        {L"WorkspaceScopeChoose", L"Choose a workspace", L"\u9009\u62e9\u5de5\u4f5c\u533a"},
+        {L"WorkspaceScopeRecent", L"Recently opened", L"\u6700\u8fd1\u4f7f\u7528"},
         {L"WorkspaceTitle", L"NanaBox \u2014 Virtual machines", L"NanaBox \u2014 \u865a\u62df\u673a"},
-        {L"WorkspaceHeading", L"Your virtual machines", L"\u6211\u7684\u865a\u62df\u673a"},
-        {L"WorkspaceSubtitle", L"Create, open and manage your virtual machine workspaces.", L"\u521b\u5efa\u3001\u6253\u5f00\u548c\u7ba1\u7406\u865a\u62df\u673a\u5de5\u4f5c\u533a\u3002"},
+        {L"WorkspaceHeading", L"Your virtual machine library", L"\u865a\u62df\u673a\u7ba1\u7406"},
+        {L"WorkspaceSubtitle", L"Pick up where you left off, or organize machines into a workspace.", L"\u7ee7\u7eed\u6700\u8fd1\u7684\u5de5\u4f5c\uff0c\u6216\u901a\u8fc7\u5de5\u4f5c\u533a\u76ee\u5f55\u7ec4\u7ec7\u865a\u62df\u673a\u3002"},
         {L"WorkspaceActions", L"Get started", L"\u5feb\u901f\u5f00\u59cb"},
+        {L"WorkspaceHostNetwork", L"Host network manager", L"宿主网络管理"},
         {L"WorkspaceTools", L"Virtual disk tools", L"\u865a\u62df\u78c1\u76d8\u5de5\u5177"},
         {L"WorkspaceOpen", L"Open and start", L"\u6253\u5f00\u5e76\u542f\u52a8"},
         {L"WorkspaceNew", L"Create virtual machine", L"\u521b\u5efa\u865a\u62df\u673a"},
-        {L"WorkspaceAdd", L"Add to workspace", L"\u6dfb\u52a0\u5230\u5de5\u4f5c\u533a"},
+        {L"WorkspaceAdd", L"Add existing virtual machine", L"\u6dfb\u52a0\u73b0\u6709\u865a\u62df\u673a"},
         {L"WorkspaceBrowseSettings", L"Open settings file", L"\u6253\u5f00\u865a\u62df\u673a\u8bbe\u7f6e"},
         {L"WorkspaceCreateDisk", L"Create virtual disk", L"\u521b\u5efa\u865a\u62df\u78c1\u76d8"},
         {L"WorkspaceResizeDisk", L"Resize virtual disk", L"\u8c03\u6574\u78c1\u76d8\u5bb9\u91cf"},
         {L"WorkspaceCompactDisk", L"Compact virtual disk", L"\u538b\u7f29\u865a\u62df\u78c1\u76d8"},
         {L"WorkspaceAbout", L"About NanaBox", L"\u5173\u4e8e NanaBox"},
-        {L"WorkspaceRecent", L"Recent workspaces", L"\u6700\u8fd1\u7684\u865a\u62df\u673a\u5de5\u4f5c\u533a"},
-        {L"WorkspaceSearch", L"Search by name or path", L"\u6309\u540d\u79f0\u6216\u8def\u5f84\u641c\u7d22"},
+        {L"WorkspaceRecent", L"Recent virtual machines", L"\u6700\u8fd1\u4f7f\u7528\u7684\u865a\u62df\u673a"},
+        {L"WorkspaceSearch", L"Search by name, OS or path", L"\u6309\u540d\u79f0\u3001\u7cfb\u7edf\u6216\u8def\u5f84\u641c\u7d22"},
         {L"WorkspaceRefresh", L"Refresh", L"\u5237\u65b0"},
         {L"WorkspaceClear", L"Clear history", L"\u6e05\u9664\u5386\u53f2\u8bb0\u5f55"},
         {L"WorkspaceStart", L"Start", L"\u542f\u52a8"},
         {L"WorkspaceSettings", L"Settings", L"\u8bbe\u7f6e"},
         {L"WorkspaceFolder", L"Open folder", L"\u6253\u5f00\u6240\u5728\u6587\u4ef6\u5939"},
-        {L"WorkspaceRemove", L"Remove from list", L"\u4ece\u5217\u8868\u79fb\u9664"},
+        {L"WorkspaceRemove", L"Remove from history", L"\u79fb\u9664\u5386\u53f2\u8bb0\u5f55"},
         {L"WorkspaceEmpty", L"No recent virtual machines. Create a new virtual machine or add an existing configuration to get started.", L"\u6682\u65e0\u6700\u8fd1\u4f7f\u7528\u7684\u865a\u62df\u673a\u3002\u53ef\u4ee5\u521b\u5efa\u865a\u62df\u673a\uff0c\u6216\u6dfb\u52a0\u5df2\u6709\u7684\u865a\u62df\u673a\u914d\u7f6e\u3002"},
         {L"WorkspaceNoMatches", L"No virtual machines match your search.", L"\u6ca1\u6709\u7b26\u5408\u641c\u7d22\u6761\u4ef6\u7684\u865a\u62df\u673a\u3002"},
-        {L"WorkspaceLoading", L"Loading recent workspaces\u2026", L"\u6b63\u5728\u52a0\u8f7d\u6700\u8fd1\u7684\u5de5\u4f5c\u533a\u2026"},
+        {L"WorkspaceLoading", L"Loading virtual machines\u2026", L"\u6b63\u5728\u52a0\u8f7d\u865a\u62df\u673a\u2026"},
         {L"WorkspaceReady", L"Select a virtual machine to start it or change its settings.", L"\u9009\u62e9\u4e00\u53f0\u865a\u62df\u673a\uff0c\u5373\u53ef\u542f\u52a8\u6216\u4fee\u6539\u8bbe\u7f6e\u3002"},
         {L"WorkspaceMissing", L"Configuration file unavailable", L"\u914d\u7f6e\u6587\u4ef6\u4e0d\u53ef\u7528"},
         {L"WorkspaceInvalid", L"Configuration could not be read", L"\u65e0\u6cd5\u8bfb\u53d6\u914d\u7f6e"},
@@ -77,6 +93,9 @@ namespace
 
     struct WelcomeBinding { wchar_t const* Name; wchar_t const* Key; wchar_t const* Property; };
     constexpr WelcomeBinding WelcomeBindings[] = {
+        {L"WorkspaceScopeBox", L"WorkspaceScopeChoose", L"Name"},
+        {L"WorkspaceAddFolderButton", L"WorkspaceFolderAdd", L"Name"},
+        {L"WorkspaceRemoveFolderButton", L"WorkspaceFolderRemove", L"Name"},
         {L"QuickStartCreateVirtualMachineButtonText", L"WorkspaceNew", L"Text"},
         {L"QuickStartCreateVirtualMachineButton", L"WorkspaceNew", L"Name"},
         {L"QuickStartLaunchVirtualMachineButtonText", L"WorkspaceOpen", L"Text"},
@@ -85,6 +104,7 @@ namespace
         {L"QuickStartAddWorkspaceButton", L"WorkspaceAdd", L"Name"},
         {L"QuickStartVirtualMachineSettingsButtonText", L"WorkspaceBrowseSettings", L"Text"},
         {L"QuickStartVirtualMachineSettingsButton", L"WorkspaceBrowseSettings", L"Name"},
+        {L"QuickStartHostNetworkButtonText", L"WorkspaceHostNetwork", L"Text"},
         {L"ToolsLabel", L"WorkspaceTools", L"Text"},
         {L"QuickStartCreateVirtualHardDiskButtonText", L"WorkspaceCreateDisk", L"Text"},
         {L"QuickStartCreateVirtualHardDiskButton", L"WorkspaceCreateDisk", L"Name"},
@@ -130,7 +150,9 @@ namespace winrt::NanaBox::implementation
     QuickStartPage::QuickStartPage(
         _In_ HWND WindowHandle,
         _Out_opt_ std::wstring* ConfigurationFilePath,
-        std::wstring const& HistoryKey) :
+        std::wstring const& HistoryKey,
+        std::function<void(std::wstring const&)> Launcher) :
+        m_Launcher(std::move(Launcher)),
         m_HistoryKey(HistoryKey.empty() ? ::NanaBox::WorkspaceHistory::DefaultKey : HistoryKey),
         m_WindowHandle(WindowHandle),
         m_ConfigurationFilePath(ConfigurationFilePath)
@@ -199,9 +221,42 @@ namespace winrt::NanaBox::implementation
         this->SizeChanged([Weak = this->get_weak()](winrt::IInspectable const&, winrt::Windows::UI::Xaml::SizeChangedEventArgs const& Args)
         {
             if (auto Page = Weak.get())
+            {
+                auto Size = Args.NewSize();
+                bool Compact = Size.Height < 620;
+                auto Visibility = Compact ? winrt::Windows::UI::Xaml::Visibility::Collapsed
+                    : winrt::Windows::UI::Xaml::Visibility::Visible;
                 Page->WorkspaceSidebarColumn().Width(winrt::Windows::UI::Xaml::GridLengthHelper::FromPixels(
-                    Args.NewSize().Width < 720 ? 174 : 220));
+                    Size.Width < 720 ? 184 : 220));
+                Page->WelcomeSidebar().Spacing(Compact ? 5 : 7);
+                Page->WelcomeSidebar().Padding(Compact
+                    ? winrt::Windows::UI::Xaml::ThicknessHelper::FromLengths(12, 10, 12, 10)
+                    : winrt::Windows::UI::Xaml::ThicknessHelper::FromLengths(14, 16, 14, 16));
+                Page->ActionsLabel().Visibility(Visibility);
+                Page->ToolsLabel().Margin(winrt::Windows::UI::Xaml::ThicknessHelper::FromLengths(
+                    4, Compact ? 8 : 22, 0, Compact ? 2 : 5));
+                winrt::Windows::UI::Xaml::Controls::Button Actions[] = {
+                    Page->QuickStartCreateVirtualMachineButton(), Page->QuickStartLaunchVirtualMachineButton(),
+                    Page->QuickStartAddWorkspaceButton(), Page->QuickStartVirtualMachineSettingsButton(),
+                    Page->QuickStartCreateVirtualHardDiskButton(), Page->QuickStartResizeVirtualHardDiskButton(),
+                    Page->QuickStartCompactVirtualHardDiskButton(), Page->QuickStartAboutButton(), Page->QuickStartHostNetworkButton()
+                };
+                for (auto const& Action : Actions) Action.MinHeight(Compact ? 32 : 36);
+                Page->WelcomeWordmark().Visibility(Visibility);
+                Page->WelcomeSubtitle().Visibility(Visibility);
+                Page->WorkspaceSelectedName().Visibility(Visibility);
+                Page->WorkspaceSummaryText().Visibility(Visibility);
+                Page->WelcomeHeader().Padding(Compact
+                    ? winrt::Windows::UI::Xaml::ThicknessHelper::FromLengths(20, 12, 20, 12)
+                    : winrt::Windows::UI::Xaml::ThicknessHelper::FromLengths(24, 20, 24, 18));
+                Page->WelcomeHeading().FontSize(Compact ? 22 : 25);
+                Page->WorkspaceFolderButtonText().Text(::WelcomeText(Size.Width < 780
+                    ? L"WorkspaceFolderShort" : L"WorkspaceFolder"));
+                Page->WorkspaceRemoveButtonText().Text(::WelcomeText(Size.Width < 780
+                    ? L"WorkspaceRemoveShort" : L"WorkspaceRemove"));
+            }
         });
+        this->ReloadWorkspaceScopes();
         this->WorkspaceStatusText().Text(::WelcomeText(L"WorkspaceLoading"));
         this->WorkspaceEmptyText().Text(::WelcomeText(L"WorkspaceLoading"));
         this->UpdateWorkspaceActions();
@@ -243,21 +298,43 @@ namespace winrt::NanaBox::implementation
         }
         auto Lifetime = this->get_strong();
         winrt::apartment_context Foreground;
-        std::vector<std::wstring> Paths;
-        try { Paths = ::NanaBox::WorkspaceHistory::Read(this->m_HistoryKey); }
+        std::vector<std::wstring> Paths, Folders;
+        try
+        {
+            Paths = ::NanaBox::WorkspaceHistory::Read(this->m_HistoryKey);
+            Folders = ::NanaBox::WorkspaceCatalog::Read(this->m_HistoryKey);
+        }
         catch (...)
         {
             this->WorkspaceStatusText().Text(::WelcomeText(L"WorkspaceHistoryError"));
             co_return;
         }
-        if (!Force && Paths == this->m_HistoryPaths) co_return;
+        bool FoldersChanged = Folders != this->m_FolderPaths;
+        if (FoldersChanged)
+        {
+            // Selecting a scope forces a file refresh. Rebuilding the same
+            // ComboBox items inside SelectionChanged invalidates the popup's
+            // item generator. External catalog changes wait for the next tick
+            // when the dropdown is closed as well.
+            if (this->WorkspaceScopeBox().IsDropDownOpen()) co_return;
+            this->m_FolderPaths = Folders;
+            this->ReloadWorkspaceScopes();
+        }
+        if (!Force && !FoldersChanged &&
+            (!this->m_ActiveFolder.empty() || Paths == this->m_HistoryPaths)) co_return;
+        auto Scope = this->m_ActiveFolder;
         this->m_Refreshing = true;
-        this->m_HistoryPaths = Paths;
         std::vector<Workspace> Records;
         bool Failed = false;
+        ::NanaBox::WorkspaceCatalog::Discovery Discovery;
         try
         {
             co_await winrt::resume_background();
+            if (!Scope.empty())
+            {
+                Discovery = ::NanaBox::WorkspaceCatalog::Discover(Scope);
+                Paths = Discovery.Paths;
+            }
             for (auto const& Path : Paths)
             {
                 Workspace Entry;
@@ -276,8 +353,7 @@ namespace winrt::NanaBox::implementation
                         Size.LowPart = Attributes.nFileSizeLow;
                         if (Size.QuadPart > 64ull * 1024 * 1024) throw winrt::hresult_invalid_argument();
                         auto Configuration = ::NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(Path));
-                        if (!Configuration.Name.empty())
-                            Entry.Name = winrt::to_hstring(Configuration.Name).c_str();
+                        if (!Configuration.Name.empty()) Entry.Name = winrt::to_hstring(Configuration.Name).c_str();
                         Entry.Guest = Configuration.GuestType == ::NanaBox::GuestType::Windows ? L"Windows" :
                             Configuration.GuestType == ::NanaBox::GuestType::Linux ? L"Linux" : L"";
                         Entry.Processors = Configuration.ProcessorCount;
@@ -295,26 +371,125 @@ namespace winrt::NanaBox::implementation
             co_await Foreground;
             if (!::IsWindow(this->m_WindowHandle)) co_return;
             this->m_Refreshing = false;
+            if (Scope != this->m_ActiveFolder)
+            {
+                this->RefreshWorkspaces(true);
+                co_return;
+            }
             if (Failed)
             {
                 this->m_HistoryPaths.clear();
                 this->WorkspaceStatusText().Text(::WelcomeText(L"WorkspaceHistoryError"));
                 co_return;
             }
+            this->m_HistoryPaths = Paths;
             this->m_Workspaces = std::move(Records);
-            this->m_Refreshing = false;
             this->RenderWorkspaces();
-            this->WorkspaceStatusText().Text(::WelcomeText(L"WorkspaceReady"));
+            if (Discovery.Unavailable) this->WorkspaceEmptyText().Text(::WelcomeText(L"WorkspaceFolderUnavailable"));
+            auto Heading = Scope.empty() ? std::wstring(::WelcomeText(L"WorkspaceRecent").c_str()) :
+                std::filesystem::path(Scope).filename().wstring();
+            this->RecentLabel().Text(winrt::hstring(Heading.empty() ? Scope : Heading));
+            auto Summary = std::to_wstring(this->m_Workspaces.size()) + L" " + ::WelcomeText(L"WorkspaceConfigCount").c_str() +
+                L" · " + std::to_wstring(this->m_FolderPaths.size()) + L" " + ::WelcomeText(L"WorkspaceFolderCount").c_str();
+            this->WorkspaceSummaryText().Text(winrt::hstring(Summary));
+            this->WorkspaceStatusText().Text(::WelcomeText(Discovery.Unavailable ? L"WorkspaceFolderUnavailable" :
+                Discovery.Incomplete ? L"WorkspaceScanIncomplete" : L"WorkspaceReady"));
             if (this->m_RefreshPending)
             {
                 this->m_RefreshPending = false;
                 this->RefreshWorkspaces(true);
             }
         }
-        catch (...)
+        catch (...) { /* The window may close while a refresh is in progress. */ }
+    }
+
+    void QuickStartPage::ReloadWorkspaceScopes()
+    {
+        using namespace winrt::Windows::UI::Xaml::Controls;
+        this->m_RebuildingScopes = true;
+        auto Reset = Mile::ScopeExitTaskHandler([&]() { this->m_RebuildingScopes = false; });
+        auto Items = this->WorkspaceScopeBox().Items();
+        Items.Clear();
+        ComboBoxItem Recent;
+        Recent.Content(winrt::box_value(::WelcomeText(L"WorkspaceScopeRecent")));
+        Recent.Tag(winrt::box_value(winrt::hstring()));
+        winrt::Windows::UI::Xaml::Automation::AutomationProperties::SetAutomationId(Recent, L"WorkspaceScopeRecent");
+        Items.Append(Recent);
+        int Selected = 0;
+        for (auto const& Folder : this->m_FolderPaths)
         {
-            // The window may have closed while the refresh was in progress.
+            ComboBoxItem Item;
+            auto Name = std::filesystem::path(Folder).filename().wstring();
+            Item.Content(winrt::box_value(winrt::hstring(Name.empty() ? Folder : Name)));
+            Item.Tag(winrt::box_value(winrt::hstring(Folder)));
+            winrt::Windows::UI::Xaml::Automation::AutomationProperties::SetAutomationId(Item,
+                winrt::hstring(L"WorkspaceScopeFolder" + std::to_wstring(Items.Size() - 1)));
+            ToolTipService::SetToolTip(Item, winrt::box_value(winrt::hstring(Folder)));
+            if (::NanaBox::WorkspaceHistory::SamePath(Folder, this->m_ActiveFolder))
+                Selected = static_cast<int>(Items.Size());
+            Items.Append(Item);
         }
+        if (!Selected) this->m_ActiveFolder.clear();
+        this->WorkspaceScopeBox().SelectedIndex(Selected);
+        this->WorkspaceRemoveFolderButton().IsEnabled(Selected != 0);
+    }
+
+    void QuickStartPage::WorkspaceScopeChanged(winrt::IInspectable const&,
+        winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&)
+    {
+        if (this->m_RebuildingScopes) return;
+        auto Item = this->WorkspaceScopeBox().SelectedItem().try_as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
+        if (!Item) return;
+        this->m_ActiveFolder = winrt::unbox_value<winrt::hstring>(Item.Tag()).c_str();
+        this->WorkspaceRemoveFolderButton().IsEnabled(!this->m_ActiveFolder.empty());
+        this->WorkspaceSearchBox().Text(L"");
+        this->RefreshWorkspaces(true);
+    }
+
+    void QuickStartPage::AddWorkspaceFolderButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    {
+        try
+        {
+            winrt::com_ptr<IFileOpenDialog> Dialog;
+            winrt::check_hresult(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                IID_PPV_ARGS(Dialog.put())));
+            FILEOPENDIALOGOPTIONS Options{};
+            winrt::check_hresult(Dialog->GetOptions(&Options));
+            winrt::check_hresult(Dialog->SetOptions(Options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT));
+            winrt::check_hresult(Dialog->SetTitle(::WelcomeText(L"WorkspaceFolderTitle").c_str()));
+            auto Status = Dialog->Show(this->m_WindowHandle);
+            if (Status == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
+            winrt::check_hresult(Status);
+            winrt::com_ptr<IShellItem> Item;
+            winrt::check_hresult(Dialog->GetResult(Item.put()));
+            PWSTR Path = nullptr;
+            winrt::check_hresult(Item->GetDisplayName(SIGDN_FILESYSPATH, &Path));
+            auto Free = Mile::ScopeExitTaskHandler([&]() { ::CoTaskMemFree(Path); });
+            ::NanaBox::WorkspaceCatalog::Add(Path, this->m_HistoryKey);
+            this->m_ActiveFolder = ::NanaBox::WorkspaceCatalog::NormalizeFolder(Path);
+            this->WorkspaceSearchBox().Text(L"");
+            this->RefreshWorkspaces(true);
+        }
+        catch (...) { ::ShowErrorMessageDialog(this->m_WindowHandle, Mile::WinRT::ToHResultError()); }
+    }
+
+    void QuickStartPage::RemoveWorkspaceFolderButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    {
+        if (this->m_ActiveFolder.empty()) return;
+        try
+        {
+            ::NanaBox::WorkspaceCatalog::Remove(this->m_ActiveFolder, this->m_HistoryKey);
+            this->m_ActiveFolder.clear();
+            this->RefreshWorkspaces(true);
+        }
+        catch (...) { ::ShowErrorMessageDialog(this->m_WindowHandle, Mile::WinRT::ToHResultError()); }
+    }
+
+    void QuickStartPage::WorkspaceDoubleTapped(winrt::IInspectable const&,
+        winrt::Windows::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&)
+    {
+        if (this->WorkspaceStartButton().IsEnabled())
+            this->StartWorkspaceButtonClick(nullptr, nullptr);
     }
 
     std::wstring QuickStartPage::SelectedWorkspacePath()
@@ -363,7 +538,7 @@ namespace winrt::NanaBox::implementation
             Grid::SetColumn(Info, 1);
             TextBlock Title;
             Title.Text(winrt::hstring(Entry.Name));
-            Title.FontSize(17);
+            Title.FontSize(16);
             Title.FontWeight(winrt::Windows::UI::Text::FontWeights::SemiBold());
             Title.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);
             Info.Children().Append(Title);
@@ -376,6 +551,7 @@ namespace winrt::NanaBox::implementation
                 Description += L"  •  " + std::to_wstring(Entry.Memory) + L" " + ::WelcomeText(L"WorkspaceMemory").c_str();
             }
             else Description = ::WelcomeText(Entry.Exists ? L"WorkspaceInvalid" : L"WorkspaceMissing").c_str();
+            Meta.FontSize(13);
             Meta.Text(winrt::hstring(Description));
             Meta.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);
             Info.Children().Append(Meta);
@@ -393,8 +569,8 @@ namespace winrt::NanaBox::implementation
         auto Count = List.Items().Size();
         List.SelectedIndex(Count ? (SelectedIndex >= 0 ? SelectedIndex : 0) : -1);
         this->WorkspaceEmptyText().Visibility(Count ? winrt::Windows::UI::Xaml::Visibility::Collapsed : winrt::Windows::UI::Xaml::Visibility::Visible);
-        this->WorkspaceEmptyText().Text(::WelcomeText(this->m_Workspaces.empty() ? L"WorkspaceEmpty" : L"WorkspaceNoMatches"));
-        this->WorkspaceClearButton().IsEnabled(!this->m_Workspaces.empty());
+        this->WorkspaceEmptyText().Text(::WelcomeText(this->m_Workspaces.empty() ? (this->m_ActiveFolder.empty() ? L"WorkspaceEmpty" : L"WorkspaceFolderEmpty") : L"WorkspaceNoMatches"));
+        this->WorkspaceClearButton().IsEnabled(this->m_ActiveFolder.empty() && !this->m_Workspaces.empty());
         this->UpdateWorkspaceActions();
     }
 
@@ -408,9 +584,15 @@ namespace winrt::NanaBox::implementation
         bool Selected = !Path.empty() && Found != this->m_Workspaces.end();
         bool Valid = Selected && Found->Valid;
         this->WorkspaceStartButton().IsEnabled(Valid && this->m_ConfigurationFilePath);
+        this->QuickStartCreateVirtualMachineButton().Style(
+            winrt::Windows::UI::Xaml::Application::Current().Resources().Lookup(winrt::box_value(
+                Valid && this->m_ConfigurationFilePath ? L"DefaultButtonStyle" : L"AccentButtonStyle"))
+            .as<winrt::Windows::UI::Xaml::Style>());
         this->WorkspaceSettingsButton().IsEnabled(Valid);
         this->WorkspaceFolderButton().IsEnabled(Selected);
-        this->WorkspaceRemoveButton().IsEnabled(Selected);
+        this->WorkspaceRemoveButton().IsEnabled(Selected && this->m_ActiveFolder.empty());
+        this->WorkspaceSelectedName().Text(Selected ? winrt::hstring(Found->Name) : ::WelcomeText(L"WorkspaceSelectMachine"));
+        this->WorkspaceSelectedDetail().Text(Selected ? winrt::hstring(Found->Path) : winrt::hstring());
     }
 
     std::wstring QuickStartPage::BrowseWorkspace()
@@ -434,8 +616,18 @@ namespace winrt::NanaBox::implementation
         auto Configuration = ::NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(Path));
         UNREFERENCED_PARAMETER(Configuration);
         ::NanaBox::WorkspaceHistory::TryRemember(Path, this->m_HistoryKey);
-        *this->m_ConfigurationFilePath = Path;
-        ::PostMessageW(this->m_WindowHandle, WM_CLOSE, 0, 0);
+        if (this->m_Launcher) this->m_Launcher(Path);
+        else
+        {
+            auto Image = ::GetCurrentProcessModulePath();
+            auto Command = ::QuoteCommandLineArgument(Image) + L" " + ::QuoteCommandLineArgument(Path);
+            STARTUPINFOW Startup{}; Startup.cb = sizeof(Startup);
+            PROCESS_INFORMATION Child{};
+            winrt::check_bool(::CreateProcessW(Image.c_str(), Command.data(), nullptr, nullptr,
+                FALSE, 0, nullptr, nullptr, &Startup, &Child));
+            ::CloseHandle(Child.hThread); ::CloseHandle(Child.hProcess);
+        }
+        this->RefreshWorkspaces(true);
     }
 
     void QuickStartPage::OpenWorkspaceSettings(std::wstring const& Path)
@@ -472,6 +664,8 @@ namespace winrt::NanaBox::implementation
             if (Path.empty()) return;
             (void)::NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(Path));
             ::NanaBox::WorkspaceHistory::Remember(Path, this->m_HistoryKey);
+            this->m_ActiveFolder.clear();
+            this->ReloadWorkspaceScopes();
             this->WorkspaceSearchBox().Text(L"");
             this->RefreshWorkspaces(true);
         }
@@ -521,12 +715,13 @@ namespace winrt::NanaBox::implementation
         catch (...) { ::ShowErrorMessageDialog(this->m_WindowHandle, Mile::WinRT::ToHResultError()); }
     }
 
-    void QuickStartPage::ClearWorkspacesButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    winrt::fire_and_forget QuickStartPage::ClearWorkspacesButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
     {
-        if (::MessageBoxW(this->m_WindowHandle, ::WelcomeText(L"WorkspaceClearConfirm").c_str(),
-            L"NanaBox", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+        auto Lifetime = this->get_strong();
         try
         {
+            if ((co_await ::ShowModernMessageBoxAsync(this->m_WindowHandle, ::WelcomeText(L"WorkspaceClearConfirm").c_str(),
+                L"NanaBox", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2)) != IDYES) co_return;
             ::NanaBox::WorkspaceHistory::Clear(this->m_HistoryKey);
             this->RefreshWorkspaces(true);
         }
@@ -584,6 +779,11 @@ namespace winrt::NanaBox::implementation
         UNREFERENCED_PARAMETER(e);
 
         ::ShowCompactVirtualHardDiskDialog(this->m_WindowHandle);
+    }
+
+    void QuickStartPage::HostNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    {
+        this->m_SettingsThread = ::ShowVirtualMachineSettingsWindow(this->m_WindowHandle, {}, {}, nullptr, true);
     }
 
     void QuickStartPage::AboutButtonClick(

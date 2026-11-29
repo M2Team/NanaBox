@@ -380,7 +380,7 @@
   <data name="InvalidValue" xml:space="preserve"><value>Invalid setting: %s</value></data>
   <data name="KeyboardNote.Text" xml:space="preserve"><value>Choose the key to press with the modifier keys described for each shortcut. For other keys, choose a custom key code.</value></data>
   <data name="KeyboardTitle.Text" xml:space="preserve"><value>Keyboard</value></data>
-  <data name="ManagedSwitchNameTextBox.Header" xml:space="preserve"><value>New switch name</value></data>
+  <data name="ManagedSwitchNameTextBox.Header" xml:space="preserve"><value>Switch name</value></data>
   <data name="ManagedSwitchNote.Text" xml:space="preserve"><value>Create and remove NanaBox-managed switches. Connect a VM through the HCN network picker when the switch is exposed by HCN.</value></data>
   <data name="ManagedSwitchTitle.Text" xml:space="preserve"><value>Hyper-V virtual switches</value></data>
   <data name="ManagedSwitchTypeComboBox.Header" xml:space="preserve"><value>Switch type</value></data>
@@ -616,7 +616,7 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="SwitchCreateButton.Content" xml:space="preserve"><value>Create switch</value></data>
   <data name="SwitchDeleteButton.Content" xml:space="preserve"><value>Delete selected switch</value></data>
   <data name="SwitchListButton.Content" xml:space="preserve"><value>Refresh switches</value></data>
-  <data name="TabAdvanced.Content" xml:space="preserve"><value>Advanced settings</value></data>
+  <data name="TabAdvanced.Content" xml:space="preserve"><value>Host compatibility</value></data>
   <data name="TabGeneral.Content" xml:space="preserve"><value>General &amp; system</value></data>
   <data name="TabGpu.Content" xml:space="preserve"><value>Graphics</value></data>
   <data name="TabGuestTools.Content" xml:space="preserve"><value>Guest tools</value></data>
@@ -1000,4 +1000,100 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="VmmsReplicaFrequency30.Content" xml:space="preserve"><value>30 seconds</value></data>
   <data name="VmmsReplicaFrequency300.Content" xml:space="preserve"><value>5 minutes</value></data>
   <data name="VmmsReplicaFrequency900.Content" xml:space="preserve"><value>15 minutes</value></data>
+  <data name="TabSecurity.Content" xml:space="preserve"><value>Security &amp; virtualization</value></data>
+  <data name="TabFirmware.Content" xml:space="preserve"><value>System identity</value></data>
+  <data name="HcnResourcesNotLoaded" xml:space="preserve"><value>Refresh to load resources</value></data>
+  <data name="HcnResourcesEmpty" xml:space="preserve"><value>No resources of this type</value></data>
+  <data name="NetworkAdapterNameLabel" xml:space="preserve"><value>Name</value></data>
+  <data name="NetworkAdapterNameHelp" xml:space="preserve"><value>A display name for this adapter. Renaming keeps its endpoint, MAC address and connection unchanged.</value></data>
+  <data name="NetworkAdapterDefaultName" xml:space="preserve"><value>Network adapter</value></data>
+  <data name="VmmsNicRename.Content" xml:space="preserve"><value>Rename network adapter</value></data>
+  <data name="HostNetworkManagerTitle" xml:space="preserve"><value>Host network manager - NanaBox</value></data>
+  <data name="HostNetworkNavigationTitle" xml:space="preserve"><value>Host networks</value></data>
+  <data name="HostNetworkManagerNote" xml:space="preserve"><value>Manage host switches and management OS adapters. Changes apply immediately.</value></data>
+  <data name="HostNicTitle" xml:space="preserve"><value>Host virtual adapters</value></data>
+  <data name="HostNicNote.Text" xml:space="preserve"><value>Host default routes and active Remote Desktop connections are protected from disabling, removal, and VLAN changes.</value></data>
+  <data name="HostNicsComboBox.Header" xml:space="preserve"><value>Host virtual adapter</value></data>
+  <data name="HostNicNameTextBox.Header" xml:space="preserve"><value>Adapter name</value></data>
+  <data name="HostNicSwitchComboBox.Header" xml:space="preserve"><value>Connect to switch</value></data>
+  <data name="HostNicVlanTextBox.Header" xml:space="preserve"><value>Access VLAN ID (0 = untagged; 1–4094 = VLAN)</value></data>
+  <data name="HostNicVlanError" xml:space="preserve"><value>VLAN must be a whole number between 0 and 4094.</value></data>
+  <data name="HostNicList.Content" xml:space="preserve"><value>Refresh</value></data>
+  <data name="HostNicCreate.Content" xml:space="preserve"><value>Add host adapter</value></data>
+  <data name="HostNicRename.Content" xml:space="preserve"><value>Save name</value></data>
+  <data name="HostNicEnable.Content" xml:space="preserve"><value>Enable adapter</value></data>
+  <data name="HostNicDisable.Content" xml:space="preserve"><value>Disable adapter</value></data>
+  <data name="HostNicDelete.Content" xml:space="preserve"><value>Remove adapter</value></data>
+  <data name="HostNicVlan.Content" xml:space="preserve"><value>Apply VLAN</value></data>
+  <data name="HostSwitchRename.Content" xml:space="preserve"><value>Save name</value></data>
+  <data name="HostNicEmpty" xml:space="preserve"><value>No host virtual adapters. Refresh the list, or select a switch and add an adapter.</value></data>
+  <data name="HostNicDetailSwitch" xml:space="preserve"><value>Switch</value></data>
+  <data name="HostNicDetailInterface" xml:space="preserve"><value>Host interface</value></data>
+  <data name="HostNicDetailMac" xml:space="preserve"><value>MAC address</value></data>
+  <data name="HostNicDetailStatus" xml:space="preserve"><value>Status</value></data>
+  <data name="HostSwitchNewTitle" xml:space="preserve"><value>New virtual switch</value></data>
+  <data name="HostNicAddTitle" xml:space="preserve"><value>Add host adapter</value></data>
+  <data name="HostSwitchOverviewNote.Text" xml:space="preserve"><value>Select a switch on the left, or create a new one. Each switch can connect multiple host virtual adapters.</value></data>
+  <data name="HostNicIdentityTitle.Text" xml:space="preserve"><value>Name and identity</value></data>
+  <data name="HostNicConnectionTitle.Text" xml:space="preserve"><value>Connection and status</value></data>
+  <data name="HostNicVlanTitle.Text" xml:space="preserve"><value>VLAN</value></data>
+  <data name="HostNicRemoveTitle.Text" xml:space="preserve"><value>Remove adapter</value></data>
+  <data name="HostNicEnabledLabel.Text" xml:space="preserve"><value>Enable this host adapter</value></data>
+  <data name="HostNicEnabledToggle.AutomationProperties.Name" xml:space="preserve"><value>Enable this host adapter</value></data>
+  <data name="HostSwitchIdentityTitle.Text" xml:space="preserve"><value>Switch identity</value></data>
+  <data name="HostSwitchConnectionTitle.Text" xml:space="preserve"><value>Connection type and physical uplinks</value></data>
+  <data name="HostSwitchHostTitle.Text" xml:space="preserve"><value>Host virtual adapters</value></data>
+  <data name="HostSwitchHostNote.Text" xml:space="preserve"><value>Add and manage host virtual adapters under this switch in the navigation tree.</value></data>
+  <data name="HostSwitchRemoveTitle.Text" xml:space="preserve"><value>Remove switch</value></data>
+  <data name="HostSwitchRemoveNote.Text" xml:space="preserve"><value>Only switches created by NanaBox can be removed here. Connected workloads and host management routes are protected.</value></data>
+  <data name="HostSwitchUplinkLabel.Text" xml:space="preserve"><value>Physical uplinks</value></data>
+  <data name="HostSwitchUplinkNote.Text" xml:space="preserve"><value>Select one Ethernet adapter for a standard external switch, or multiple compatible adapters for Switch Embedded Teaming (SET).</value></data>
+  <data name="HostSwitchUplinksApply.Content" xml:space="preserve"><value>Apply uplink members</value></data>
+  <data name="HostSwitchAddNic.Content" xml:space="preserve"><value>Add host adapter</value></data>
+  <data name="HostSwitchSingleUplinkNote" xml:space="preserve"><value>This switch was created without SET. Create a new SET switch to use multiple physical uplinks.</value></data>
+  <data name="HostSwitchSelectUplinkError" xml:space="preserve"><value>Select at least one physical uplink.</value></data>
+  <data name="HostNicCreateNote" xml:space="preserve"><value>Choose an internal or external switch and enter a name. After adding the adapter, you can configure its status and VLAN.</value></data>
+  <data name="ScsiControllerAdd" xml:space="preserve"><value>Add SCSI controller</value></data>
+  <data name="ScsiControllerTitle" xml:space="preserve"><value>SCSI controller</value></data>
+  <data name="ScsiControllerRemove" xml:space="preserve"><value>Remove empty controller</value></data>
+  <data name="ScsiControllerNameLabel" xml:space="preserve"><value>Controller name</value></data>
+  <data name="ScsiControllerNameHelp" xml:space="preserve"><value>Optional display name. Renaming does not change device addresses.</value></data>
+  <data name="ScsiControllerDescription" xml:space="preserve"><value>Each controller provides 64 locations (0–63). Add up to four controllers. Controller and attached-device address changes require shutting down the virtual machine.</value></data>
+  <data name="ScsiControllerLabel" xml:space="preserve"><value>Controller</value></data>
+  <data name="ScsiControllerHelp" xml:space="preserve"><value>Choose the SCSI controller for this device. Its identifier is managed automatically.</value></data>
+  <data name="ScsiLocationLabel" xml:space="preserve"><value>Location (LUN)</value></data>
+  <data name="ScsiLocationHelp" xml:space="preserve"><value>Choose an available location from 0 to 63. Occupied locations are unavailable. Other disks keep their current addresses.</value></data>
+  <data name="ScsiControllerRequired" xml:space="preserve"><value>Add a SCSI controller before adding a storage device.</value></data>
+  <data name="ScsiControllerFull" xml:space="preserve"><value>The requested SCSI location is occupied or the controller is full. Choose another available controller or location.</value></data>
+  <data name="ScsiControllerLimit" xml:space="preserve"><value>A virtual machine supports up to four SCSI controllers.</value></data>
+  <data name="NetworkPortSecurityTitle" xml:space="preserve"><value>Security</value></data>
+  <data name="NetworkPortMacSpoofLabel" xml:space="preserve"><value>Allow MAC address spoofing</value></data>
+  <data name="NetworkPortMacSpoofHelp" xml:space="preserve"><value>Allow guest traffic to use source MAC addresses other than the assigned address. The selected switch may prohibit this.</value></data>
+  <data name="NetworkPortDhcpServerLabel" xml:space="preserve"><value>Allow this adapter to provide DHCP services</value></data>
+  <data name="NetworkPortDhcpServerHelp" xml:space="preserve"><value>Clear to enable DHCP Guard and block guest DHCP server replies. This does not prevent the guest from obtaining an address through DHCP.</value></data>
+  <data name="NetworkPortRouterGuardLabel" xml:space="preserve"><value>Enable router advertisement guard</value></data>
+  <data name="NetworkPortRouterGuardHelp" xml:space="preserve"><value>Block unauthorized router advertisements and redirect messages from this guest adapter.</value></data>
+  <data name="NetworkPortVlanTitle" xml:space="preserve"><value>Virtual LAN</value></data>
+  <data name="NetworkPortVlanEnabledLabel" xml:space="preserve"><value>Enable VLAN identification</value></data>
+  <data name="NetworkPortVlanIdLabel" xml:space="preserve"><value>VLAN ID</value></data>
+  <data name="NetworkPortVlanHelp" xml:space="preserve"><value>Select a VLAN ID from 1 through 4094. Clear the option for untagged traffic.</value></data>
+  <data name="NetworkPortBandwidthTitle" xml:space="preserve"><value>Bandwidth management</value></data>
+  <data name="NetworkPortBandwidthEnabledLabel" xml:space="preserve"><value>Enable bandwidth management</value></data>
+  <data name="NetworkPortMinimumBandwidthLabel" xml:space="preserve"><value>Minimum bandwidth (Mbps)</value></data>
+  <data name="NetworkPortMaximumBandwidthLabel" xml:space="preserve"><value>Maximum bandwidth (Mbps)</value></data>
+  <data name="NetworkPortBandwidthHelp" xml:space="preserve"><value>Zero removes the corresponding limit. A nonzero maximum must be at least the minimum. Reservations depend on switch bandwidth capabilities.</value></data>
+  <data name="NetworkPortAdvancedTitle" xml:space="preserve"><value>Traffic monitoring and teaming</value></data>
+  <data name="NetworkPortMirroringLabel" xml:space="preserve"><value>Port mirroring</value></data>
+  <data name="NetworkPortMirroringHelp" xml:space="preserve"><value>Source copies traffic to a destination adapter on the same switch. Destination receives mirrored traffic.</value></data>
+  <data name="NetworkPortMirrorNone" xml:space="preserve"><value>None</value></data>
+  <data name="NetworkPortMirrorSource" xml:space="preserve"><value>Source</value></data>
+  <data name="NetworkPortMirrorDestination" xml:space="preserve"><value>Destination</value></data>
+  <data name="NetworkPortTeamingLabel" xml:space="preserve"><value>Allow guest NIC teaming</value></data>
+  <data name="NetworkPortTeamingHelp" xml:space="preserve"><value>Allow this adapter to participate in a team configured inside the guest. This is separate from host switch uplink teaming.</value></data>
+  <data name="NetworkPortOffloadTitle" xml:space="preserve"><value>Hardware acceleration</value></data>
+  <data name="NetworkPortVmqLabel" xml:space="preserve"><value>Enable virtual machine queue (VMQ)</value></data>
+  <data name="NetworkPortIpsecLabel" xml:space="preserve"><value>Enable IPsec task offload</value></data>
+  <data name="NetworkPortOffloadHelp" xml:space="preserve"><value>Offload requires compatible physical adapters and guest support. Enabling a preference does not guarantee hardware resources are assigned.</value></data>
+  <data name="NetworkPortIpsecSaLabel" xml:space="preserve"><value>Maximum IPsec security associations</value></data>
+  <data name="NetworkPortIpsecSaHelp" xml:space="preserve"><value>Choose 1 through 4096 security associations when offload is enabled.</value></data>
 </root>

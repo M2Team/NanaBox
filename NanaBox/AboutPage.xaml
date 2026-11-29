@@ -12,11 +12,11 @@
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    <StackPanel Grid.Row="0" Padding="24,0">
+    <StackPanel Grid.Row="0" Padding="24,20,24,24">
       <TextBlock
         x:Uid="/AboutPage/GridTitleTextBlock"
         Margin="0,0,0,12"
-        FontSize="24"
+        FontSize="22"
         FontWeight="SemiBold"
         Text="[About NanaBox]" />
       <TextBlock>
@@ -25,7 +25,7 @@
         <Run Text="© M2-Team and Contributors. All rights reserved." />
       </TextBlock>
     </StackPanel>
-    <Grid Grid.Row="1" Padding="24">
+    <Grid Grid.Row="1" Padding="24,16">
       <Grid.Background>
         <SolidColorBrush Opacity="0.2" Color="{ThemeResource SystemChromeHighColor}" />
       </Grid.Background>

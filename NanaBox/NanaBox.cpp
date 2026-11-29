@@ -13,29 +13,38 @@
 #include <ShlObj.h>
 
 #include "pch.h"
+#include <winrt/Windows.UI.Xaml.Automation.h>
 
 #include "App.h"
 #include "MainWindow.h"
 #include "MirroredNetworking.h"
 #include "NetworkReconciliation.h"
+#include "NanaBox.Configuration.Parser.h"
+#include "ScsiTopology.h"
+#include "ScsiReconciliation.h"
+#include "RuntimeControl.h"
+#include "RuntimeService.h"
 #include "PowerTransition.h"
 #include "Plan9Reconciliation.h"
 #include "KeyboardText.h"
 #include "../GuestTool/WddmMapping.h"
 #include "QuickStartPage.h"
 #include "WorkspaceHistory.h"
+#include "WorkspaceCatalog.h"
 #include "ExitConfirmationPage.h"
 #include "AboutPage.h"
 #include "MessagePage.h"
+#include "NewVirtualHardDiskPage.h"
+#include "ResizeVirtualHardDiskPage.h"
 #include "VirtualMachineSettingsPage.h"
 #include "SettingsHostMock.h"
 #include <shellapi.h>
 #include <filesystem>
+#include <cstdio>
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
 #include <virtdisk.h>
 #pragma comment(lib, "virtdisk.lib")
-#include "SponsorPage.h"
 
 #include <Mile.Project.Version.h>
 
@@ -104,7 +113,114 @@ int WINAPI wWinMain(
 {
     UNREFERENCED_PARAMETER(hPrevInstance);
     UNREFERENCED_PARAMETER(lpCmdLine);
+    // Apply the same loader policy to service/worker and test entry points.
+    if (!::SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return static_cast<int>(::GetLastError());
 
+
+    {
+        int Count = 0;
+        auto Arguments = ::CommandLineToArgvW(::GetCommandLineW(), &Count);
+        if (!Arguments) return static_cast<int>(::GetLastError());
+        auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Arguments); });
+        if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--runtime-worker"))
+        {
+            if (Count < 3 || Count > 5) return ERROR_INVALID_PARAMETER;
+            return NanaBox::RunRuntimeWorker(Arguments[2], Count >= 4 ? Arguments[3] : L"", Count >= 5 ? Arguments[4] : L"");
+        }
+        if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--runtime-service"))
+        {
+            if (Count != 4) return ERROR_INVALID_PARAMETER;
+            return NanaBox::RunRuntimeService(Arguments[2], Arguments[3]);
+        }
+        if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--runtime-service-action"))
+        {
+            if (Count != 4) return ERROR_INVALID_PARAMETER;
+            try
+            {
+                auto Request = nlohmann::json::parse(::ReadAllTextFromUtf8TextFile(Arguments[2]));
+                auto Response = NanaBox::ExecuteRuntimeServiceAction(Request);
+                ::WriteAllTextToUtf8TextFile(Arguments[3], Response.dump(2));
+                return 0;
+            }
+            catch (...)
+            {
+                auto Error = Mile::WinRT::ToHResultError();
+                try { ::WriteAllTextToUtf8TextFile(Arguments[3], nlohmann::json{{"Success", false},
+                    {"HResult", static_cast<std::uint32_t>(Error.code())}, {"Message", winrt::to_string(Error.message())}}.dump(2)); } catch (...) {}
+                return static_cast<int>(Error.code());
+            }
+        }
+        if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--runtime-control"))
+        {
+            if (Count != 4 && Count != 5) return ERROR_INVALID_PARAMETER;
+            try
+            {
+                auto Response = NanaBox::RequestRuntimeControl(Arguments[2],
+                    {{"Version", 1}, {"Command", winrt::to_string(Arguments[3])}},
+                    0 == ::_wcsicmp(Arguments[3], L"Save") ? 600000 : 30000);
+                auto Text = Response.dump(2);
+                if (Count == 5) ::WriteAllTextToUtf8TextFile(Arguments[4], Text);
+                else std::fprintf(stdout, "%s\n", Text.c_str());
+                return Response.at("Success").get<bool>() ? 0 : 1;
+            }
+            catch (...)
+            {
+                auto Error = Mile::WinRT::ToHResultError();
+                std::fprintf(stderr, "Runtime control failed: 0x%08X %s\n", static_cast<unsigned>(Error.code()), winrt::to_string(Error.message()).c_str());
+                return static_cast<int>(Error.code());
+            }
+        }
+        if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--test-capture-window"))
+        {
+            if (Count != 4) return ERROR_INVALID_PARAMETER;
+            std::wstring CaptureStage = L"Validate window";
+            try
+            {
+                std::size_t Used = 0;
+                auto Value = std::stoull(Arguments[2], &Used, 10);
+                if (Arguments[2][Used] || !Value || Value > UINTPTR_MAX)
+                    return ERROR_INVALID_PARAMETER;
+                auto Window = reinterpret_cast<HWND>(static_cast<UINT_PTR>(Value));
+                if (!::IsWindow(Window)) return ERROR_INVALID_WINDOW_HANDLE;
+                DWORD ProcessId = 0;
+                ::GetWindowThreadProcessId(Window, &ProcessId);
+                winrt::handle Process(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId));
+                winrt::check_pointer(Process.get());
+                wchar_t Image[32768]{};
+                DWORD Length = ARRAYSIZE(Image);
+                winrt::check_bool(::QueryFullProcessImageNameW(Process.get(), 0, Image, &Length));
+                auto Filename = std::filesystem::path(Image).filename().wstring();
+                if (0 != ::_wcsicmp(Filename.c_str(), L"NanaBox.exe")) return ERROR_ACCESS_DENIED;
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                winrt::handle Deadline(::CreateWaitableTimerW(nullptr, TRUE, nullptr));
+                winrt::check_pointer(Deadline.get());
+                LARGE_INTEGER Due{};
+                Due.QuadPart = -150000000LL;
+                winrt::check_bool(::SetWaitableTimer(Deadline.get(), &Due, 0, nullptr, nullptr, FALSE));
+                auto Stream = NanaBox::CaptureVirtualMachine(Window, nullptr, Deadline.get(), {}, {}, &CaptureStage);
+                if (!Stream) return ERROR_TIMEOUT;
+                if (!Stream.Size() || Stream.Size() > 64ull * 1024 * 1024) return ERROR_INVALID_DATA;
+                winrt::Windows::Storage::Streams::Buffer Buffer(static_cast<UINT32>(Stream.Size()));
+                auto Bytes = Stream.GetInputStreamAt(0).ReadAsync(Buffer, Buffer.Capacity(),
+                    winrt::Windows::Storage::Streams::InputStreamOptions::None).get();
+                winrt::handle File(::CreateFileW(Arguments[3], GENERIC_WRITE, FILE_SHARE_READ,
+                    nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+                winrt::check_bool(File.get() != INVALID_HANDLE_VALUE);
+                DWORD Written = 0;
+                winrt::check_bool(::WriteFile(File.get(), Bytes.data(), Bytes.Length(), &Written, nullptr));
+                if (Written != Bytes.Length()) return ERROR_WRITE_FAULT;
+                return 0;
+            }
+            catch (...)
+            {
+                auto Error = Mile::WinRT::ToHResultError();
+                std::fprintf(stderr, "Window capture failed at %s: 0x%08X %s\n",
+                    winrt::to_string(CaptureStage).c_str(), static_cast<unsigned>(Error.code()),
+                    winrt::to_string(Error.message()).c_str());
+                return 1;
+            }
+        }
+    }
 
     if (0 == ::_wcsicmp(lpCmdLine, L"--self-test"))
     {
@@ -122,8 +238,8 @@ int WINAPI wWinMain(
                 std::wstring File = L"C:\\Virtual Machines\\\u4e2d\u6587 configuration.7b";
                 Parse(L"\"C:\\Program Files\\NanaBox.exe\" " + ::QuoteCommandLineArgument(File));
                 if (Application != L"C:\\Program Files\\NanaBox.exe" || Path != File || !Options.empty()) return 68;
-                Parse(L"NanaBox.exe --AcquireSponsorEdition \"C:\\Virtual Machines\\test.7b\"");
-                if (Path != L"C:\\Virtual Machines\\test.7b" || !Options.contains(L"AcquireSponsorEdition")) return 68;
+                Parse(L"NanaBox.exe --CheckHost \"C:\\Virtual Machines\\test.7b\"");
+                if (Path != L"C:\\Virtual Machines\\test.7b" || !Options.contains(L"CheckHost")) return 68;
                 Parse(L"NanaBox.exe -- \"-local config.7b\"");
                 if (Path != L"-local config.7b" || !Options.empty()) return 68;
                 Parse(L"NanaBox.exe C:\\Virtual Machines\\test.7b");
@@ -203,6 +319,8 @@ int WINAPI wWinMain(
                     if (NanaBox::Wddm::MakeMapping(L"gpu", {Bad}, false, false)) return 52;
                 if (NanaBox::Wddm::MakeMapping(L"gpu", {L"a.dll", L"..\\x.dll"}, false, false)) return 52;
             }
+            if (!NanaBox::RuntimeServiceSelfTest()) return 74;
+            if (!NanaBox::RuntimeControlSelfTest()) return 73;
             if (!NanaBox::GuestToolsSelfTest()) return 33;
             if (!NanaBox::HostManagementSelfTest()) return 36;
             NanaBox::VirtualMachineConfiguration Config;
@@ -210,6 +328,117 @@ int WINAPI wWinMain(
             Config.GuestType = NanaBox::GuestType::Windows;
             Config.ProcessorCount = 2;
             Config.MemorySize = 2048;
+            {
+                auto Storage = Config;
+                Storage.ScsiDevices = {
+                    {NanaBox::ScsiDeviceType::VirtualImage, "first.iso"},
+                    {NanaBox::ScsiDeviceType::VirtualImage, "second.iso"},
+                    {NanaBox::ScsiDeviceType::VirtualImage, "third.iso"}};
+                auto Legacy = nlohmann::json::parse(NanaBox::SerializeConfiguration(Storage));
+                Legacy["NanaBox"].erase("ScsiControllers");
+                for (auto& Device : Legacy["NanaBox"]["ScsiDevices"])
+                { Device.erase("ControllerId"); Device.erase("Location"); }
+                Storage = NanaBox::DeserializeConfiguration(Legacy.dump());
+                if (Storage.Version != 1) return 72;
+                for (std::uint32_t Index = 0; Index < 3; ++Index)
+                    if (Storage.ScsiDevices[Index].Location != Index ||
+                        Storage.ScsiDevices[Index].ControllerId != NanaBox::DefaultScsiControllerId) return 72;
+                Storage.ScsiDevices.erase(Storage.ScsiDevices.begin());
+                std::reverse(Storage.ScsiDevices.begin(), Storage.ScsiDevices.end());
+                auto RoundTrip = NanaBox::DeserializeConfiguration(NanaBox::SerializeConfiguration(Storage));
+                if (RoundTrip.Version != 2 || RoundTrip.ScsiDevices[0].Location != 2 || RoundTrip.ScsiDevices[1].Location != 1) return 72;
+                auto Future = nlohmann::json::parse(NanaBox::SerializeConfiguration(RoundTrip));
+                Future["NanaBox"]["Version"] = 4;
+                bool FutureRejected = false;
+                try { (void)NanaBox::DeserializeConfiguration(Future.dump()); } catch (...) { FutureRejected = true; }
+                if (!FutureRejected) return 72;
+                Storage.ScsiControllers.push_back({"second-controller", "Secondary"});
+                Storage.ScsiDevices.push_back({NanaBox::ScsiDeviceType::VirtualImage, "", "second-controller", 0});
+                auto Hcs = nlohmann::json::parse(NanaBox::MakeHcsConfiguration(Storage));
+                auto const& Controllers = Hcs.at("VirtualMachine").at("Devices").at("Scsi");
+                if (!Controllers.at(NanaBox::DefaultScsiControllerId).at("Attachments").contains("2") ||
+                    !Controllers.at("second-controller").at("Attachments").contains("0") ||
+                    Controllers.at(NanaBox::DefaultScsiControllerId).at("Attachments").contains("0")) return 72;
+                if (NanaBox::ScsiAttachmentResourcePath(Storage.ScsiDevices.back()) !=
+                    "VirtualMachine/Devices/Scsi/second-controller/Attachments/0") return 72;
+                auto Reject = [](auto Invalid)
+                { try { NanaBox::NormalizeScsiTopology(Invalid); } catch (std::invalid_argument const&) { return true; } return false; };
+                auto Invalid = Storage;
+                Invalid.ScsiDevices.push_back(Storage.ScsiDevices.back());
+                if (!Reject(Invalid)) return 72;
+                Invalid = Storage; Invalid.ScsiDevices[0].ControllerId = "missing";
+                if (!Reject(Invalid)) return 72;
+                Invalid = Storage; Invalid.ScsiDevices[0].Location = 64;
+                if (!Reject(Invalid)) return 72;
+                Invalid = Storage; Invalid.ScsiControllers.push_back({"SECOND-CONTROLLER", ""});
+                if (!Reject(Invalid)) return 72;
+                Invalid = Storage; Invalid.ScsiControllers = {{"01234567-89ab-cdef-0123-456789abcdef", ""},
+                    {"{01234567-89AB-CDEF-0123-456789ABCDEF}", ""}};
+                if (!Reject(Invalid)) return 72;
+                Invalid = Storage; Invalid.ScsiControllers = {{"a", ""}, {"b", ""}, {"c", ""}, {"d", ""}, {"e", ""}};
+                if (!Reject(Invalid)) return 72;
+                Invalid = Storage; Invalid.ScsiControllers[0].Id = "bad/path";
+                if (!Reject(Invalid)) return 72;
+                {
+                    wchar_t Temporary[MAX_PATH]{};
+                    if (!::GetTempPathW(MAX_PATH, Temporary)) return 72;
+                    GUID Id{}; winrt::check_hresult(::CoCreateGuid(&Id));
+                    auto First = std::wstring(Temporary) + L"NanaBox-Scsi-" + ::FromGuid(Id).c_str();
+                    auto Alias = First + L"-link";
+                    auto Cleanup = Mile::ScopeExitTaskHandler([&]() { ::DeleteFileW(Alias.c_str()); ::DeleteFileW(First.c_str()); });
+                    winrt::handle File(::CreateFileW(First.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr));
+                    if (File.get() == INVALID_HANDLE_VALUE) return 72;
+                    winrt::check_bool(::CreateHardLinkW(Alias.c_str(), First.c_str(), nullptr));
+                    NanaBox::ScsiDeviceConfiguration Original{NanaBox::ScsiDeviceType::VirtualDisk, winrt::to_string(First)};
+                    auto Linked = Original; Linked.Path = winrt::to_string(Alias);
+                    if (NanaBox::GetScsiBackingIdentity(Original) != NanaBox::GetScsiBackingIdentity(Linked)) return 72;
+                }
+                auto Same = [](auto const& Left, auto const& Right)
+                    { return Left.Type == Right.Type && ::_stricmp(Left.Path.c_str(), Right.Path.c_str()) == 0; };
+                auto Current = Config;
+                Current.ScsiDevices = {{NanaBox::ScsiDeviceType::VirtualDisk, "A.vhdx", NanaBox::DefaultScsiControllerId, 0}};
+                auto Desired = Current;
+                Desired.ScsiDevices[0].Path = "B.vhdx";
+                Desired.ScsiDevices.push_back({NanaBox::ScsiDeviceType::VirtualDisk, "A.vhdx", NanaBox::DefaultScsiControllerId, 1});
+                unsigned Added = 0, Updated = 0, Failed = 0;
+                bool Blocked = false;
+                auto Add = [&](auto const&) { ++Added; };
+                auto FailUpdate = [&](auto const&) { ++Updated; throw std::runtime_error("Injected storage failure"); };
+                auto Report = [&](char const*, auto const&) { ++Failed; };
+                try { NanaBox::ReconcileScsiDevices(Current, Desired, Same, Add, FailUpdate, Report); }
+                catch (std::invalid_argument const&) { Blocked = true; }
+                if (!Blocked || Added || Updated || Failed) return 72;
+                Desired.ScsiDevices.pop_back();
+                auto Actual = NanaBox::ReconcileScsiDevices(Current, Desired, Same, Add, FailUpdate, Report);
+                if (Added || Updated != 1 || Failed != 1 || Actual[0].Path != "A.vhdx") return 72;
+                Desired = Current;
+                Desired.ScsiDevices.push_back({NanaBox::ScsiDeviceType::VirtualDisk, "B.vhdx", NanaBox::DefaultScsiControllerId, 3});
+                Actual = NanaBox::ReconcileScsiDevices(Current, Desired, Same, Add, FailUpdate, Report);
+                if (Added != 1 || Updated != 1 || Actual.size() != 2 || Actual[1].Location != 3) return 72;
+                Desired.ScsiControllers[0].Id = "nanabox scsi controller";
+                for (auto& Device : Desired.ScsiDevices) Device.ControllerId = Desired.ScsiControllers[0].Id;
+                bool ExactController = false;
+                auto AliasActual = NanaBox::ReconcileScsiDevices(Current, Desired, Same,
+                    [&](auto const& Device) { ExactController = Device.ControllerId == NanaBox::DefaultScsiControllerId; }, FailUpdate, Report);
+                if (!ExactController || AliasActual[1].ControllerId != NanaBox::DefaultScsiControllerId) return 72;
+                Desired.ScsiDevices.clear();
+                if (NanaBox::CanApplyLiveScsi(Current, Desired, Same)) return 72;
+                Desired = Current;
+                Desired.ScsiDevices.push_back({NanaBox::ScsiDeviceType::VirtualDisk, "a.vhdx", NanaBox::DefaultScsiControllerId, 1});
+                if (NanaBox::CanApplyLiveScsi(Current, Desired, Same)) return 72;
+                auto Empty = Config; Empty.ScsiControllers.clear();
+                NanaBox::NormalizeScsiTopology(Empty);
+                auto Full = Config;
+                Full.ScsiDevices.assign(65, {NanaBox::ScsiDeviceType::VirtualImage, ""});
+                if (!Reject(Full)) return 72;
+                auto Saved = nlohmann::json::parse(NanaBox::SerializeConfiguration(Storage));
+                auto& Devices = Saved.at("NanaBox").at("ScsiDevices");
+                Devices[0]["Location"] = -1;
+                bool Rejected = false;
+                try { (void)NanaBox::DeserializeConfiguration(Saved.dump()); } catch (...) { Rejected = true; }
+                if (!Rejected) return 72;
+            }
             {
                 auto InputConfig = Config;
                 InputConfig.Keyboard.ClipboardWindowsUnicode = true;
@@ -485,6 +714,22 @@ int WINAPI wWinMain(
             // Exercise the production reconciliation algorithm without modifying the host.
             auto Before = Adapter;
             Before.EndpointId = "a";
+            auto Renamed = Before;
+            Renamed.Name = "LAN1 - Local network";
+            unsigned RenameDeviceChanges = 0;
+            auto RenamedResult = NanaBox::ReconcileNetworkAdapters(
+                std::vector{Before}, std::vector{Renamed},
+                [&](auto&) { ++RenameDeviceChanges; }, [&](auto&) { ++RenameDeviceChanges; },
+                [](auto const&, char const*) {});
+            auto NameConfig = Config;
+            NameConfig.NetworkAdapters = {Renamed};
+            auto RoundTripName = NanaBox::DeserializeConfiguration(
+                NanaBox::SerializeConfiguration(NameConfig)).NetworkAdapters.at(0);
+            if (RenameDeviceChanges || RenamedResult.size() != 1 ||
+                RenamedResult[0].Name != Renamed.Name || RoundTripName.Name != Renamed.Name ||
+                RenamedResult[0].EndpointId != Before.EndpointId ||
+                RenamedResult[0].MacAddress != Before.MacAddress ||
+                RenamedResult[0].Connected != Before.Connected) return 96;
             auto After = Before;
             After.MacAddress = "00-15-5D-12-34-56";
             unsigned Adds = 0, Errors = 0;
@@ -511,6 +756,36 @@ int WINAPI wWinMain(
             auto DifferentNetwork = Before;
             DifferentNetwork.NetworkId = "different";
             if (NanaBox::SameNetworkAdapter(Before, DifferentNetwork)) return 23;
+            {
+                NanaBox::NetworkPortConfiguration Port;
+                Port.Configured = true; Port.AllowMacSpoofing = true; Port.AllowDhcpServer = false;
+                Port.RouterGuard = true; Port.VlanId = 4094; Port.MinimumBandwidth = 1000000;
+                Port.MaximumBandwidth = 2000000; Port.PortMirroring = "Destination";
+                Port.AllowTeaming = true; Port.VmqEnabled = false; Port.IpsecOffloadMaximumSecurityAssociation = 4096;
+                if (!NanaBox::SameNetworkPortSettings(Port, NanaBox::ToNetworkPortSettings(NanaBox::FromNetworkPortSettings(Port)))) return 75;
+                for (auto Bits : {0ULL, 1ULL, 999999ULL, 1000000ULL, 1234567ULL, static_cast<unsigned long long>(INT64_MAX)})
+                    if (NanaBox::ParseNetworkBandwidth(NanaBox::NetworkBandwidthText(Bits)) != Bits) return 75;
+                for (auto const& Text : {L"-1", L"1e3", L"1.0000001", L"9223372036855", L"9223372036854.775808", L""})
+                {
+                    bool Invalid = false; try { (void)NanaBox::ParseNetworkBandwidth(Text); } catch (...) { Invalid = true; }
+                    if (!Invalid) return 75;
+                }
+                for (auto const& Bad : {nlohmann::json{{"AllowMacSpoofing", "true"}}, nlohmann::json{{"VlanId", -1}},
+                    nlohmann::json{{"VlanId", 4294967296ULL}}, nlohmann::json{{"MinimumBandwidth", -1}},
+                    nlohmann::json{{"MinimumBandwidth", 2}, {"MaximumBandwidth", 1}}, nlohmann::json{{"PortMirroring", "invalid"}},
+                    nlohmann::json{{"IpsecOffloadMaximumSecurityAssociation", 4097}}, nlohmann::json{{"UnknownPolicy", true}}})
+                {
+                    bool Invalid = false; try { (void)NanaBox::ToNetworkPortSettings(Bad); } catch (...) { Invalid = true; }
+                    if (!Invalid) return 75;
+                }
+                auto Secured = Before; Secured.PortSettings = Port;
+                if (NanaBox::SameNetworkAdapter(Before, Secured)) return 75;
+                auto SecuredConfig = Config; SecuredConfig.Version = 1; SecuredConfig.NetworkAdapters = {Secured};
+                auto Reloaded = NanaBox::DeserializeConfiguration(NanaBox::SerializeConfiguration(SecuredConfig));
+                if (Reloaded.Version != 3 || !NanaBox::SameNetworkPortSettings(Port, Reloaded.NetworkAdapters.at(0).PortSettings)) return 75;
+                if (NanaBox::FromNetworkAdapterConfiguration(Before).contains("PortSettings")) return 75;
+            }
+
             if (!NanaBox::IsEndpointOwnedBy(LR"({"Owner":"SelfTest"})", "SelfTest") ||
                 NanaBox::IsEndpointOwnedBy(LR"({"Owner":"Another"})", "SelfTest") ||
                 NanaBox::IsEndpointOwnedBy(LR"({})", "SelfTest")) return 24;
@@ -570,6 +845,58 @@ int WINAPI wWinMain(
                 }
                 if (!Paused || Gpu || Network || !Saved || !Published || !Terminated) return 27;
             }
+            {
+                namespace Catalog = NanaBox::WorkspaceCatalog;
+                namespace History = NanaBox::WorkspaceHistory;
+                GUID WorkspaceId{};
+                winrt::check_hresult(::CoCreateGuid(&WorkspaceId));
+                auto Token = std::wstring(::FromGuid(WorkspaceId).c_str());
+                auto WorkspaceTemp = std::filesystem::temp_directory_path();
+                while (WorkspaceTemp != WorkspaceTemp.root_path() && WorkspaceTemp.filename().empty()) WorkspaceTemp = WorkspaceTemp.parent_path();
+                auto Root = WorkspaceTemp / (L"NanaBox-WorkspaceTest-" + Token);
+                if (Root.parent_path() != WorkspaceTemp || !std::filesystem::create_directory(Root))
+                    throw winrt::hresult_error(E_FAIL, L"Cannot create an isolated workspace test directory.");
+                auto Key = L"Software\\NanaBox\\WorkspaceHistoryTests\\" + Token;
+                auto WorkspaceCleanup = Mile::ScopeExitTaskHandler([&]()
+                {
+                    ::RegDeleteTreeW(HKEY_CURRENT_USER, Key.c_str());
+                    std::error_code Error;
+                    std::filesystem::remove_all(Root, Error);
+                });
+                auto Nested = Root / L"Nested";
+                std::filesystem::create_directory(Nested);
+                auto First = Root / L"First.7b", Second = Nested / L"Second.7B";
+                ::WriteAllTextToUtf8TextFile(First.wstring(), "{}");
+                ::WriteAllTextToUtf8TextFile(Second.wstring(), "{}");
+                ::WriteAllTextToUtf8TextFile((Root / L"Ignored.txt").wstring(), "not a VM configuration");
+                auto Require = [](bool Value, wchar_t const* Message)
+                {
+                    if (!Value) throw winrt::hresult_error(E_FAIL, Message);
+                };
+                auto Found = Catalog::Discover(Root.wstring());
+                Require(Found.Paths.size() == 2 && !Found.Unavailable && !Found.Incomplete,
+                    L"Workspace discovery did not find nested configurations.");
+                auto Limited = Catalog::Discover(Root.wstring(), 1);
+                Require(Limited.Paths.size() == 1 && Limited.Incomplete,
+                    L"Workspace file limits were not reported.");
+                auto Bounded = Catalog::Discover(Root.wstring(), 500, 1);
+                Require(Bounded.Incomplete, L"Workspace scan limits were not reported.");
+                Require(Catalog::Discover((Root / L"Missing").wstring()).Unavailable,
+                    L"An unavailable workspace was reported as empty.");
+                Catalog::Add(Root.wstring(), Key);
+                Catalog::Add((Root / L".").wstring(), Key);
+                Require(Catalog::Read(Key).size() == 1, L"Workspace registration did not deduplicate paths.");
+                History::Remember(First.wstring(), Key);
+                History::Clear(Key);
+                Require(Catalog::Read(Key).size() == 1 && History::Read(Key).empty(),
+                    L"Clearing recent history removed a registered workspace.");
+                bool FolderRejected = false;
+                try { Catalog::Add(First.wstring(), Key); } catch (...) { FolderRejected = true; }
+                Require(FolderRejected, L"A configuration file was accepted as a workspace directory.");
+                Catalog::Remove(Catalog::NormalizeFolder(Root.wstring()), Key);
+                Require(Catalog::Read(Key).empty() && std::filesystem::exists(First) && std::filesystem::exists(Second),
+                    L"Workspace removal changed its configuration files.");
+            }
             return 0;
         }
         catch (...)
@@ -623,7 +950,6 @@ int WINAPI wWinMain(
         catch (...) { return 17; }
     }
 
-    ::SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
 
     winrt::init_apartment(winrt::apartment_type::single_threaded);
 
@@ -689,9 +1015,7 @@ int WINAPI wWinMain(
                 if (Kind == L"exit")
                 {
                     auto Page = winrt::make<winrt::NanaBox::implementation::ExitConfirmationPage>(WindowHandle);
-                    if (FAILED(::MileXamlSetXamlContentForContentWindow(WindowHandle, winrt::get_abi(Page))))
-                        return -1;
-                    ::ShowXamlWindow(WindowHandle, 480, 320, nullptr);
+                    ::ShowXamlDialog(WindowHandle, 480, 320, winrt::get_abi(Page), nullptr);
                     Record(std::to_wstring(static_cast<int>(Page.Status())));
                 }
                 else
@@ -699,15 +1023,17 @@ int WINAPI wWinMain(
                     winrt::Windows::UI::Xaml::Controls::Page Page = nullptr;
                     if (Kind == L"about")
                         Page = winrt::make<winrt::NanaBox::implementation::AboutPage>(WindowHandle, Record);
-                    else if (Kind == L"sponsor")
-                        Page = winrt::make<winrt::NanaBox::implementation::SponsorPage>(WindowHandle, Record);
                     else if (Kind == L"message")
                         Page = winrt::make<winrt::NanaBox::implementation::MessagePage>(
                             WindowHandle, winrt::hstring(L"Test instruction"), winrt::hstring(L"Test content"));
+                    else if (Kind == L"disk-create")
+                        Page = winrt::make<winrt::NanaBox::implementation::NewVirtualHardDiskPage>(WindowHandle);
+                    else if (Kind == L"disk-resize")
+                        Page = winrt::make<winrt::NanaBox::implementation::ResizeVirtualHardDiskPage>(WindowHandle);
                     else return ERROR_INVALID_PARAMETER;
-                    if (FAILED(::MileXamlSetXamlContentForContentWindow(WindowHandle, winrt::get_abi(Page))))
-                        return -1;
-                    ::ShowXamlWindow(WindowHandle, 480, 360, nullptr);
+                    ::ShowXamlDialog(WindowHandle, 480,
+                        Kind == L"disk-create" || Kind == L"disk-resize" ? 400 : 360,
+                        winrt::get_abi(Page), nullptr);
                 }
                 return Failed ? -1 : 0;
             }
@@ -728,14 +1054,56 @@ int WINAPI wWinMain(
                 std::wstring TestKey = L"Software\\NanaBox\\WorkspaceHistoryTests\\";
                 TestKey += ArgumentCount == 4 ? Arguments[2] : L"Default";
                 auto Page = winrt::make<winrt::NanaBox::implementation::QuickStartPage>(
-                    WindowHandle, &ConfigurationFilePath, TestKey);
-                if (FAILED(::MileXamlSetXamlContentForContentWindow(WindowHandle, winrt::get_abi(Page))))
+                    WindowHandle, &ConfigurationFilePath, TestKey,
+                    [&ConfigurationFilePath](std::wstring const& Path) { ConfigurationFilePath = Path; });
+                if (FAILED(::SetXamlWindowContent(WindowHandle, winrt::get_abi(Page))))
                     return -1;
                 ::SetWindowTextW(WindowHandle, L"NanaBox Quick Start Test");
                 auto Result = ::ShowXamlWindow(WindowHandle, 940, 680, nullptr);
                 if (ArgumentCount == 4 && !ConfigurationFilePath.empty())
                     ::WriteAllTextToUtf8TextFile(::GetAbsolutePath(Arguments[3]), winrt::to_string(winrt::hstring(ConfigurationFilePath)));
                 return Result;
+            }
+            catch (...) { return -1; }
+        }
+        if (ArgumentCount == 3 && 0 == ::_wcsicmp(Arguments[1], L"--test-modern-dialog"))
+        {
+            try
+            {
+                using namespace winrt::Windows::UI::Xaml;
+                using namespace winrt::Windows::UI::Xaml::Controls;
+                struct Audit { std::wstring Path; std::string Content; };
+                auto State = std::make_shared<Audit>();
+                State->Path = ::GetAbsolutePath(Arguments[2]);
+                ::WriteAllTextToUtf8TextFile(State->Path, "");
+                HWND Window = ::CreateXamlWindow(nullptr, 0, WS_OVERLAPPEDWINDOW);
+                if (!Window) return -1;
+                Page Page;
+                StackPanel Panel; Panel.Spacing(16); Panel.Padding(ThicknessHelper::FromUniformLength(24));
+                TextBlock Heading; Heading.Text(L"Modern dialog test"); Heading.FontSize(22);
+                Panel.Children().Append(Heading);
+                Button Confirm; Confirm.Content(winrt::box_value(L"Test confirmation"));
+                winrt::Windows::UI::Xaml::Automation::AutomationProperties::SetAutomationId(Confirm, L"TestModernConfirmation");
+                Confirm.Click([Window, State](auto const&, auto const&) -> winrt::fire_and_forget
+                {
+                    try
+                    {
+                        auto Result = co_await ::ShowModernMessageBoxAsync(Window, L"Only Continue commits this test action. Enter and Escape must cancel.", L"Test confirmation", MB_YESNO | MB_ICONWARNING);
+                        State->Content += std::to_string(Result) + "\n";
+                        ::WriteAllTextToUtf8TextFile(State->Path, State->Content);
+                    }
+                    catch (...) { ::ShowErrorMessageDialog(Window, Mile::WinRT::ToHResultError()); }
+                });
+                Panel.Children().Append(Confirm);
+                Button Error; Error.Content(winrt::box_value(L"Test error message"));
+                winrt::Windows::UI::Xaml::Automation::AutomationProperties::SetAutomationId(Error, L"TestModernError");
+                Error.Click([Window](auto const&, auto const&)
+                { ::ShowErrorMessageDialog(Window, winrt::hresult_error(E_FAIL, L"A deliberate UI test error. No host resources were changed.")); });
+                Panel.Children().Append(Error);
+                Page.Content(Panel);
+                winrt::check_hresult(::SetXamlWindowContent(Window, winrt::get_abi(Page)));
+                ::SetWindowTextW(Window, L"NanaBox UI Test - ContentDialog");
+                return ::ShowXamlWindow(Window, 720, 480, nullptr);
             }
             catch (...) { return -1; }
         }
@@ -764,7 +1132,7 @@ int WINAPI wWinMain(
                     {
                         if (Message == WM_COMMAND && HIWORD(WParam) == BN_CLICKED &&
                             LOWORD(WParam) >= NanaBox::MainWindowCommands::EnterBasicSession &&
-                            LOWORD(WParam) <= NanaBox::MainWindowCommands::TypeClipboardText)
+                            LOWORD(WParam) <= 0x1023)
                         {
                             auto& State = *reinterpret_cast<CommandLog*>(Reference);
                             try
@@ -783,11 +1151,41 @@ int WINAPI wWinMain(
                     }, 1, reinterpret_cast<DWORD_PTR>(&Log))) return -1;
                 auto Page = winrt::make<winrt::NanaBox::implementation::MainWindowControl>(
                     WindowHandle, false);
-                if (FAILED(::MileXamlSetXamlContentForContentWindow(WindowHandle, winrt::get_abi(Page))))
+                if (FAILED(::SetXamlWindowContent(WindowHandle, winrt::get_abi(Page))))
                     return -1;
+                auto Toolbar = winrt::get_self<winrt::NanaBox::implementation::MainWindowControl>(Page);
+                NanaBox::NetworkAdapterConfiguration First, Second;
+                First.Name = "LAN1 - Test network"; First.Connected = true;
+                Second.Name = "LAN2 - Test network"; Second.Connected = false;
+                Toolbar->SetNetworkAdapters({First, Second}, true,
+                    [WindowHandle](size_t Index, bool Connected)
+                    { ::PostMessageW(WindowHandle, WM_COMMAND, MAKEWPARAM(0x1020 + Index * 2 + (Connected ? 1 : 0), BN_CLICKED), 0); });
                 ::SetWindowTextW(WindowHandle, L"NanaBox Toolbar Test");
                 auto Result = ::ShowXamlWindow(WindowHandle, 1000, 220, nullptr);
                 return Log.Failed ? -1 : Result;
+            }
+            catch (...) { return -1; }
+        }
+        if ((ArgumentCount == 2 || ArgumentCount == 3) && 0 == ::_wcsicmp(Arguments[1], L"--host-network-manager-test"))
+        {
+            try
+            {
+                HWND Window = ::CreateXamlWindow(nullptr, 0, WS_OVERLAPPEDWINDOW);
+                if (!Window) return -1;
+                auto Operations = 0 == ::_wcsicmp(Arguments[1], L"--host-network-manager-test")
+                    ? NanaBox::MakeSettingsHostMock() : std::shared_ptr<NanaBox::SettingsHostOperations>{};
+                if (ArgumentCount == 3)
+                {
+                    auto Prefix = ::GetAbsolutePath(Arguments[2]);
+                    Operations->ReportTestResult = [Prefix](std::wstring const& Id, winrt::hstring const& Value)
+                    { ::WriteAllTextToUtf8TextFile(Prefix + L".test-" + Id + L".txt", winrt::to_string(Value)); };
+                }
+                auto Page = winrt::make<winrt::NanaBox::implementation::VirtualMachineSettingsPage>(
+                    Window, std::wstring{}, std::wstring{}, nullptr,
+                    std::function<std::string(std::string const&)>{}, Operations, true);
+                winrt::check_hresult(::SetXamlWindowContent(Window, winrt::get_abi(Page)));
+                ::SetWindowTextW(Window, L"NanaBox UI Test - Host network manager");
+                return ::ShowXamlWindow(Window, 1040, 740, nullptr);
             }
             catch (...) { return -1; }
         }
@@ -829,7 +1227,7 @@ int WINAPI wWinMain(
                 }
                 auto Page = winrt::make<winrt::NanaBox::implementation::VirtualMachineSettingsPage>(
                     WindowHandle, Path, std::wstring(), nullptr, std::move(GuestQuery), std::move(HostOperations));
-                if (FAILED(::MileXamlSetXamlContentForContentWindow(WindowHandle, winrt::get_abi(Page))))
+                if (FAILED(::SetXamlWindowContent(WindowHandle, winrt::get_abi(Page))))
                 {
                     ::DestroyWindow(WindowHandle);
                     return -1;
@@ -856,47 +1254,9 @@ int WINAPI wWinMain(
         OptionsAndParameters,
         UnresolvedCommandLine);
 
-    bool AcquireSponsorEdition = false;
-
-    for (auto& Current : OptionsAndParameters)
-    {
-        if (0 == ::_wcsicmp(Current.first.c_str(), L"AcquireSponsorEdition"))
-        {
-            AcquireSponsorEdition = true;
-        }
-    }
-
-    if (AcquireSponsorEdition)
-    {
-        HWND WindowHandle = ::CreateXamlWindow(
-            nullptr,
-            WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME,
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
-        if (!WindowHandle)
-        {
-            return -1;
-        }
-
-        if (FAILED(::MileAllowNonClientDefaultDrawingForWindow(
-            WindowHandle,
-            FALSE)))
-        {
-            return -1;
-        }
-
-        winrt::NanaBox::SponsorPage Window =
-            winrt::make<winrt::NanaBox::implementation::SponsorPage>(
-                WindowHandle);
-        if (FAILED(::MileXamlSetXamlContentForContentWindow(
-            WindowHandle,
-            winrt::get_abi(Window))))
-        {
-            ::DestroyWindow(WindowHandle);
-            return -1;
-        }
-
-        ::ExitProcess(::ShowXamlWindow(WindowHandle, 460, 320, nullptr));
-    }
+    for (auto const& Option : OptionsAndParameters)
+        if (0 == ::_wcsicmp(Option.first.c_str(), L"AcquireSponsorEdition"))
+            return ERROR_NOT_SUPPORTED;
 
     bool PackagedMode = Mile::WinRT::IsPackagedMode();
     std::wstring TargetBinaryPath;
@@ -1032,7 +1392,7 @@ int WINAPI wWinMain(
             winrt::make<winrt::NanaBox::implementation::QuickStartPage>(
                 WindowHandle,
                 &ConfigurationFilePath);
-        if (FAILED(::MileXamlSetXamlContentForContentWindow(
+        if (FAILED(::SetXamlWindowContent(
             WindowHandle,
             winrt::get_abi(Window))))
         {

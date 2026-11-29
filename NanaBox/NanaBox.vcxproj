@@ -51,6 +51,8 @@
     </ClCompile>
     <ClCompile Include="ConfigurationManager.cpp" />
     <ClCompile Include="VirtualMachineRuntime.cpp" />
+    <ClCompile Include="RuntimeControl.cpp" />
+    <ClCompile Include="RuntimeService.cpp" />
     <ClCompile Include="HostCompute.cpp" />
     <ClCompile Include="MirroredNetworking.cpp" />
     <ClCompile Include="MainWindow.cpp" />
@@ -92,10 +94,6 @@
     </ClCompile>
     <ClCompile Include="ResizeVirtualHardDiskPage.cpp">
       <DependentUpon>ResizeVirtualHardDiskPage.xaml</DependentUpon>
-      <SubType>Code</SubType>
-    </ClCompile>
-    <ClCompile Include="SponsorPage.cpp">
-      <DependentUpon>SponsorPage.xaml</DependentUpon>
       <SubType>Code</SubType>
     </ClCompile>
     <ClCompile Include="Utils.cpp" />
@@ -147,10 +145,6 @@
     </Midl>
     <Midl Include="ResizeVirtualHardDiskPage.idl">
       <DependentUpon>ResizeVirtualHardDiskPage.xaml</DependentUpon>
-      <SubType>Code</SubType>
-    </Midl>
-    <Midl Include="SponsorPage.idl">
-      <DependentUpon>SponsorPage.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Midl>
   </ItemGroup>
@@ -211,12 +205,14 @@
       <DependentUpon>ResizeVirtualHardDiskPage.xaml</DependentUpon>
       <SubType>Code</SubType>
     </ClInclude>
-    <ClInclude Include="SponsorPage.h">
-      <DependentUpon>SponsorPage.xaml</DependentUpon>
-      <SubType>Code</SubType>
-    </ClInclude>
     <ClInclude Include="Utils.h" />
     <ClInclude Include="WorkspaceHistory.h" />
+    <ClInclude Include="WorkspaceCatalog.h" />
+    <ClInclude Include="ScsiTopology.h" />
+    <ClInclude Include="NetworkPortSettings.h" />
+    <ClInclude Include="ScsiReconciliation.h" />
+    <ClInclude Include="RuntimeControl.h" />
+    <ClInclude Include="RuntimeService.h" />
     <ClInclude Include="ExitConfirmationPage.h">
       <DependentUpon>ExitConfirmationPage.xaml</DependentUpon>
       <SubType>Code</SubType>
@@ -246,9 +242,6 @@
       <SubType>Designer</SubType>
     </Page>
     <Page Include="ResizeVirtualHardDiskPage.xaml">
-      <SubType>Designer</SubType>
-    </Page>
-    <Page Include="SponsorPage.xaml">
       <SubType>Designer</SubType>
     </Page>
   </ItemGroup>
@@ -283,7 +276,6 @@
     <PRIResource Include="Strings\en\CompactVirtualHardDiskWizard.resw" />
     <PRIResource Include="Strings\en\QuickStartPage.resw" />
     <PRIResource Include="Strings\en\VirtualMachineSettingsPage.resw" />
-    <PRIResource Include="Strings\en\SponsorPage.resw" />
     <PRIResource Include="Strings\zh-Hans\AboutPage.resw" />
     <PRIResource Include="Strings\zh-Hans\MainWindow.resw" />
     <PRIResource Include="Strings\zh-Hans\ExitConfirmationPage.resw" />
@@ -294,7 +286,6 @@
     <PRIResource Include="Strings\zh-Hans\CompactVirtualHardDiskWizard.resw" />
     <PRIResource Include="Strings\zh-Hans\QuickStartPage.resw" />
     <PRIResource Include="Strings\zh-Hans\VirtualMachineSettingsPage.resw" />
-    <PRIResource Include="Strings\zh-Hans\SponsorPage.resw" />
   </ItemGroup>
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.targets" />
 </Project>

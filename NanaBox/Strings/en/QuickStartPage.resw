@@ -1,61 +1,52 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
-  <!-- 
-    Microsoft ResX Schema 
-    
+  <!--
+    Microsoft ResX Schema
+
     Version 2.0
-    
-    The primary goals of this format is to allow a simple XML format 
-    that is mostly human readable. The generation and parsing of the 
-    various data types are done through the TypeConverter classes 
+
+    The primary goals of this format is to allow a simple XML format
+    that is mostly human readable. The generation and parsing of the
+    various data types are done through the TypeConverter classes
     associated with the data types.
-    
+
     Example:
-    
+
     ... ado.net/XML headers & schema ...
     <resheader name="resmimetype">text/microsoft-resx</resheader>
     <resheader name="version">2.0</resheader>
     <resheader name="reader">System.Resources.ResXResourceReader, System.Windows.Forms, ...</resheader>
     <resheader name="writer">System.Resources.ResXResourceWriter, System.Windows.Forms, ...</resheader>
-    <data name="Name1"><value>this is my long string</value><comment>this is a comment</comment></data>
-    <data name="Color1" type="System.Drawing.Color, System.Drawing">Blue</data>
-    <data name="Bitmap1" mimetype="application/x-microsoft.net.object.binary.base64">
-        <value>[base64 mime encoded serialized .NET Framework object]</value>
-    </data>
-    <data name="Icon1" type="System.Drawing.Icon, System.Drawing" mimetype="application/x-microsoft.net.object.bytearray.base64">
-        <value>[base64 mime encoded string representing a byte array form of the .NET Framework object]</value>
-        <comment>This is a comment</comment>
-    </data>
-                
-    There are any number of "resheader" rows that contain simple 
+
+    There are any number of "resheader" rows that contain simple
     name/value pairs.
-    
-    Each data row contains a name, and value. The row also contains a 
-    type or mimetype. Type corresponds to a .NET class that support 
-    text/value conversion through the TypeConverter architecture. 
-    Classes that don't support this are serialized and stored with the 
+
+    Each data row contains a name, and value. The row also contains a
+    type or mimetype. Type corresponds to a .NET class that support
+    text/value conversion through the TypeConverter architecture.
+    Classes that don't support this are serialized and stored with the
     mimetype set.
-    
-    The mimetype is used for serialized objects, and tells the 
-    ResXResourceReader how to depersist the object. This is currently not 
+
+    The mimetype is used for serialized objects, and tells the
+    ResXResourceReader how to depersist the object. This is currently not
     extensible. For a given mimetype the value must be set accordingly:
-    
-    Note - application/x-microsoft.net.object.binary.base64 is the format 
-    that the ResXResourceWriter will generate, however the reader can 
+
+    Note - application/x-microsoft.net.object.binary.base64 is the format
+    that the ResXResourceWriter will generate, however the reader can
     read any of the formats listed below.
-    
+
     mimetype: application/x-microsoft.net.object.binary.base64
-    value   : The object must be serialized with 
+    value   : The object must be serialized with
             : System.Runtime.Serialization.Formatters.Binary.BinaryFormatter
             : and then encoded with base64 encoding.
-    
+
     mimetype: application/x-microsoft.net.object.soap.base64
-    value   : The object must be serialized with 
+    value   : The object must be serialized with
             : System.Runtime.Serialization.Formatters.Soap.SoapFormatter
             : and then encoded with base64 encoding.
 
     mimetype: application/x-microsoft.net.object.bytearray.base64
-    value   : The object must be serialized into a byte array 
+    value   : The object must be serialized into a byte array
             : using a System.ComponentModel.TypeConverter
             : and then encoded with base64 encoding.
     -->
@@ -117,94 +108,30 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="AboutButton.AutomationProperties.Name" xml:space="preserve">
-    <value>About NanaBox</value>
-    <comment>About NanaBox</comment>
-  </data>
-  <data name="AboutButtonTextBlock.Text" xml:space="preserve">
-    <value>About NanaBox</value>
-    <comment>About NanaBox</comment>
-  </data>
-  <data name="ConfigurationFileTypeName" xml:space="preserve">
-    <value>NanaBox Virtual Machine Configuration</value>
-    <comment>NanaBox Virtual Machine Configuration</comment>
-  </data>
-  <data name="CreateVirtualHardDiskButton.AutomationProperties.Name" xml:space="preserve">
-    <value>Create Virtual Hard Disk</value>
-    <comment>Create Virtual Hard Disk</comment>
-  </data>
-  <data name="CreateVirtualHardDiskButtonTextBlock.Text" xml:space="preserve">
-    <value>Create Virtual Hard Disk</value>
-    <comment>Create Virtual Hard Disk</comment>
-  </data>
-  <data name="ResizeVirtualHardDiskButton.AutomationProperties.Name" xml:space="preserve">
-    <value>Resize Virtual Hard Disk</value>
-    <comment>Resize Virtual Hard Disk</comment>
-  </data>
-  <data name="ResizeVirtualHardDiskButtonTextBlock.Text" xml:space="preserve">
-    <value>Resize Virtual Hard Disk</value>
-    <comment>Resize Virtual Hard Disk</comment>
-  </data>
-  <data name="CreateVirtualMachineButton.AutomationProperties.Name" xml:space="preserve">
-    <value>Create Virtual Machine</value>
-    <comment>Create Virtual Machine</comment>
-  </data>
-  <data name="CreateVirtualMachineButtonTextBlock.Text" xml:space="preserve">
-    <value>Create Virtual Machine</value>
-    <comment>Create Virtual Machine</comment>
-  </data>
-  <data name="VirtualMachineSettingsButton.AutomationProperties.Name" xml:space="preserve">
-    <value>Virtual Machine Settings</value>
-    <comment>Virtual Machine Settings</comment>
-  </data>
-  <data name="VirtualMachineSettingsButtonTextBlock.Text" xml:space="preserve">
-    <value>Virtual Machine Settings</value>
-    <comment>Virtual Machine Settings</comment>
-  </data>
-  <data name="GridTitleTextBlock.Text" xml:space="preserve">
-    <value>Welcome to NanaBox</value>
-    <comment>Welcome to NanaBox</comment>
-  </data>
-  <data name="LaunchVirtualMachineButton.AutomationProperties.Name" xml:space="preserve">
-    <value>Launch Virtual Machine</value>
-    <comment>Launch Virtual Machine</comment>
-  </data>
-  <data name="LaunchVirtualMachineButtonTextBlock.Text" xml:space="preserve">
-    <value>Launch Virtual Machine</value>
-    <comment>Launch Virtual Machine</comment>
-  </data>
-  <data name="CompactVirtualHardDiskButton.AutomationProperties.Name" xml:space="preserve">
-    <value>Compact Virtual Hard Disk</value>
-    <comment>Compact Virtual Hard Disk</comment>
-  </data>
-  <data name="CompactVirtualHardDiskButtonTextBlock.Text" xml:space="preserve">
-    <value>Compact Virtual Hard Disk</value>
-    <comment>Compact Virtual Hard Disk</comment>
-  </data>
   <data name="WorkspaceTitle" xml:space="preserve"><value>NanaBox — Virtual machines</value></data>
-  <data name="WorkspaceHeading" xml:space="preserve"><value>Your virtual machines</value></data>
-  <data name="WorkspaceSubtitle" xml:space="preserve"><value>Create, open and manage your virtual machine workspaces.</value></data>
+  <data name="WorkspaceHeading" xml:space="preserve"><value>Your virtual machine library</value></data>
+  <data name="WorkspaceSubtitle" xml:space="preserve"><value>Pick up where you left off, or organize machines into a workspace.</value></data>
   <data name="WorkspaceActions" xml:space="preserve"><value>Get started</value></data>
   <data name="WorkspaceTools" xml:space="preserve"><value>Virtual disk tools</value></data>
   <data name="WorkspaceOpen" xml:space="preserve"><value>Open and start</value></data>
   <data name="WorkspaceNew" xml:space="preserve"><value>Create virtual machine</value></data>
-  <data name="WorkspaceAdd" xml:space="preserve"><value>Add to workspace</value></data>
+  <data name="WorkspaceAdd" xml:space="preserve"><value>Add existing virtual machine</value></data>
   <data name="WorkspaceBrowseSettings" xml:space="preserve"><value>Open settings file</value></data>
   <data name="WorkspaceCreateDisk" xml:space="preserve"><value>Create virtual disk</value></data>
   <data name="WorkspaceResizeDisk" xml:space="preserve"><value>Resize virtual disk</value></data>
   <data name="WorkspaceCompactDisk" xml:space="preserve"><value>Compact virtual disk</value></data>
   <data name="WorkspaceAbout" xml:space="preserve"><value>About NanaBox</value></data>
-  <data name="WorkspaceRecent" xml:space="preserve"><value>Recent workspaces</value></data>
-  <data name="WorkspaceSearch" xml:space="preserve"><value>Search by name or path</value></data>
+  <data name="WorkspaceRecent" xml:space="preserve"><value>Recent virtual machines</value></data>
+  <data name="WorkspaceSearch" xml:space="preserve"><value>Search by name, OS or path</value></data>
   <data name="WorkspaceRefresh" xml:space="preserve"><value>Refresh</value></data>
   <data name="WorkspaceClear" xml:space="preserve"><value>Clear history</value></data>
   <data name="WorkspaceStart" xml:space="preserve"><value>Start</value></data>
   <data name="WorkspaceSettings" xml:space="preserve"><value>Settings</value></data>
   <data name="WorkspaceFolder" xml:space="preserve"><value>Open folder</value></data>
-  <data name="WorkspaceRemove" xml:space="preserve"><value>Remove from list</value></data>
+  <data name="WorkspaceRemove" xml:space="preserve"><value>Remove from history</value></data>
   <data name="WorkspaceEmpty" xml:space="preserve"><value>No recent virtual machines. Create a new virtual machine or add an existing configuration to get started.</value></data>
   <data name="WorkspaceNoMatches" xml:space="preserve"><value>No virtual machines match your search.</value></data>
-  <data name="WorkspaceLoading" xml:space="preserve"><value>Loading recent workspaces…</value></data>
+  <data name="WorkspaceLoading" xml:space="preserve"><value>Loading virtual machines…</value></data>
   <data name="WorkspaceReady" xml:space="preserve"><value>Select a virtual machine to start it or change its settings.</value></data>
   <data name="WorkspaceMissing" xml:space="preserve"><value>Configuration file unavailable</value></data>
   <data name="WorkspaceInvalid" xml:space="preserve"><value>Configuration could not be read</value></data>
@@ -217,4 +144,18 @@
   <data name="WorkspaceFileType" xml:space="preserve"><value>NanaBox virtual machine configuration</value></data>
   <data name="WorkspaceCannotRead" xml:space="preserve"><value>The selected virtual machine configuration could not be read. Verify the file location and try again.</value></data>
   <data name="WorkspaceHistoryError" xml:space="preserve"><value>The recent workspace list could not be updated.</value></data>
+  <data name="WorkspaceScopeRecent" xml:space="preserve"><value>Recently opened</value></data>
+  <data name="WorkspaceScopeChoose" xml:space="preserve"><value>Choose a workspace</value></data>
+  <data name="WorkspaceFolderAdd" xml:space="preserve"><value>Add workspace folder</value></data>
+  <data name="WorkspaceFolderRemove" xml:space="preserve"><value>Remove this workspace from the library</value></data>
+  <data name="WorkspaceFolderTitle" xml:space="preserve"><value>Choose a folder containing virtual machine configurations</value></data>
+  <data name="WorkspaceFolderEmpty" xml:space="preserve"><value>This workspace has no .7b configurations. Add configurations to this folder, then refresh.</value></data>
+  <data name="WorkspaceFolderUnavailable" xml:space="preserve"><value>The workspace folder is unavailable. Reconnect it or remove it from the library.</value></data>
+  <data name="WorkspaceScanIncomplete" xml:space="preserve"><value>Some entries could not be scanned or the scan limit was reached. Choose a more specific workspace folder.</value></data>
+  <data name="WorkspaceSelectMachine" xml:space="preserve"><value>Select a virtual machine</value></data>
+  <data name="WorkspaceConfigCount" xml:space="preserve"><value>configurations</value></data>
+  <data name="WorkspaceFolderCount" xml:space="preserve"><value>workspaces</value></data>
+  <data name="WorkspaceFolderShort" xml:space="preserve"><value>Folder</value></data>
+  <data name="WorkspaceRemoveShort" xml:space="preserve"><value>Remove</value></data>
+  <data name="WorkspaceHostNetwork" xml:space="preserve"><value>Host network manager</value></data>
 </root>

@@ -9,6 +9,7 @@
  */
 
 #include "NanaBox.Configuration.Parser.h"
+#include "NetworkPortSettings.h"
 #include <stdexcept>
 
 nlohmann::json NanaBox::FromGuestType(
@@ -293,6 +294,8 @@ nlohmann::json NanaBox::FromNetworkAdapterConfiguration(
     nlohmann::json Result;
 
     Result["Connected"] = Value.Connected;
+    if (Value.PortSettings.Configured) Result["PortSettings"] = NanaBox::FromNetworkPortSettings(Value.PortSettings);
+    if (!Value.Name.empty()) Result["Name"] = Value.Name;
 
     if (!Value.MacAddress.empty())
     {
@@ -336,6 +339,8 @@ NanaBox::NetworkAdapterConfiguration NanaBox::ToNetworkAdapterConfiguration(
     nlohmann::json const& Value)
 {
     NanaBox::NetworkAdapterConfiguration Result;
+    if (Value.contains("PortSettings")) Result.PortSettings = NanaBox::ToNetworkPortSettings(Value.at("PortSettings"));
+    Result.Name = Mile::Json::ToString(Mile::Json::GetSubKey(Value, "Name"));
 
     Result.Connected = Mile::Json::ToBoolean(
         Mile::Json::GetSubKey(Value, "Connected"),
@@ -376,6 +381,8 @@ nlohmann::json NanaBox::FromScsiDeviceConfiguration(
     nlohmann::json Result;
 
     Result["Type"] = NanaBox::FromScsiDeviceType(Value.Type);
+    if (!Value.ControllerId.empty()) Result["ControllerId"] = Value.ControllerId;
+    if (Value.Location != NanaBox::UnassignedScsiLocation) Result["Location"] = Value.Location;
 
     if (!Value.Path.empty())
     {
@@ -392,6 +399,14 @@ NanaBox::ScsiDeviceConfiguration NanaBox::ToScsiDeviceConfiguration(
 
     Result.Type = NanaBox::ToScsiDeviceType(
         Mile::Json::GetSubKey(Value, "Type"));
+    if (Value.contains("ControllerId")) Result.ControllerId = Value.at("ControllerId").get<std::string>();
+    if (Value.contains("Location"))
+    {
+        auto const& Location = Value.at("Location");
+        if (!Location.is_number_integer() || Location < 0 || Location >= 64)
+            throw std::invalid_argument("SCSI location must be between 0 and 63");
+        Result.Location = Location.get<std::uint32_t>();
+    }
 
     Result.Path = Mile::Json::ToString(
         Mile::Json::GetSubKey(Value, "Path"),
@@ -1094,6 +1109,9 @@ nlohmann::json NanaBox::FromVirtualMachineConfiguration(
         Result["NetworkAdapters"] = NetworkAdapters;
     }
 
+    Result["ScsiControllers"] = nlohmann::json::array();
+    for (auto const& Controller : Value.ScsiControllers)
+        Result["ScsiControllers"].push_back({{"Id", Controller.Id}, {"Name", Controller.Name}});
     if (!Value.ScsiDevices.empty())
     {
         nlohmann::json ScsiDevices;
@@ -1315,6 +1333,14 @@ NanaBox::VirtualMachineConfiguration NanaBox::ToVirtualMachineConfiguration(
             NanaBox::ToNetworkAdapterConfiguration(NetworkAdapter));
     }
 
+    if (Value.contains("ScsiControllers"))
+    {
+        auto const& Controllers = Value.at("ScsiControllers");
+        if (!Controllers.is_array()) throw std::invalid_argument("SCSI controllers must be an array");
+        Result.ScsiControllers.clear();
+        for (auto const& Controller : Controllers)
+            Result.ScsiControllers.push_back({Controller.at("Id").get<std::string>(), Controller.value("Name", std::string())});
+    }
     for (nlohmann::json const& ScsiDevice : Mile::Json::ToArray(
         Mile::Json::GetSubKey(Value, "ScsiDevices")))
     {

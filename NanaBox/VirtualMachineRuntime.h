@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <utility>
+#include <set>
 
 namespace NanaBox
 {
@@ -24,17 +25,22 @@ namespace NanaBox
         void Start(ExitCallback Exited);
         void SetPaused(bool Paused);
         void SaveAndStop();
+        void ReloadConfiguration();
         void RequestShutdown();
         void ForcePowerOff();
+        void SetNetworkAdapterConnected(size_t Index, bool Connected);
         bool AcceptExit(UINT_PTR Generation);
 
         bool IsRunning() const noexcept { return m_VirtualMachineRunning; }
         bool IsPaused() const noexcept { return m_VirtualMachinePaused; }
         bool IsPowerTransitionPending() const noexcept { return m_PowerTransitionPending; }
         VirtualMachineConfiguration const& Configuration() const noexcept { return m_Configuration; }
+        std::string const& RuntimeId() const noexcept { return m_VirtualMachineGuid; }
 
     protected:
+        void ApplyDeviceConfiguration(VirtualMachineConfiguration& Configuration, std::wstring& Errors);
         void PublishPlan9Inventory();
+        void AttachNetworkAdapter(NetworkAdapterConfiguration& Adapter);
         void ReleaseExitedResources();
 
         std::wstring m_ConfigurationFilePath;
@@ -48,6 +54,7 @@ namespace NanaBox
         bool m_VirtualMachineRunning = false;
         bool m_VirtualMachinePaused = false;
         bool m_PowerTransitionPending = false;
+        std::set<std::string> m_UnverifiedNetworkAdapters;
         bool m_OwnsVmResources = false;
         UINT_PTR m_VirtualMachineGeneration = 0;
         winrt::handle m_VmMutex;

@@ -12,17 +12,18 @@
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    <StackPanel Grid.Row="0" Padding="24,0">
+    <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Padding="24,20,24,24">
       <TextBlock
         x:Uid="/NewVirtualHardDiskPage/GridTitleTextBlock"
         Margin="0,0,0,12"
-        FontSize="24"
+        FontSize="22"
         FontWeight="SemiBold"
-        Text="[Create Virtual Hard Disk]"
+        Text="Create Virtual Hard Disk"
         TextWrapping="Wrap" />
       <TextBlock
         x:Uid="/NewVirtualHardDiskPage/ContentTextBlock"
-        Text="[You can create a VHD (up to 2040 GiB) or VHDX (up to 64 TiB, but not supported before Windows 8) dynamically expanding virtual hard disk with this dialog.]"
+        Text="You can create a VHD (up to 2040 GiB) or VHDX (up to 64 TiB, but not supported before Windows 8) dynamically expanding virtual hard disk with this dialog."
         TextWrapping="Wrap" />
       <Grid Padding="0,2,0,0" ColumnSpacing="8">
         <Grid.ColumnDefinitions>
@@ -33,13 +34,16 @@
           x:Name="FileNameTextBox"
           x:Uid="/NewVirtualHardDiskPage/FileNameTextBox"
           Grid.Column="0"
-          IsReadOnly="True"
-          PlaceholderText="[Please use &quot;...&quot; button to specify the save location.]" AutomationProperties.AutomationId="FileNameTextBox" />
+          PlaceholderText="VHD or VHDX file path" AutomationProperties.Name="Virtual disk file path" AutomationProperties.AutomationId="FileNameTextBox" />
         <Button
           x:Name="FileNameBrowseButton"
+          x:Uid="/NewVirtualHardDiskPage/FileNameBrowseButton"
           Grid.Column="1"
           Click="FileNameBrowseButtonClickHandler"
-          Content="..." AutomationProperties.AutomationId="FileNameBrowseButton" />
+          Width="36" Padding="0" HorizontalContentAlignment="Center" AutomationProperties.Name="Browse for a virtual disk file"
+          ToolTipService.ToolTip="Browse for a virtual disk file" AutomationProperties.AutomationId="FileNameBrowseButton">
+          <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE8B7;" FontSize="16" />
+        </Button>
       </Grid>
       <TextBlock
         x:Uid="/NewVirtualHardDiskPage/SizeTextBlock"
@@ -80,7 +84,8 @@
         TextWrapping="Wrap"
         Visibility="Collapsed" />
     </StackPanel>
-    <Grid Grid.Row="1" Padding="24">
+    </ScrollViewer>
+    <Grid Grid.Row="1" Padding="24,16">
       <Grid.Background>
         <SolidColorBrush Opacity="0.2" Color="{ThemeResource SystemChromeHighColor}" />
       </Grid.Background>
@@ -93,13 +98,13 @@
         x:Uid="/NewVirtualHardDiskPage/CreateButton"
         HorizontalAlignment="Stretch"
         Click="CreateButtonClick"
-        Content="[Create]" AutomationProperties.AutomationId="CreateButton" />
+        Content="Create" AutomationProperties.AutomationId="CreateButton"  Style="{StaticResource AccentButtonStyle}"/>
       <Button
         x:Uid="/NewVirtualHardDiskPage/CancelButton"
         Grid.Column="2"
         HorizontalAlignment="Stretch"
         Click="CancelButtonClick"
-        Content="[Cancel]"
+        Content="Cancel"
         TabIndex="1" AutomationProperties.AutomationId="CancelButton" />
     </Grid>
   </Grid>

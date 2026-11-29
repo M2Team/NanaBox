@@ -1,13 +1,19 @@
-param([Parameter(Mandatory=$true)][string]$Executable)
+﻿param(
+    [Parameter(Mandatory=$true)][string]$Executable,
+    [string]$OutputDirectory,
+    [ValidateSet('All','exit','about','message','disk-create','disk-resize')][string]$Kind = 'All'
+)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 . (Join-Path $PSScriptRoot 'ModalUI.ps1')
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $directory = Join-Path $env:TEMP ('NanaBox-Dialogs-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $directory | Out-Null
+if ($OutputDirectory) { New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null }
+$script:dialogCaptureIndex = 0
 function Invoke-TestDialog([string]$kind,[string[]]$controls,[string[]]$expected,[switch]$CloseWindow) {
     $log = Join-Path $directory ([guid]::NewGuid().ToString() + '.txt')
-    $process = Start-Process -FilePath $exe -ArgumentList ('--test-dialog ' + $kind + ' "' + $log + '"') -PassThru
+    $process = Start-NanaBoxUITestProcess $exe ('--test-dialog ' + $kind + ' "' + $log + '"')
     try {
         foreach ($id in $controls) {
             $until = [DateTime]::UtcNow.AddSeconds(30)
@@ -20,6 +26,24 @@ function Invoke-TestDialog([string]$kind,[string[]]$controls,[string[]]$expected
                         $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
                         $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
                         if ($null -eq $element -or -not $element.Current.IsEnabled -or $element.Current.IsOffscreen) { continue }
+                        if ($kind -like 'disk-*' -and $id -eq 'CancelButton') {
+                            $validationCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'DiskValidationMessage')
+                            $validationDeadline = [DateTime]::UtcNow.AddSeconds(3)
+                            do {
+                                $validation = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$validationCondition)
+                                if ($validation -and -not $validation.Current.IsOffscreen) { break }
+                                Start-Sleep -Milliseconds 100
+                            } while ([DateTime]::UtcNow -lt $validationDeadline)
+                            if ($null -eq $validation -or $validation.Current.IsOffscreen -or [string]::IsNullOrWhiteSpace($validation.Current.Name)) {
+                                throw "Disk validation message is not visible: $kind"
+                            }
+                        }
+                        if ($OutputDirectory) {
+                            Start-Sleep -Milliseconds 350
+                            $script:dialogCaptureIndex++
+                            $imageName = '{0:00}-{1}-{2}.png' -f $script:dialogCaptureIndex,$kind,$id
+                            Save-NanaBoxWindowScreenshot $exe $handle (Join-Path $OutputDirectory $imageName)
+                        }
                         $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
                         $invoked = $true
                         break
@@ -31,7 +55,7 @@ function Invoke-TestDialog([string]$kind,[string[]]$controls,[string[]]$expected
             Write-Host "Verified control: $id"
         }
         if ($CloseWindow) {
-            # Wait for all external actions to finish before closing the sponsor dialog.
+            # Wait for all external actions to finish before closing the test dialog.
             $until = [DateTime]::UtcNow.AddSeconds(10)
             do {
                 $lines = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object {$_ -ne ''})
@@ -51,14 +75,22 @@ function Invoke-TestDialog([string]$kind,[string[]]$controls,[string[]]$expected
     }
 }
 try {
+    if ($Kind -in @('All','exit')) {
     Invoke-TestDialog 'exit' @('ExitSuspendButton') @('1')
     Invoke-TestDialog 'exit' @('ExitPowerOffButton') @('2')
     Invoke-TestDialog 'exit' @('ExitCancelButton') @('0')
+    }
+    if ($Kind -in @('All','about')) {
     Invoke-TestDialog 'about' @('AboutGitHubButton','AboutCancelButton') @('https://github.com/M2Team/NanaBox')
-    Invoke-TestDialog 'sponsor' @('ContributeButton','BuySponsorEditionButton','SponsorEditionPolicyButton') @(
-        'https://github.com/M2Team/NanaBox/blob/main/CONTRIBUTING.md',
-        'ms-store-product:9P3KMWM424WK',
-        'https://github.com/M2Team/NanaBox/blob/main/Documents/SponsorEdition.md') -CloseWindow
+    }
+    if ($Kind -in @('All','message')) {
     Invoke-TestDialog 'message' @('MessageConfirmButton') @()
-    Write-Host 'All dialog button actions verified.'
+    }
+    if ($Kind -in @('All','disk-create')) {
+        Invoke-TestDialog 'disk-create' @('CreateButton','CancelButton') @()
+    }
+    if ($Kind -in @('All','disk-resize')) {
+        Invoke-TestDialog 'disk-resize' @('ResizeButton','CancelButton') @()
+    }
+    Write-Host "Verified dialog selection: $Kind."
 } finally { Remove-Item -LiteralPath $directory -Recurse -Force }

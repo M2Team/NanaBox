@@ -380,7 +380,7 @@
   <data name="InvalidValue" xml:space="preserve"><value>设置值无效：%s</value></data>
   <data name="KeyboardNote.Text" xml:space="preserve"><value>请选择与各快捷键说明中的修饰键配合使用的按键。其他按键可选择自定义按键代码。</value></data>
   <data name="KeyboardTitle.Text" xml:space="preserve"><value>键盘</value></data>
-  <data name="ManagedSwitchNameTextBox.Header" xml:space="preserve"><value>新交换机名称</value></data>
+  <data name="ManagedSwitchNameTextBox.Header" xml:space="preserve"><value>交换机名称</value></data>
   <data name="ManagedSwitchNote.Text" xml:space="preserve"><value>创建和删除 NanaBox 管理的虚拟交换机。交换机对应的 HCN 网络可在网卡设置中选择。</value></data>
   <data name="ManagedSwitchTitle.Text" xml:space="preserve"><value>Hyper-V 虚拟交换机</value></data>
   <data name="ManagedSwitchTypeComboBox.Header" xml:space="preserve"><value>交换机类型</value></data>
@@ -616,7 +616,7 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="SwitchCreateButton.Content" xml:space="preserve"><value>创建交换机</value></data>
   <data name="SwitchDeleteButton.Content" xml:space="preserve"><value>删除所选交换机</value></data>
   <data name="SwitchListButton.Content" xml:space="preserve"><value>刷新交换机</value></data>
-  <data name="TabAdvanced.Content" xml:space="preserve"><value>高级设置</value></data>
+  <data name="TabAdvanced.Content" xml:space="preserve"><value>宿主机兼容性</value></data>
   <data name="TabGeneral.Content" xml:space="preserve"><value>常规与系统</value></data>
   <data name="TabGpu.Content" xml:space="preserve"><value>图形</value></data>
   <data name="TabGuestTools.Content" xml:space="preserve"><value>客户机工具</value></data>
@@ -1000,4 +1000,100 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="VmmsReplicaFrequency30.Content" xml:space="preserve"><value>30 秒</value></data>
   <data name="VmmsReplicaFrequency300.Content" xml:space="preserve"><value>5 分钟</value></data>
   <data name="VmmsReplicaFrequency900.Content" xml:space="preserve"><value>15 分钟</value></data>
+  <data name="TabSecurity.Content" xml:space="preserve"><value>安全与虚拟化</value></data>
+  <data name="TabFirmware.Content" xml:space="preserve"><value>系统身份</value></data>
+  <data name="HcnResourcesNotLoaded" xml:space="preserve"><value>点击刷新加载资源</value></data>
+  <data name="HcnResourcesEmpty" xml:space="preserve"><value>此类型暂无资源</value></data>
+  <data name="NetworkAdapterNameLabel" xml:space="preserve"><value>名称</value></data>
+  <data name="NetworkAdapterNameHelp" xml:space="preserve"><value>网卡的显示名称。重命名会保留现有端点、MAC 地址和连接。</value></data>
+  <data name="NetworkAdapterDefaultName" xml:space="preserve"><value>网络适配器</value></data>
+  <data name="VmmsNicRename.Content" xml:space="preserve"><value>重命名网络适配器</value></data>
+  <data name="HostNetworkManagerTitle" xml:space="preserve"><value>宿主网络管理 - NanaBox</value></data>
+  <data name="HostNetworkNavigationTitle" xml:space="preserve"><value>宿主网络</value></data>
+  <data name="HostNetworkManagerNote" xml:space="preserve"><value>管理宿主交换机和管理操作系统网卡，更改立即生效。</value></data>
+  <data name="HostNicTitle" xml:space="preserve"><value>宿主虚拟网卡</value></data>
+  <data name="HostNicNote.Text" xml:space="preserve"><value>承载宿主默认路由或活动远程桌面连接的网卡受到保护，不能在此禁用、移除或更改 VLAN。</value></data>
+  <data name="HostNicsComboBox.Header" xml:space="preserve"><value>宿主虚拟网卡</value></data>
+  <data name="HostNicNameTextBox.Header" xml:space="preserve"><value>网卡名称</value></data>
+  <data name="HostNicSwitchComboBox.Header" xml:space="preserve"><value>连接到交换机</value></data>
+  <data name="HostNicVlanTextBox.Header" xml:space="preserve"><value>访问 VLAN ID（0 表示无标记，1–4094 表示 VLAN）</value></data>
+  <data name="HostNicVlanError" xml:space="preserve"><value>VLAN 必须为 0 到 4094 之间的整数。</value></data>
+  <data name="HostNicList.Content" xml:space="preserve"><value>刷新</value></data>
+  <data name="HostNicCreate.Content" xml:space="preserve"><value>添加宿主网卡</value></data>
+  <data name="HostNicRename.Content" xml:space="preserve"><value>保存名称</value></data>
+  <data name="HostNicEnable.Content" xml:space="preserve"><value>启用网卡</value></data>
+  <data name="HostNicDisable.Content" xml:space="preserve"><value>禁用网卡</value></data>
+  <data name="HostNicDelete.Content" xml:space="preserve"><value>删除网卡</value></data>
+  <data name="HostNicVlan.Content" xml:space="preserve"><value>应用 VLAN</value></data>
+  <data name="HostSwitchRename.Content" xml:space="preserve"><value>保存名称</value></data>
+  <data name="HostNicEmpty" xml:space="preserve"><value>没有宿主虚拟网卡。请刷新列表，或选择交换机并添加网卡。</value></data>
+  <data name="HostNicDetailSwitch" xml:space="preserve"><value>交换机</value></data>
+  <data name="HostNicDetailInterface" xml:space="preserve"><value>宿主接口</value></data>
+  <data name="HostNicDetailMac" xml:space="preserve"><value>MAC 地址</value></data>
+  <data name="HostNicDetailStatus" xml:space="preserve"><value>状态</value></data>
+  <data name="HostSwitchNewTitle" xml:space="preserve"><value>新建虚拟交换机</value></data>
+  <data name="HostNicAddTitle" xml:space="preserve"><value>添加宿主虚拟网卡</value></data>
+  <data name="HostSwitchOverviewNote.Text" xml:space="preserve"><value>从左侧选择交换机或新建交换机。每个交换机可连接多张宿主虚拟网卡。</value></data>
+  <data name="HostNicIdentityTitle.Text" xml:space="preserve"><value>名称与标识</value></data>
+  <data name="HostNicConnectionTitle.Text" xml:space="preserve"><value>连接与状态</value></data>
+  <data name="HostNicVlanTitle.Text" xml:space="preserve"><value>VLAN</value></data>
+  <data name="HostNicRemoveTitle.Text" xml:space="preserve"><value>移除网卡</value></data>
+  <data name="HostNicEnabledLabel.Text" xml:space="preserve"><value>启用此宿主网卡</value></data>
+  <data name="HostNicEnabledToggle.AutomationProperties.Name" xml:space="preserve"><value>启用此宿主网卡</value></data>
+  <data name="HostSwitchIdentityTitle.Text" xml:space="preserve"><value>交换机标识</value></data>
+  <data name="HostSwitchConnectionTitle.Text" xml:space="preserve"><value>连接类型与物理上联</value></data>
+  <data name="HostSwitchHostTitle.Text" xml:space="preserve"><value>宿主虚拟网卡</value></data>
+  <data name="HostSwitchHostNote.Text" xml:space="preserve"><value>在左侧此交换机节点下添加和管理宿主虚拟网卡。</value></data>
+  <data name="HostSwitchRemoveTitle.Text" xml:space="preserve"><value>移除交换机</value></data>
+  <data name="HostSwitchRemoveNote.Text" xml:space="preserve"><value>仅可在此移除 NanaBox 创建的交换机。已连接的工作负载和宿主管理路由受到保护。</value></data>
+  <data name="HostSwitchUplinkLabel.Text" xml:space="preserve"><value>物理上联网卡</value></data>
+  <data name="HostSwitchUplinkNote.Text" xml:space="preserve"><value>标准外部交换机选择一张网卡；选择多张兼容的以太网卡时使用交换机嵌入式组合（SET）。</value></data>
+  <data name="HostSwitchUplinksApply.Content" xml:space="preserve"><value>应用上联成员</value></data>
+  <data name="HostSwitchAddNic.Content" xml:space="preserve"><value>添加宿主虚拟网卡</value></data>
+  <data name="HostSwitchSingleUplinkNote" xml:space="preserve"><value>此交换机创建时未启用 SET。如需多个物理上联，请新建 SET 交换机。</value></data>
+  <data name="HostSwitchSelectUplinkError" xml:space="preserve"><value>请至少选择一张物理上联网卡。</value></data>
+  <data name="HostNicCreateNote" xml:space="preserve"><value>选择内部或外部交换机并输入网卡名称。添加后可配置网卡状态和 VLAN。</value></data>
+  <data name="ScsiControllerAdd" xml:space="preserve"><value>添加 SCSI 控制器</value></data>
+  <data name="ScsiControllerTitle" xml:space="preserve"><value>SCSI 控制器</value></data>
+  <data name="ScsiControllerRemove" xml:space="preserve"><value>移除空控制器</value></data>
+  <data name="ScsiControllerNameLabel" xml:space="preserve"><value>控制器名称</value></data>
+  <data name="ScsiControllerNameHelp" xml:space="preserve"><value>可选的显示名称。重命名不会改变设备地址。</value></data>
+  <data name="ScsiControllerDescription" xml:space="preserve"><value>每个控制器提供 64 个位置（0–63），最多可添加 4 个控制器。更改控制器或已挂载设备的地址前，需要关闭虚拟机。</value></data>
+  <data name="ScsiControllerLabel" xml:space="preserve"><value>控制器</value></data>
+  <data name="ScsiControllerHelp" xml:space="preserve"><value>选择该设备所在的 SCSI 控制器。控制器标识由程序自动管理。</value></data>
+  <data name="ScsiLocationLabel" xml:space="preserve"><value>位置（LUN）</value></data>
+  <data name="ScsiLocationHelp" xml:space="preserve"><value>选择 0 至 63 之间的可用位置。已占用的位置不可选择，其他磁盘会保留原地址。</value></data>
+  <data name="ScsiControllerRequired" xml:space="preserve"><value>请先添加 SCSI 控制器，再添加存储设备。</value></data>
+  <data name="ScsiControllerFull" xml:space="preserve"><value>所选 SCSI 位置已被占用，或控制器已满。请选择其他可用控制器或位置。</value></data>
+  <data name="ScsiControllerLimit" xml:space="preserve"><value>每台虚拟机最多支持 4 个 SCSI 控制器。</value></data>
+  <data name="NetworkPortSecurityTitle" xml:space="preserve"><value>安全</value></data>
+  <data name="NetworkPortMacSpoofLabel" xml:space="preserve"><value>允许 MAC 地址欺骗</value></data>
+  <data name="NetworkPortMacSpoofHelp" xml:space="preserve"><value>允许客体使用分配地址以外的源 MAC 地址发送流量。所选交换机可能禁止此功能。</value></data>
+  <data name="NetworkPortDhcpServerLabel" xml:space="preserve"><value>允许此网卡提供 DHCP 服务</value></data>
+  <data name="NetworkPortDhcpServerHelp" xml:space="preserve"><value>取消勾选会启用 DHCP 保护，阻止客体 DHCP 服务器回复；不影响客体通过 DHCP 获取地址。</value></data>
+  <data name="NetworkPortRouterGuardLabel" xml:space="preserve"><value>启用路由器通告保护</value></data>
+  <data name="NetworkPortRouterGuardHelp" xml:space="preserve"><value>阻止此客体网卡发送未经授权的路由器通告和重定向消息。</value></data>
+  <data name="NetworkPortVlanTitle" xml:space="preserve"><value>虚拟局域网</value></data>
+  <data name="NetworkPortVlanEnabledLabel" xml:space="preserve"><value>启用 VLAN 标识</value></data>
+  <data name="NetworkPortVlanIdLabel" xml:space="preserve"><value>VLAN ID</value></data>
+  <data name="NetworkPortVlanHelp" xml:space="preserve"><value>启用后选择 1 至 4094 的 VLAN ID；取消勾选时使用不带标记的流量。</value></data>
+  <data name="NetworkPortBandwidthTitle" xml:space="preserve"><value>带宽管理</value></data>
+  <data name="NetworkPortBandwidthEnabledLabel" xml:space="preserve"><value>启用带宽管理</value></data>
+  <data name="NetworkPortMinimumBandwidthLabel" xml:space="preserve"><value>最小带宽 (Mbps)</value></data>
+  <data name="NetworkPortMaximumBandwidthLabel" xml:space="preserve"><value>最大带宽 (Mbps)</value></data>
+  <data name="NetworkPortBandwidthHelp" xml:space="preserve"><value>0 表示不限制对应值。非零最大值不能小于最小值；带宽预留取决于交换机能力。</value></data>
+  <data name="NetworkPortAdvancedTitle" xml:space="preserve"><value>流量监控和网卡组合</value></data>
+  <data name="NetworkPortMirroringLabel" xml:space="preserve"><value>端口镜像</value></data>
+  <data name="NetworkPortMirroringHelp" xml:space="preserve"><value>源端口向同一交换机上的目标网卡复制流量；目标端口接收镜像流量。</value></data>
+  <data name="NetworkPortMirrorNone" xml:space="preserve"><value>无</value></data>
+  <data name="NetworkPortMirrorSource" xml:space="preserve"><value>源</value></data>
+  <data name="NetworkPortMirrorDestination" xml:space="preserve"><value>目标</value></data>
+  <data name="NetworkPortTeamingLabel" xml:space="preserve"><value>允许客体组合网卡</value></data>
+  <data name="NetworkPortTeamingHelp" xml:space="preserve"><value>允许此网卡参与客体内部配置的网卡组合，与宿主交换机物理上联网卡组合分别设置。</value></data>
+  <data name="NetworkPortOffloadTitle" xml:space="preserve"><value>硬件加速</value></data>
+  <data name="NetworkPortVmqLabel" xml:space="preserve"><value>启用虚拟机队列 (VMQ)</value></data>
+  <data name="NetworkPortIpsecLabel" xml:space="preserve"><value>启用 IPsec 任务卸载</value></data>
+  <data name="NetworkPortOffloadHelp" xml:space="preserve"><value>卸载功能需要兼容的物理网卡和客体支持；启用此选项不代表已分配到硬件资源。</value></data>
+  <data name="NetworkPortIpsecSaLabel" xml:space="preserve"><value>IPsec 安全关联最大数量</value></data>
+  <data name="NetworkPortIpsecSaHelp" xml:space="preserve"><value>启用卸载时，安全关联数量为 1 至 4096。</value></data>
 </root>

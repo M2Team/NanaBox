@@ -149,6 +149,7 @@ namespace winrt::NanaBox::implementation
         catch (...)
         {
             this->DiskValidationMessage().Visibility(winrt::Windows::UI::Xaml::Visibility::Visible);
+            ::FitXamlDialogHeight(this->m_WindowHandle, winrt::get_abi(this->Content()), 400);
             return;
         }
 

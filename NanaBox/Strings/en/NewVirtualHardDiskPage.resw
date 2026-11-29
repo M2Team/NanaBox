@@ -130,7 +130,7 @@
     <comment>Create</comment>
   </data>
   <data name="FileNameTextBox.PlaceholderText" xml:space="preserve">
-    <value>Please use "..." button to specify the save location.</value>
+    <value>Enter a VHD or VHDX file path, or browse.</value>
     <comment>Please use "..." button to specify the save location.</comment>
   </data>
   <data name="GridTitleTextBlock.Text" xml:space="preserve">
@@ -152,4 +152,7 @@
   <data name="DiskValidationMessage.Text" xml:space="preserve">
     <value>Specify a valid VHD/VHDX path and capacity.</value>
   </data>
+  <data name="FileNameTextBox.AutomationProperties.Name" xml:space="preserve"><value>Virtual disk file path</value></data>
+  <data name="FileNameBrowseButton.AutomationProperties.Name" xml:space="preserve"><value>Browse for a virtual disk file</value></data>
+  <data name="FileNameBrowseButton.ToolTipService.ToolTip" xml:space="preserve"><value>Browse for a virtual disk file</value></data>
 </root>

@@ -12,11 +12,11 @@
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    <StackPanel Grid.Row="0" Padding="24,0">
+    <StackPanel Grid.Row="0" Padding="24,20,24,24">
       <TextBlock
         x:Name="InstructionTextBlock"
         Margin="0,0,0,12"
-        FontSize="24"
+        FontSize="22"
         FontWeight="SemiBold"
         TextWrapping="Wrap" />
       <ScrollViewer
@@ -27,7 +27,7 @@
         <TextBlock x:Name="ContentTextBlock" TextWrapping="Wrap" />
       </ScrollViewer>
     </StackPanel>
-    <Grid Grid.Row="1" Padding="24">
+    <Grid Grid.Row="1" Padding="24,16">
       <Grid.Background>
         <SolidColorBrush Opacity="0.2" Color="{ThemeResource SystemChromeHighColor}" />
       </Grid.Background>
@@ -40,7 +40,7 @@
         HorizontalAlignment="Stretch"
         Click="ConfirmButtonClick"
         Content="[Confirm]"
-        TabIndex="1" />
+        TabIndex="1"  Style="{StaticResource AccentButtonStyle}"/>
     </Grid>
   </Grid>
 </Page>

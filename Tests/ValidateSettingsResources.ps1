@@ -39,3 +39,34 @@ foreach ($node in $xaml.SelectNodes('//*[@Text or @Content or @Header]')) {
     }
 }
 Write-Host "Validated $($english.Count) bilingual resource keys and $($bindings.Count) XAML bindings."
+
+# The welcome library uses the same compiled fallback strategy as settings.
+# Validate it here so both GUI entry points are covered by the existing CI check.
+[xml]$welcomeXaml = [IO.File]::ReadAllText((Join-Path $source 'QuickStartPage.xaml'))
+[xml]$welcomeEn = [IO.File]::ReadAllText((Join-Path $source 'Strings\en\QuickStartPage.resw'))
+[xml]$welcomeZh = [IO.File]::ReadAllText((Join-Path $source 'Strings\zh-Hans\QuickStartPage.resw'))
+$welcomeCpp = [IO.File]::ReadAllText((Join-Path $source 'QuickStartPage.cpp'))
+$welcomeEnglish = @($welcomeEn.SelectNodes('/root/data') | ForEach-Object { $_.GetAttribute('name') })
+$welcomeChinese = @($welcomeZh.SelectNodes('/root/data') | ForEach-Object { $_.GetAttribute('name') })
+$welcomeStrings = $welcomeCpp.Substring(0,$welcomeCpp.IndexOf('struct WelcomeBinding'))
+$welcomeFallback = @([regex]::Matches($welcomeStrings,'\{L"([^"]+)", L"') | ForEach-Object { $_.Groups[1].Value })
+foreach ($keys in @($welcomeEnglish,$welcomeChinese,$welcomeFallback)) {
+    if (@($keys | Group-Object | Where-Object Count -gt 1).Count) { throw 'Duplicate welcome resource key' }
+}
+if (Compare-Object $welcomeEnglish $welcomeChinese) { throw 'Welcome translations have different resource keys' }
+if (Compare-Object $welcomeEnglish $welcomeFallback) { throw 'Welcome fallback keys differ from RESW' }
+$welcomeManager = New-Object System.Xml.XmlNamespaceManager($welcomeXaml.NameTable)
+$welcomeManager.AddNamespace('x','http://schemas.microsoft.com/winfx/2006/xaml')
+$welcomeNames = @($welcomeXaml.SelectNodes('//*[@x:Name]',$welcomeManager) | ForEach-Object {
+    $_.GetAttribute('Name','http://schemas.microsoft.com/winfx/2006/xaml')
+})
+if (@($welcomeNames | Group-Object | Where-Object Count -gt 1).Count) { throw 'Duplicate welcome XAML element name' }
+$welcomeBindings = [regex]::Matches($welcomeCpp,'\{L"([^"]+)", L"([^"]+)", L"(Text|Name|Content|Placeholder)"\}')
+foreach ($binding in $welcomeBindings) {
+    if ($binding.Groups[1].Value -cnotin $welcomeNames) { throw "Missing welcome element: $($binding.Groups[1].Value)" }
+    if ($binding.Groups[2].Value -cnotin $welcomeFallback) { throw "Missing welcome resource: $($binding.Groups[2].Value)" }
+}
+foreach ($match in [regex]::Matches($welcomeCpp,'WelcomeText\(L"([^"]+)"\)')) {
+    if ($match.Groups[1].Value -cnotin $welcomeFallback) { throw "Untranslated welcome text: $($match.Groups[1].Value)" }
+}
+Write-Host "Validated $($welcomeEnglish.Count) bilingual welcome keys and $($welcomeBindings.Count) XAML bindings."

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "Utils.h"
 #include <Mile.Helpers.h>
@@ -18,17 +18,17 @@ namespace NanaBox::WorkspaceHistory
         return ::CompareStringOrdinal(First.c_str(), -1, Second.c_str(), -1, TRUE) == CSTR_EQUAL;
     }
 
-    inline std::vector<std::wstring> Read(std::wstring const& Key = DefaultKey)
+    inline std::vector<std::wstring> Read(std::wstring const& Key = DefaultKey, wchar_t const* ValueName = L"Paths")
     {
         DWORD Bytes = 0;
-        auto Status = ::RegGetValueW(HKEY_CURRENT_USER, Key.c_str(), L"Paths", RRF_RT_REG_MULTI_SZ,
+        auto Status = ::RegGetValueW(HKEY_CURRENT_USER, Key.c_str(), ValueName, RRF_RT_REG_MULTI_SZ,
             nullptr, nullptr, &Bytes);
         if (Status == ERROR_FILE_NOT_FOUND || Status == ERROR_PATH_NOT_FOUND) return {};
         winrt::check_hresult(HRESULT_FROM_WIN32(Status));
         if (Bytes < 2 * sizeof(wchar_t) || Bytes > 4 * 1024 * 1024 || Bytes % sizeof(wchar_t))
             return {};
         std::vector<wchar_t> Buffer(Bytes / sizeof(wchar_t) + 2, L'\0');
-        Status = ::RegGetValueW(HKEY_CURRENT_USER, Key.c_str(), L"Paths", RRF_RT_REG_MULTI_SZ,
+        Status = ::RegGetValueW(HKEY_CURRENT_USER, Key.c_str(), ValueName, RRF_RT_REG_MULTI_SZ,
             nullptr, Buffer.data(), &Bytes);
         if (Status == ERROR_MORE_DATA || Status == ERROR_FILE_NOT_FOUND) return {};
         winrt::check_hresult(HRESULT_FROM_WIN32(Status));
@@ -44,7 +44,7 @@ namespace NanaBox::WorkspaceHistory
         return Paths;
     }
 
-    inline void Write(std::wstring const& Key, std::vector<std::wstring> const& Paths)
+    inline void Write(std::wstring const& Key, std::vector<std::wstring> const& Paths, wchar_t const* ValueName = L"Paths")
     {
         HKEY Handle = nullptr;
         auto Status = ::RegCreateKeyExW(HKEY_CURRENT_USER, Key.c_str(), 0, nullptr, 0,
@@ -59,13 +59,13 @@ namespace NanaBox::WorkspaceHistory
         }
         Data.push_back(L'\0');
         if (Paths.empty()) Data.push_back(L'\0');
-        winrt::check_hresult(HRESULT_FROM_WIN32(::RegSetValueExW(Handle, L"Paths", 0,
+        winrt::check_hresult(HRESULT_FROM_WIN32(::RegSetValueExW(Handle, ValueName, 0,
             REG_MULTI_SZ, reinterpret_cast<BYTE const*>(Data.data()),
             static_cast<DWORD>(Data.size() * sizeof(wchar_t)))));
     }
 
     template<typename Operation>
-    inline void Modify(std::wstring const& Key, Operation Change)
+    inline void Modify(std::wstring const& Key, Operation Change, wchar_t const* ValueName = L"Paths")
     {
         winrt::handle Mutex(::CreateMutexW(nullptr, FALSE, L"Local\\NanaBox.WorkspaceHistory"));
         winrt::check_pointer(Mutex.get());
@@ -73,10 +73,10 @@ namespace NanaBox::WorkspaceHistory
         if (Wait != WAIT_OBJECT_0 && Wait != WAIT_ABANDONED)
             winrt::throw_hresult(HRESULT_FROM_WIN32(Wait == WAIT_TIMEOUT ? ERROR_TIMEOUT : ::GetLastError()));
         auto Unlock = Mile::ScopeExitTaskHandler([&]() { ::ReleaseMutex(Mutex.get()); });
-        auto Paths = Read(Key);
+        auto Paths = Read(Key, ValueName);
         Change(Paths);
         if (Paths.size() > MaximumEntries) Paths.resize(MaximumEntries);
-        Write(Key, Paths);
+        Write(Key, Paths, ValueName);
     }
 
     inline void Remember(std::wstring const& Path, std::wstring const& Key = DefaultKey)

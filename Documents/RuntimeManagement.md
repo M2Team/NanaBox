@@ -1,0 +1,82 @@
+# Native runtime control
+
+NanaBox includes a native worker entry point that owns one VM independently of a connection window. Run it with an elevated token:
+
+```text
+NanaBox.exe --runtime-worker "C:\Virtual Machines\Example\Example.7b"
+```
+
+The worker resolves the configuration path before setting its working directory to the configuration's directory. Relative disk, share and state-file paths therefore retain the same meaning as in the connection window. The worker holds the runtime's VM mutex and owns its HCS handles, guest managers and HCN endpoints until the guest exits. A second owner cannot start the same VM.
+
+Control requests also require elevation:
+
+```text
+NanaBox.exe --runtime-control "C:\Virtual Machines\Example\Example.7b" Status
+NanaBox.exe --runtime-control "C:\Virtual Machines\Example\Example.7b" Pause
+NanaBox.exe --runtime-control "C:\Virtual Machines\Example\Example.7b" Resume
+NanaBox.exe --runtime-control "C:\Virtual Machines\Example\Example.7b" Shutdown
+```
+
+Supported operations are `Status`, `Pause`, `Resume`, `Shutdown`, `Restart`, `ForcePowerOff`, `ForceRestart`, `Save` and `Reload`. `Shutdown` and `Restart` request guest shutdown; they do not automatically force a guest that does not respond. Forced operations are separate explicit commands. `Save` uses the runtime's existing transactional save-and-stop implementation.
+
+`Reload` reads the worker's fixed configuration file and applies supported live device changes through the same runtime code used by the connection window. It persists the actual resulting configuration, including partial-operation failures. Presentation properties are stored for connection frontends; the worker does not create an RDP client. `Status` includes the current runtime ID and SCSI controller identities and display names.
+
+An optional fourth argument after the executable writes the structured response to a UTF-8 file:
+
+```text
+NanaBox.exe --runtime-control "C:\Virtual Machines\Example\Example.7b" Status "C:\Diagnostics\runtime-status.json"
+```
+
+Native callers can use `RequestRuntimeControl` for these operations and `SetNetworkConnection` with an adapter index and Boolean connection state. Requests cannot supply shell commands or replacement configuration paths.
+
+The local named pipe has an explicit protected DACL permitting SYSTEM and administrators, rejects remote clients, and reserves its first instance before starting the VM. Clients check that the server runs with an elevated token. Messages use a bounded length-prefixed protocol, bounded nesting, cancellable overlapped I/O and acknowledgement before disconnect. Invalid messages and ordinary client disconnects leave the VM running. A listener failure retains the runtime and retries control registration rather than releasing its HCS handles.
+
+## Machine runtime service
+
+A separate native SCM supervisor is available through `ExecuteRuntimeServiceAction`, or the administrative file interface:
+
+```text
+NanaBox.exe --runtime-service-action "C:\Diagnostics\request.json" "C:\Diagnostics\response.json"
+```
+
+Request files use UTF-8 with a BOM, like NanaBox configuration files. Responses include `Success`; check it before using any other fields. The caller must be elevated. The worker entry point alone does not install a service.
+
+Install uses this request:
+
+```json
+{"Action":"Install"}
+```
+
+The production service is `NanaBox.Runtime`. Its executable, approved configuration snapshots, catalog and worker logs are stored under the protected `%ProgramData%\NanaBox\Runtime` directory. The service runs as SYSTEM and starts automatically with Windows. Installation registers and starts the service. A later `Start` request also starts a stopped service when needed. Only administrators should register trusted VM configurations and storage. Registering a VM authorizes its configured host resources for use by the service.
+
+Register a configuration with explicit lifecycle policy:
+
+```json
+{
+  "Action":"Register",
+  "ConfigurationPath":"C:\\Virtual Machines\\Example\\Example.7b",
+  "Policy":{
+    "StartAction":"StartIfRunning",
+    "StartDelaySeconds":3,
+    "StopAction":"Shutdown",
+    "StopTimeoutSeconds":120,
+    "ForceOnTimeout":false
+  }
+}
+```
+
+Registration returns an `Id`. Use that ID with `Start`, `Stop`, or `Policy`. `List` returns the registered machines, phase, worker process ID and, after readiness, HCS runtime ID. Configuration snapshots retain the source working directory so relative disk and share paths keep their original meaning. Re-registering a source updates lifecycle policy without replacing a live worker's approved configuration snapshot.
+
+`StartAction` accepts `Nothing`, `Start`, or `StartIfRunning`. `StopAction` accepts `Shutdown`, `Save`, or `TurnOff`. Startup delay ranges from 0 to 86400 seconds; stop timeout ranges from 1 to 600 seconds. Defaults are `Nothing`, `Shutdown`, 0 seconds delay, 120 seconds timeout, and no forced fallback. Forced termination can require up to 30 additional seconds to confirm process exit.
+
+The supervisor accepts SCM stop and preshutdown notifications. Each worker owns its VM independently of the supervisor process. On supervisor recovery, it verifies the control-pipe server process and protected executable before adopting the worker; an unavailable existing owner is retained and retried rather than replaced. The service's recovery policy restarts the supervisor after a failure.
+
+`RemoveService` stops and unregisters the SCM service. It preserves the runtime directory and registered VM files. It fails if the configured stop actions have not completed; it does not silently terminate an unverified owner or delete VM disks.
+
+Connection windows have not yet been migrated to this ownership model. Do not start the same machine through the connection window while its service worker is running. Service settings UI, frontend attachment, guest shutdown/save validation and host reboot validation remain separate integration work.
+
+## Validation
+
+The native self-test exercises request validation, unexpected arguments, pipe identity, actual local IPC, server rejection of unknown commands and excessive nesting, and successful requests after invalid input. These tests use an in-process mock dispatcher and do not create a VM.
+
+Hardware integration additionally needs a disposable HCS VM. Verify running, pause/resume, metadata reload, restart, power-off and process exit; confirm an unelevated client cannot access its pipe. A firmware-only VM can test ownership and HCS control, but guest shutdown and saved-state restoration require a booted guest. Verify those separately before relying on lifecycle automation.

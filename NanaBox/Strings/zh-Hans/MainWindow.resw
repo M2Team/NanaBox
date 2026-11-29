@@ -213,14 +213,6 @@
     <value>还原虚拟机窗口大小</value>
     <comment>Restore Virtual Machine Window Size</comment>
   </data>
-  <data name="SponsorButton.AcquireText" xml:space="preserve">
-    <value>赞助 NanaBox</value>
-    <comment>Sponsor NanaBox</comment>
-  </data>
-  <data name="SponsorButton.SponsoredText" xml:space="preserve">
-    <value>感谢您的赞助</value>
-    <comment>Appreciate your sponsorship</comment>
-  </data>
   <data name="VirtualMachineSettingsButton.AutomationProperties.Name" xml:space="preserve">
     <value>虚拟机设置</value>
     <comment>Virtual Machine Settings</comment>
@@ -242,7 +234,7 @@
     <value>保存状态并关闭</value>
   </data>
   <data name="PowerOffAction.Text" xml:space="preserve">
-    <value>强制关闭电源</value>
+    <value>强制关机</value>
   </data>
   <data name="ForcePowerOffConfirm" xml:space="preserve">
     <value>是否强制关闭虚拟机电源？客户机未保存的数据可能丢失。</value>
@@ -253,4 +245,12 @@
   <data name="TypeClipboardTextButton.ToolTipService.ToolTip" xml:space="preserve">
     <value>按照配置的键盘布局模拟输入剪贴板文本</value>
   </data>
+  <data name="RestartAction.Text" xml:space="preserve"><value>正常重启</value></data>
+  <data name="ForceRestartAction.Text" xml:space="preserve"><value>强制重启</value></data>
+  <data name="ForceRestartConfirm" xml:space="preserve"><value>是否强制重启虚拟机？客户机未保存的数据可能丢失。</value></data>
+  <data name="NetworkMenu.AutomationProperties.Name" xml:space="preserve"><value>网络适配器</value></data>
+  <data name="NetworkMenu.ToolTipService.ToolTip" xml:space="preserve"><value>连接或断开虚拟网卡</value></data>
+  <data name="NetworkAdapter" xml:space="preserve"><value>网络适配器</value></data>
+  <data name="ConnectAdapter" xml:space="preserve"><value>连接</value></data>
+  <data name="DisconnectAdapter" xml:space="preserve"><value>断开</value></data>
 </root>

@@ -1,61 +1,52 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
-  <!-- 
-    Microsoft ResX Schema 
-    
+  <!--
+    Microsoft ResX Schema
+
     Version 2.0
-    
-    The primary goals of this format is to allow a simple XML format 
-    that is mostly human readable. The generation and parsing of the 
-    various data types are done through the TypeConverter classes 
+
+    The primary goals of this format is to allow a simple XML format
+    that is mostly human readable. The generation and parsing of the
+    various data types are done through the TypeConverter classes
     associated with the data types.
-    
+
     Example:
-    
+
     ... ado.net/XML headers & schema ...
     <resheader name="resmimetype">text/microsoft-resx</resheader>
     <resheader name="version">2.0</resheader>
     <resheader name="reader">System.Resources.ResXResourceReader, System.Windows.Forms, ...</resheader>
     <resheader name="writer">System.Resources.ResXResourceWriter, System.Windows.Forms, ...</resheader>
-    <data name="Name1"><value>this is my long string</value><comment>this is a comment</comment></data>
-    <data name="Color1" type="System.Drawing.Color, System.Drawing">Blue</data>
-    <data name="Bitmap1" mimetype="application/x-microsoft.net.object.binary.base64">
-        <value>[base64 mime encoded serialized .NET Framework object]</value>
-    </data>
-    <data name="Icon1" type="System.Drawing.Icon, System.Drawing" mimetype="application/x-microsoft.net.object.bytearray.base64">
-        <value>[base64 mime encoded string representing a byte array form of the .NET Framework object]</value>
-        <comment>This is a comment</comment>
-    </data>
-                
-    There are any number of "resheader" rows that contain simple 
+
+    There are any number of "resheader" rows that contain simple
     name/value pairs.
-    
-    Each data row contains a name, and value. The row also contains a 
-    type or mimetype. Type corresponds to a .NET class that support 
-    text/value conversion through the TypeConverter architecture. 
-    Classes that don't support this are serialized and stored with the 
+
+    Each data row contains a name, and value. The row also contains a
+    type or mimetype. Type corresponds to a .NET class that support
+    text/value conversion through the TypeConverter architecture.
+    Classes that don't support this are serialized and stored with the
     mimetype set.
-    
-    The mimetype is used for serialized objects, and tells the 
-    ResXResourceReader how to depersist the object. This is currently not 
+
+    The mimetype is used for serialized objects, and tells the
+    ResXResourceReader how to depersist the object. This is currently not
     extensible. For a given mimetype the value must be set accordingly:
-    
-    Note - application/x-microsoft.net.object.binary.base64 is the format 
-    that the ResXResourceWriter will generate, however the reader can 
+
+    Note - application/x-microsoft.net.object.binary.base64 is the format
+    that the ResXResourceWriter will generate, however the reader can
     read any of the formats listed below.
-    
+
     mimetype: application/x-microsoft.net.object.binary.base64
-    value   : The object must be serialized with 
+    value   : The object must be serialized with
             : System.Runtime.Serialization.Formatters.Binary.BinaryFormatter
             : and then encoded with base64 encoding.
-    
+
     mimetype: application/x-microsoft.net.object.soap.base64
-    value   : The object must be serialized with 
+    value   : The object must be serialized with
             : System.Runtime.Serialization.Formatters.Soap.SoapFormatter
             : and then encoded with base64 encoding.
 
     mimetype: application/x-microsoft.net.object.bytearray.base64
-    value   : The object must be serialized into a byte array 
+    value   : The object must be serialized into a byte array
             : using a System.ComponentModel.TypeConverter
             : and then encoded with base64 encoding.
     -->
@@ -117,94 +108,30 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="AboutButton.AutomationProperties.Name" xml:space="preserve">
-    <value>关于 NanaBox</value>
-    <comment>About NanaBox</comment>
-  </data>
-  <data name="AboutButtonTextBlock.Text" xml:space="preserve">
-    <value>关于 NanaBox</value>
-    <comment>About NanaBox</comment>
-  </data>
-  <data name="ConfigurationFileTypeName" xml:space="preserve">
-    <value>NanaBox 虚拟机配置</value>
-    <comment>NanaBox Virtual Machine Configuration</comment>
-  </data>
-  <data name="CreateVirtualHardDiskButton.AutomationProperties.Name" xml:space="preserve">
-    <value>创建虚拟磁盘</value>
-    <comment>Create Virtual Hard Disk</comment>
-  </data>
-  <data name="CreateVirtualHardDiskButtonTextBlock.Text" xml:space="preserve">
-    <value>创建虚拟磁盘</value>
-    <comment>Create Virtual Hard Disk</comment>
-  </data>
-  <data name="ResizeVirtualHardDiskButton.AutomationProperties.Name" xml:space="preserve">
-    <value>调整虚拟磁盘大小</value>
-    <comment>Resize Virtual Hard Disk</comment>
-  </data>
-  <data name="ResizeVirtualHardDiskButtonTextBlock.Text" xml:space="preserve">
-    <value>调整虚拟磁盘大小</value>
-    <comment>Resize Virtual Hard Disk</comment>
-  </data>
-  <data name="CreateVirtualMachineButton.AutomationProperties.Name" xml:space="preserve">
-    <value>创建虚拟机</value>
-    <comment>Create Virtual Machine</comment>
-  </data>
-  <data name="CreateVirtualMachineButtonTextBlock.Text" xml:space="preserve">
-    <value>创建虚拟机</value>
-    <comment>Create Virtual Machine</comment>
-  </data>
-  <data name="VirtualMachineSettingsButton.AutomationProperties.Name" xml:space="preserve">
-    <value>虚拟机设置</value>
-    <comment>Virtual Machine Settings</comment>
-  </data>
-  <data name="VirtualMachineSettingsButtonTextBlock.Text" xml:space="preserve">
-    <value>虚拟机设置</value>
-    <comment>Virtual Machine Settings</comment>
-  </data>
-  <data name="GridTitleTextBlock.Text" xml:space="preserve">
-    <value>欢迎使用 NanaBox</value>
-    <comment>Welcome to NanaBox</comment>
-  </data>
-  <data name="LaunchVirtualMachineButton.AutomationProperties.Name" xml:space="preserve">
-    <value>启动虚拟机</value>
-    <comment>Launch Virtual Machine</comment>
-  </data>
-  <data name="LaunchVirtualMachineButtonTextBlock.Text" xml:space="preserve">
-    <value>启动虚拟机</value>
-    <comment>Launch Virtual Machine</comment>
-  </data>
-  <data name="CompactVirtualHardDiskButton.AutomationProperties.Name" xml:space="preserve">
-    <value>压缩虚拟磁盘</value>
-    <comment>Compact Virtual Hard Disk</comment>
-  </data>
-  <data name="CompactVirtualHardDiskButtonTextBlock.Text" xml:space="preserve">
-    <value>压缩虚拟磁盘</value>
-    <comment>Compact Virtual Hard Disk</comment>
-  </data>
   <data name="WorkspaceTitle" xml:space="preserve"><value>NanaBox — 虚拟机</value></data>
-  <data name="WorkspaceHeading" xml:space="preserve"><value>我的虚拟机</value></data>
-  <data name="WorkspaceSubtitle" xml:space="preserve"><value>创建、打开和管理虚拟机工作区。</value></data>
+  <data name="WorkspaceHeading" xml:space="preserve"><value>虚拟机管理</value></data>
+  <data name="WorkspaceSubtitle" xml:space="preserve"><value>继续最近的工作，或通过工作区目录组织虚拟机。</value></data>
   <data name="WorkspaceActions" xml:space="preserve"><value>快速开始</value></data>
   <data name="WorkspaceTools" xml:space="preserve"><value>虚拟磁盘工具</value></data>
   <data name="WorkspaceOpen" xml:space="preserve"><value>打开并启动</value></data>
   <data name="WorkspaceNew" xml:space="preserve"><value>创建虚拟机</value></data>
-  <data name="WorkspaceAdd" xml:space="preserve"><value>添加到工作区</value></data>
+  <data name="WorkspaceAdd" xml:space="preserve"><value>添加现有虚拟机</value></data>
   <data name="WorkspaceBrowseSettings" xml:space="preserve"><value>打开虚拟机设置</value></data>
   <data name="WorkspaceCreateDisk" xml:space="preserve"><value>创建虚拟磁盘</value></data>
   <data name="WorkspaceResizeDisk" xml:space="preserve"><value>调整磁盘容量</value></data>
   <data name="WorkspaceCompactDisk" xml:space="preserve"><value>压缩虚拟磁盘</value></data>
   <data name="WorkspaceAbout" xml:space="preserve"><value>关于 NanaBox</value></data>
-  <data name="WorkspaceRecent" xml:space="preserve"><value>最近的虚拟机工作区</value></data>
-  <data name="WorkspaceSearch" xml:space="preserve"><value>按名称或路径搜索</value></data>
+  <data name="WorkspaceRecent" xml:space="preserve"><value>最近使用的虚拟机</value></data>
+  <data name="WorkspaceSearch" xml:space="preserve"><value>按名称、系统或路径搜索</value></data>
   <data name="WorkspaceRefresh" xml:space="preserve"><value>刷新</value></data>
   <data name="WorkspaceClear" xml:space="preserve"><value>清除历史记录</value></data>
   <data name="WorkspaceStart" xml:space="preserve"><value>启动</value></data>
   <data name="WorkspaceSettings" xml:space="preserve"><value>设置</value></data>
   <data name="WorkspaceFolder" xml:space="preserve"><value>打开所在文件夹</value></data>
-  <data name="WorkspaceRemove" xml:space="preserve"><value>从列表移除</value></data>
+  <data name="WorkspaceRemove" xml:space="preserve"><value>移除历史记录</value></data>
   <data name="WorkspaceEmpty" xml:space="preserve"><value>暂无最近使用的虚拟机。可以创建虚拟机，或添加已有的虚拟机配置。</value></data>
   <data name="WorkspaceNoMatches" xml:space="preserve"><value>没有符合搜索条件的虚拟机。</value></data>
-  <data name="WorkspaceLoading" xml:space="preserve"><value>正在加载最近的工作区…</value></data>
+  <data name="WorkspaceLoading" xml:space="preserve"><value>正在加载虚拟机…</value></data>
   <data name="WorkspaceReady" xml:space="preserve"><value>选择一台虚拟机，即可启动或修改设置。</value></data>
   <data name="WorkspaceMissing" xml:space="preserve"><value>配置文件不可用</value></data>
   <data name="WorkspaceInvalid" xml:space="preserve"><value>无法读取配置</value></data>
@@ -217,4 +144,18 @@
   <data name="WorkspaceFileType" xml:space="preserve"><value>NanaBox 虚拟机配置</value></data>
   <data name="WorkspaceCannotRead" xml:space="preserve"><value>无法读取所选虚拟机配置，请检查文件位置后重试。</value></data>
   <data name="WorkspaceHistoryError" xml:space="preserve"><value>无法更新最近的工作区列表。</value></data>
+  <data name="WorkspaceScopeRecent" xml:space="preserve"><value>最近使用</value></data>
+  <data name="WorkspaceScopeChoose" xml:space="preserve"><value>选择工作区</value></data>
+  <data name="WorkspaceFolderAdd" xml:space="preserve"><value>添加工作区目录</value></data>
+  <data name="WorkspaceFolderRemove" xml:space="preserve"><value>从管理列表移除此工作区</value></data>
+  <data name="WorkspaceFolderTitle" xml:space="preserve"><value>选择包含虚拟机配置的工作区目录</value></data>
+  <data name="WorkspaceFolderEmpty" xml:space="preserve"><value>此工作区中没有 .7b 配置。将配置放入目录后刷新即可。</value></data>
+  <data name="WorkspaceFolderUnavailable" xml:space="preserve"><value>工作区目录不可用。请恢复目录连接，或将其从管理列表移除。</value></data>
+  <data name="WorkspaceScanIncomplete" xml:space="preserve"><value>部分项目未能扫描或已达到扫描上限，请选择更具体的工作区目录。</value></data>
+  <data name="WorkspaceSelectMachine" xml:space="preserve"><value>选择一台虚拟机</value></data>
+  <data name="WorkspaceConfigCount" xml:space="preserve"><value>个虚拟机配置</value></data>
+  <data name="WorkspaceFolderCount" xml:space="preserve"><value>个工作区</value></data>
+  <data name="WorkspaceFolderShort" xml:space="preserve"><value>文件夹</value></data>
+  <data name="WorkspaceRemoveShort" xml:space="preserve"><value>移除</value></data>
+  <data name="WorkspaceHostNetwork" xml:space="preserve"><value>宿主网络管理</value></data>
 </root>

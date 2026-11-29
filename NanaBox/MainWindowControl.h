@@ -3,16 +3,16 @@
 #include "MainWindowControl.g.h"
 
 #include <winrt/Windows.System.h>
-#include <winrt/Windows.Services.Store.h>
 
 #include <Windows.h>
 
 #include "Utils.h"
+#include "NanaBox.Configuration.Specification.h"
+#include <functional>
 
 namespace winrt
 {
     using Windows::Foundation::IInspectable;
-    using Windows::Services::Store::StoreContext;
     using Windows::System::DispatcherQueue;
     using Windows::UI::Xaml::RoutedEventArgs;
 }
@@ -42,8 +42,11 @@ namespace NanaBox
             ShutdownVirtualMachine = 0x1011,
             PowerOffVirtualMachine = 0x1012,
             SaveVirtualMachine = 0x1013,
-            Sponsor = 0x1014,
+
             TypeClipboardText = 0x1015,
+            ForceRestartVirtualMachine = 0x1016,
+            ConfirmedForceRestart = 0x1017,
+            ConfirmedPowerOff = 0x1018,
         };
     }
 }
@@ -64,10 +67,6 @@ namespace winrt::NanaBox::implementation
             bool EnableStore = true);
 
         void InitializeComponent();
-
-        void PageLoaded(
-            winrt::IInspectable const& sender,
-            winrt::RoutedEventArgs const& e);
 
         void EnhancedSessionButtonChanged(
             winrt::IInspectable const& sender,
@@ -127,25 +126,17 @@ namespace winrt::NanaBox::implementation
             winrt::IInspectable const& sender,
             winrt::RoutedEventArgs const& e);
 
-        void SponsorButtonClick(
-            winrt::IInspectable const& sender,
-            winrt::RoutedEventArgs const& e);
+        void SetNetworkAdapters(std::vector<::NanaBox::NetworkAdapterConfiguration> const& Adapters,
+            bool Enabled, std::function<void(size_t, bool)> ChangeConnection);
 
-        void AcquireSponsorEdition();
         void SetToggleState(winrt::Windows::UI::Xaml::Controls::AppBarToggleButton const& Button, bool Checked);
 
     private:
 
         HWND m_WindowHandle;
-        bool m_EnableStore;
         bool m_TogglesReady = false;
         bool m_SynchronizingToggle = false;
-        winrt::DispatcherQueue m_DispatcherQueue = nullptr;
-        winrt::StoreContext m_StoreContext = nullptr;
 
-        static bool CheckSponsorEditionLicense(winrt::StoreContext const& Context);
-
-        void RefreshSponsorButtonContent();
     };
 }
 

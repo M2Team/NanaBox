@@ -20,6 +20,8 @@
 #include "PowerTransition.h"
 #include "Plan9Reconciliation.h"
 #include "KeyboardText.h"
+#include "ScsiTopology.h"
+#include "ScsiReconciliation.h"
 
 #include <map>
 #include <optional>
@@ -35,6 +37,22 @@ namespace winrt
     using Windows::ApplicationModel::DataTransfer::DataPackage;
     using Windows::Storage::Streams::RandomAccessStreamReference;
     using Windows::UI::Xaml::Hosting::DesktopWindowXamlSource;
+}
+
+namespace
+{
+    winrt::fire_and_forget RequestForcedPower(HWND Window, bool Restart)
+    {
+        try
+        {
+            auto Answer = co_await ::ShowModernMessageBoxAsync(Window,
+                Mile::WinRT::GetLocalizedString(Restart ? L"MainWindow/ForceRestartConfirm" : L"MainWindow/ForcePowerOffConfirm"),
+                L"NanaBox", MB_YESNO | MB_ICONWARNING);
+            if (Answer == IDYES && ::IsWindow(Window))
+                ::PostMessageW(Window, WM_COMMAND, MAKEWPARAM(Restart ? NanaBox::MainWindowCommands::ConfirmedForceRestart : NanaBox::MainWindowCommands::ConfirmedPowerOff, BN_CLICKED), 0);
+        }
+        catch (...) { ::ShowErrorMessageDialog(Window, Mile::WinRT::ToHResultError()); }
+    }
 }
 
 NanaBox::MainWindow::MainWindow(
@@ -67,7 +85,7 @@ int NanaBox::MainWindow::OnCreate(
         winrt::make<winrt::NanaBox::implementation::MainWindowControl>(
             this->m_hWnd);
 
-    if (FAILED(::MileXamlSetXamlContentForContentWindow(
+    if (FAILED(::SetXamlWindowContent(
         this->m_hWnd,
         winrt::get_abi(this->m_MainWindowControl))))
     {
@@ -164,12 +182,17 @@ void NanaBox::MainWindow::OnCommand(
         break;
     }
     case NanaBox::MainWindowCommands::RestartVirtualMachine:
+    case NanaBox::MainWindowCommands::ConfirmedForceRestart:
+    case NanaBox::MainWindowCommands::ConfirmedPowerOff:
+    case NanaBox::MainWindowCommands::ForceRestartVirtualMachine:
     case NanaBox::MainWindowCommands::ShutdownVirtualMachine:
     case NanaBox::MainWindowCommands::PowerOffVirtualMachine:
     case NanaBox::MainWindowCommands::SaveVirtualMachine:
     {
         if (!this->m_VirtualMachineRunning || !this->m_VirtualMachine ||
-            (this->m_PowerTransitionPending && nID != NanaBox::MainWindowCommands::PowerOffVirtualMachine)) break;
+            (this->m_PowerTransitionPending && nID != NanaBox::MainWindowCommands::PowerOffVirtualMachine &&
+                nID != NanaBox::MainWindowCommands::ForceRestartVirtualMachine &&
+                nID != NanaBox::MainWindowCommands::ConfirmedForceRestart && nID != NanaBox::MainWindowCommands::ConfirmedPowerOff)) break;
         try
         {
             if (nID == NanaBox::MainWindowCommands::RestartVirtualMachine ||
@@ -181,13 +204,13 @@ void NanaBox::MainWindow::OnCommand(
             }
             else if (nID == NanaBox::MainWindowCommands::SaveVirtualMachine)
                 this->SaveAndCloseVirtualMachine();
-            else if (::MessageBoxW(this->m_hWnd,
-                Mile::WinRT::GetLocalizedString(L"MainWindow/ForcePowerOffConfirm").c_str(),
-                L"NanaBox", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+            else if (nID == NanaBox::MainWindowCommands::ConfirmedPowerOff || nID == NanaBox::MainWindowCommands::ConfirmedForceRestart)
             {
-                NanaBox::RequestVmStop(false, this->m_PowerTransitionPending,
-                    this->m_VirtualMachineRestarting, [&]() { this->ForcePowerOff(); });
+                NanaBox::RequestVmStop(nID == NanaBox::MainWindowCommands::ConfirmedForceRestart,
+                    this->m_PowerTransitionPending, this->m_VirtualMachineRestarting,
+                    [&]() { this->ForcePowerOff(); });
             }
+            else RequestForcedPower(this->m_hWnd, nID == NanaBox::MainWindowCommands::ForceRestartVirtualMachine);
         }
         catch (...)
         {
@@ -389,12 +412,6 @@ void NanaBox::MainWindow::OnCommand(
     {
         ::ShowAboutDialog(this->m_hWnd);
 
-        break;
-    }
-    case NanaBox::MainWindowCommands::Sponsor:
-    {
-        winrt::get_self<winrt::NanaBox::implementation::MainWindowControl>(
-            this->m_MainWindowControl)->AcquireSponsorEdition();
         break;
     }
     default:
@@ -778,12 +795,18 @@ void NanaBox::MainWindow::UpdatePowerControls()
     bool Enabled = this->m_VirtualMachineRunning && !this->m_PowerTransitionPending;
     Control->SetToggleState(Control->PauseVirtualMachineButton(), this->m_VirtualMachinePaused);
     Control->PauseVirtualMachineButton().IsEnabled(Enabled);
-    Control->RestartVirtualMachineButton().IsEnabled(Enabled);
+    Control->RestartAction().IsEnabled(Enabled);
     Control->TypeClipboardTextButton().IsEnabled(Enabled && !this->m_VirtualMachinePaused && !this->m_ClipboardInput.valid());
     // Keep the power menu available while a graceful shutdown is pending.
     Control->PowerMenuButton().IsEnabled(this->m_VirtualMachineRunning);
     Control->ShutdownAction().IsEnabled(Enabled);
-    Control->SaveAction().IsEnabled(Enabled);
+    Control->SetNetworkAdapters(this->m_Configuration.NetworkAdapters, Enabled,
+        [this](size_t Index, bool Connected)
+        {
+            try { this->SetNetworkAdapterConnected(Index, Connected); }
+            catch (...) { ::ShowErrorMessageDialog(this->m_hWnd, Mile::WinRT::ToHResultError()); }
+            this->UpdatePowerControls();
+        });
 }
 
 void NanaBox::MainWindow::SetVirtualMachinePaused(bool Paused)
@@ -926,324 +949,7 @@ void NanaBox::MainWindow::TryReloadVirtualMachine()
     NanaBox::VirtualMachineConfiguration Configuration =
         NanaBox::DeserializeConfiguration(ConfigurationFileContent);
 
-    NanaBox::NormalizeNetworkAdapterIds(Configuration.NetworkAdapters);
-    if (this->m_Configuration.MemorySize != Configuration.MemorySize)
-    {
-        try
-        {
-            NanaBox::ComputeSystemUpdateMemorySize(
-                this->m_VirtualMachine,
-                Configuration.MemorySize);
-            this->m_Configuration.MemorySize =
-                Configuration.MemorySize;
-        }
-        catch (...)
-        {
-            Report(L"Memory");
-        }
-    }
-
-    if (0 != ::_stricmp(
-        this->m_Configuration.ComPorts.ComPort1.c_str(),
-        Configuration.ComPorts.ComPort1.c_str()))
-    {
-        try
-        {
-            if (this->m_Configuration.ComPorts.ComPort1.empty())
-            {
-                NanaBox::ComputeSystemAddComPort(
-                    this->m_VirtualMachine,
-                    0,
-                    Configuration.ComPorts.ComPort1);
-            }
-            else if (Configuration.ComPorts.ComPort1.empty())
-            {
-                NanaBox::ComputeSystemRemoveComPort(
-                    this->m_VirtualMachine,
-                    0,
-                    this->m_Configuration.ComPorts.ComPort1);
-            }
-            else
-            {
-                NanaBox::ComputeSystemUpdateComPort(
-                    this->m_VirtualMachine,
-                    0,
-                    Configuration.ComPorts.ComPort1);
-            }
-
-            this->m_Configuration.ComPorts.ComPort1 =
-                Configuration.ComPorts.ComPort1;
-        }
-        catch (...)
-        {
-            Report(L"COM1");
-        }
-    }
-
-    if (0 != ::_stricmp(
-        this->m_Configuration.ComPorts.ComPort2.c_str(),
-        Configuration.ComPorts.ComPort2.c_str()))
-    {
-        try
-        {
-            if (this->m_Configuration.ComPorts.ComPort2.empty())
-            {
-                NanaBox::ComputeSystemAddComPort(
-                    this->m_VirtualMachine,
-                    1,
-                    Configuration.ComPorts.ComPort2);
-            }
-            else if (Configuration.ComPorts.ComPort2.empty())
-            {
-                NanaBox::ComputeSystemRemoveComPort(
-                    this->m_VirtualMachine,
-                    1,
-                    this->m_Configuration.ComPorts.ComPort2);
-            }
-            else
-            {
-                NanaBox::ComputeSystemUpdateComPort(
-                    this->m_VirtualMachine,
-                    1,
-                    Configuration.ComPorts.ComPort2);
-            }
-
-            this->m_Configuration.ComPorts.ComPort2 =
-                Configuration.ComPorts.ComPort2;
-        }
-        catch (...)
-        {
-            Report(L"COM2");
-        }
-    }
-
-    if (this->m_Configuration.Gpu.AssignmentMode != Configuration.Gpu.AssignmentMode ||
-        this->m_Configuration.Gpu.SelectedDevices != Configuration.Gpu.SelectedDevices)
-    try
-    {
-        NanaBox::ComputeSystemUpdateGpu(
-            this->m_VirtualMachine,
-            Configuration.Gpu);
-        this->m_Configuration.Gpu.AssignmentMode = Configuration.Gpu.AssignmentMode;
-        this->m_Configuration.Gpu.SelectedDevices = Configuration.Gpu.SelectedDevices;
-        this->PublishPlan9Inventory();
-    }
-    catch (...)
-    {
-        Report(L"GPU assignment");
-    }
-
-    {
-        auto ReportAdapter = [&](NanaBox::NetworkAdapterConfiguration const& Adapter, char const* Operation)
-        {
-            Report(winrt::to_hstring(std::string(Operation) + " network adapter " + Adapter.EndpointId).c_str());
-        };
-        this->m_Configuration.NetworkAdapters = NanaBox::ReconcileNetworkAdapters(
-            this->m_Configuration.NetworkAdapters, Configuration.NetworkAdapters,
-            [&](NanaBox::NetworkAdapterConfiguration& Adapter)
-            {
-                if (Adapter.Connected)
-                {
-                    NanaBox::ComputeSystemRemoveNetworkAdapter(this->m_VirtualMachine, Adapter);
-                    Adapter.Connected = false;
-                }
-                NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter);
-            },
-            [&](NanaBox::NetworkAdapterConfiguration& Adapter)
-            {
-                NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter);
-                NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.Name, Adapter);
-                try
-                {
-                    Adapter.Connected = true;
-                    NanaBox::ComputeSystemAddNetworkAdapter(this->m_VirtualMachine, Adapter);
-                }
-                catch (...)
-                {
-                    Adapter.Connected = false;
-                    try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter); } catch (...) {}
-                    throw;
-                }
-            },
-            ReportAdapter);
-    }
-
-    {
-        std::size_t PreviousCount = this->m_Configuration.ScsiDevices.size();
-        std::size_t NewCount = Configuration.ScsiDevices.size();
-        if (PreviousCount <= NewCount)
-        {
-            for (std::uint32_t i = 0; i < NewCount; ++i)
-            {
-                NanaBox::ScsiDeviceConfiguration& Current =
-                    Configuration.ScsiDevices[i];
-
-                if (i < PreviousCount)
-                {
-                    NanaBox::ScsiDeviceConfiguration& Previous =
-                        this->m_Configuration.ScsiDevices[i];
-
-                    if (Previous.Type == Current.Type)
-                    {
-                        if (0 != ::_stricmp(
-                            Previous.Path.c_str(),
-                            Current.Path.c_str()))
-                        {
-                            try
-                            {
-                                NanaBox::ValidateScsiDeviceConfiguration(
-                                    winrt::to_hstring(this->m_Configuration.Name), Current);
-                                NanaBox::ComputeSystemUpdateScsiDevice(
-                                    this->m_VirtualMachine,
-                                    i,
-                                    Current);
-                                Previous.Path = Current.Path;
-                            }
-                            catch (...)
-                            {
-                                Report(L"SCSI device " + std::to_wstring(i));
-                            }
-                        }
-                    }
-                    else Errors += L"Changing the type of an attached SCSI device requires shutting down the VM.\n";
-                }
-                else
-                {
-                    try
-                    {
-                        NanaBox::ValidateScsiDeviceConfiguration(
-                            winrt::to_hstring(this->m_Configuration.Name),
-                            Current);
-
-                        NanaBox::ComputeSystemAddScsiDevice(
-                            this->m_VirtualMachine,
-                            i,
-                            Current);
-                        this->m_Configuration.ScsiDevices.push_back(Current);
-                    }
-                    catch (...)
-                    {
-                        Report(L"Add SCSI device " + std::to_wstring(i));
-                        // Later attachment indices depend on this device.
-                        break;
-                    }
-                }
-            }
-        }
-        else Errors += L"Removing attached SCSI devices requires shutting down the VM.\n";
-    }
-
-    {
-        auto const& Current = this->m_Configuration.Plan9Shares;
-        auto const& Desired = Configuration.Plan9Shares;
-        auto SameProvider = [](auto const& Left, auto const& Right)
-        {
-            return NanaBox::MakeHcsPlan9Share(Left) == NanaBox::MakeHcsPlan9Share(Right);
-        };
-        bool Changed = Current.size() != Desired.size() ||
-            !std::equal(Current.begin(), Current.end(), Desired.begin(), Desired.end(),
-                [&](auto const& Left, auto const& Right)
-                { return Left.AutoMount == Right.AutoMount && SameProvider(Left, Right); });
-        if (Changed)
-        {
-            try
-            {
-                if (this->m_Configuration.GuestType != NanaBox::GuestType::Linux || this->m_VirtualMachinePaused)
-                    throw winrt::hresult_invalid_argument(L"Live Plan 9 changes require a running Linux guest.");
-                for (auto const& Share : Desired)
-                {
-                    NanaBox::ValidatePlan9HostDirectory(Share);
-                    for (auto const& Builtin : this->m_Plan9Builtins)
-                    {
-                        NanaBox::Plan9ShareConfiguration Identity;
-                        Identity.Name = Builtin.at("Name").get<std::string>();
-                        if (NanaBox::EqualPlan9ShareName(Share, Identity))
-                            throw winrt::hresult_invalid_argument(L"The share name is reserved for the host driver store.");
-                    }
-                }
-                // No inventory update can remount a share during its removal.
-                this->m_Plan9MountManager.reset();
-                this->m_Configuration.Plan9Shares = NanaBox::ReconcilePlan9Shares(
-                    Current, Desired, NanaBox::EqualPlan9ShareName, SameProvider,
-                    [&](auto const& Share)
-                    {
-                        NanaBox::PrepareGuestPlan9ShareRemoval(winrt::guid(this->m_VirtualMachineGuid),
-                            Share.Name, Share.Port);
-                    },
-                    [&](auto const& Share)
-                    {
-                        NanaBox::ComputeSystemModifyPlan9Share(this->m_VirtualMachine, Share, false);
-                    },
-                    [&](auto const& Share)
-                    {
-                        NanaBox::ComputeSystemModifyPlan9Share(this->m_VirtualMachine, Share, true);
-                    },
-                    [&](auto const& Share, char const* Action)
-                    {
-                        Report(winrt::to_hstring(std::string(Action) + " Plan9 share " + Share.Name).c_str());
-                    });
-            }
-            catch (...)
-            {
-                Report(L"Plan9 shares");
-            }
-            try { this->PublishPlan9Inventory(); }
-            catch (...) { Report(L"Publish Plan9 inventory"); }
-        }
-    }
-
-    {
-        auto const& Current = this->m_Configuration.VirtualSmbShares;
-        auto const& Desired = Configuration.VirtualSmbShares;
-        auto SameProvider = [](auto const& Left, auto const& Right)
-        {
-            return NanaBox::MakeHcsVirtualSmbShare(Left) == NanaBox::MakeHcsVirtualSmbShare(Right);
-        };
-        bool Changed = Current.size() != Desired.size() ||
-            !std::equal(Current.begin(), Current.end(), Desired.begin(), Desired.end(),
-                [&](auto const& Left, auto const& Right)
-                { return Left.AutoMount == Right.AutoMount && SameProvider(Left, Right); });
-        if (Changed)
-        {
-            try
-            {
-                if (this->m_Configuration.GuestType != NanaBox::GuestType::Windows || this->m_VirtualMachinePaused)
-                    throw winrt::hresult_invalid_argument(L"Live VSMB changes require a running Windows guest.");
-                NanaBox::ValidatePlan9Shares(Configuration);
-                this->m_Configuration.VirtualSmbShares = NanaBox::ReconcileVirtualSmbAdditions(
-                    Current, Desired, NanaBox::EqualVirtualSmbShareName, SameProvider,
-                    [&](auto const& Share)
-                    {
-                        if (this->m_VirtualSmbManifest.empty())
-                            throw winrt::hresult_invalid_argument(L"Configure the first VSMB export while the VM is off.");
-                        // Prepare the inventory entry before invoking HCS. Publish it only on success.
-                        auto Entry = nlohmann::json{{"Name", Share.Name}, {"AutoMount", Share.AutoMount},
-                            {"ReadOnly", Share.ReadOnly}, {"NoDirectmap", Share.NoDirectmap}};
-                        auto Inventory = this->m_VirtualSmbManifest;
-                        Inventory.push_back(std::move(Entry));
-                        NanaBox::ComputeSystemAddVirtualSmbShare(this->m_VirtualMachine, Share);
-                        this->m_VirtualSmbManifest = std::move(Inventory);
-                    },
-                    [&](auto const& Share, char const* Action)
-                    {
-                        auto Label = winrt::to_hstring(std::string(Action) + " VSMB share " + Share.Name);
-                        if (std::string_view(Action) == "Add") Report(Label.c_str());
-                        else if (std::string_view(Action) == "Limit")
-                            Errors += std::wstring(Label.c_str()) + L": The VSMB share limit has been reached.\n";
-                        else Errors += std::wstring(Label.c_str()) + L": Shut down the VM before removing or replacing a VSMB export.\n";
-                    });
-                for (auto& Entry : this->m_VirtualSmbManifest)
-                    for (auto const& Share : this->m_Configuration.VirtualSmbShares)
-                        if (Entry.at("Name") == Share.Name) Entry["AutoMount"] = Share.AutoMount;
-            }
-            catch (...)
-            {
-                Report(L"VSMB shares");
-            }
-            try { this->PublishPlan9Inventory(); }
-            catch (...) { Report(L"Publish VSMB inventory"); }
-        }
-    }
+    this->ApplyDeviceConfiguration(Configuration, Errors);
 
     try
     {

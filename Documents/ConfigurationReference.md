@@ -1,4 +1,4 @@
-﻿# NanaBox Configuration File Reference
+# NanaBox Configuration File Reference
 
 ## Overview
 
@@ -155,9 +155,16 @@ Available values: "VirtualMachine"
 
 ### Version
 
-The version of virtual machine configuration. Only 1 is available.
+The version of the virtual machine configuration. Versions 1, 2 and 3 are supported.
+Saving a configuration with multiple/custom SCSI controllers or nonsequential
+device locations uses version 2. Older NanaBox builds that only understand
+version 1 reject it instead of silently assigning devices to different addresses.
+Legacy single-controller sequential layouts remain version 1. A version 2 file
+is not automatically downgraded after later edits. Explicit per-adapter port
+policies use version 3 so earlier builds reject the configuration instead of
+silently omitting security and traffic policies.
 
-Available values: 1
+Available values: 1, 2, 3
 
 ### GuestType
 
@@ -393,11 +400,35 @@ Note: Default behavior is use the default subnet setting of the switch.
 
 Example value: "172.22.78.0/24"
 
+### ScsiControllers
+
+Optional array of SCSI controllers. Each entry has a persistent string `Id` and
+an optional display `Name`. NanaBox generates identifiers when adding controllers
+in settings. Up to four controllers are supported, each with 64 device locations.
+Renaming a controller changes its display name without changing its identity.
+
+If omitted, the original `NanaBox Scsi Controller` is used for compatibility with
+existing configurations. An explicit empty array is allowed when no SCSI devices
+are configured. Removing a nonempty controller is rejected by the settings UI.
+Adding or removing controllers requires shutting down the virtual machine.
+
 ### ScsiDevices
 
 The SCSI devices setting object array of virtual machine.
 
 Note: You can add and update SCSI devices at runtime starting with NanaBox 1.1.
+
+#### ControllerId and Location
+
+`ControllerId` references an entry in `ScsiControllers`. `Location` is the LUN,
+an integer from 0 to 63. Each controller/location pair must be unique. Missing
+controller references and duplicate identifiers or addresses are rejected.
+
+Legacy devices without these fields receive their original sequential locations
+on the default controller. Saving persists those addresses, so removing or
+reordering other disks does not renumber the remaining devices. The settings UI
+provides controller and available-location selectors. Changing the address of an
+already attached device requires shutting down the virtual machine.
 
 #### Type
 
@@ -1248,3 +1279,36 @@ For a running Linux VM, the Plan 9 settings are editable. NanaBox uses the HCS `
 ### Windows Virtual SMB mounts
 
 For Windows guests, the native GuestTool share service mounts configured Virtual SMB shares under `%ProgramData%\NanaBox Guest Shares\<share>`. The Guest tools can mount and unmount individual configured shares. Manual unmount suppresses subsequent automatic mounts and removes only the local Bind Filter mapping, leaving the HCS export and transport intact. When GPU driver sharing is enabled, the FileRepository and restricted supplemental shares use the same VMBus transport with read-only Bind Filter mappings. A running Windows VM can add shares to an existing VSMB device and change the automatic mount policy. Host export removal and replacement require shutting down the VM; local guest unmount does not revoke access through the existing HCS export. Linux guests use their kernel Plan 9 client. See the GuestTool installation guide for native and compatibility mode installation and maintenance.
+
+
+### Network adapter port settings
+
+Each `NetworkAdapters` entry can include a `PortSettings` object. Omitting it
+preserves legacy switch behavior. An explicit object is retained even after
+resetting its values to defaults, and saving it requires configuration version 3.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `AllowMacSpoofing` | `false` | Permit source MAC addresses other than the assigned address. |
+| `AllowDhcpServer` | `true` | Allow guest DHCP server replies; `false` enables DHCP Guard. Guest DHCP clients remain allowed. |
+| `RouterGuard` | `false` | Block guest router advertisements and redirect messages. |
+| `VlanId` | `0` | Untagged when zero; access VLAN ID 1–4094 otherwise. |
+| `MinimumBandwidth` | `0` | Absolute reservation in bits per second; zero removes the reservation. |
+| `MaximumBandwidth` | `0` | Maximum bits per second; zero is unlimited. A nonzero maximum cannot be below the minimum. |
+| `PortMirroring` | `"None"` | `"None"`, `"Source"`, or `"Destination"`; source and destination use the same switch. |
+| `AllowTeaming` | `false` | Permit NIC teaming inside the guest, independently of host uplink teaming. |
+| `VmqEnabled` | `true` | Request VMQ resources; allocation depends on the physical adapter. |
+| `IpsecOffloadMaximumSecurityAssociation` | `512` | Maximum IPsec SA count 1–4096, or zero to disable offload. |
+
+The settings UI displays bandwidth in decimal Mbps and preserves values down to
+one bit per second. Switch policies may reject a requested setting, and absolute
+reservations require compatible switch bandwidth configuration. VMQ/IPsec
+preferences do not establish that offload hardware is active.
+
+The runtime verifies endpoint ownership and its generated port identity before
+applying policies. It resolves all required feature properties first, reads back
+applied values, and attempts reverse-order rollback on failure. Initial policies
+are applied before guest CPUs start. During live adapter changes the runtime
+pauses the guest while attaching and configuring the port. If policy setup and
+adapter detachment both fail, it retains the observed attachment and blocks
+resume until the unsafe adapter is disconnected or repaired.

@@ -1,4 +1,6 @@
-#pragma once
+﻿#pragma once
+
+#include "NetworkPortSettings.h"
 
 #include <map>
 #include <set>
@@ -11,7 +13,7 @@ namespace NanaBox
     template<typename Adapter>
     bool SameNetworkAdapter(Adapter const& A, Adapter const& B)
     {
-        return A.Connected == B.Connected &&
+        return SameNetworkPortSettings(A.PortSettings, B.PortSettings) && A.Connected == B.Connected &&
             A.MacAddress == B.MacAddress && A.NetworkId == B.NetworkId &&
             A.FirewallCreatorId == B.FirewallCreatorId &&
             A.SuggestedSwitchId == B.SuggestedSwitchId &&
@@ -53,10 +55,16 @@ namespace NanaBox
         for (auto Item : Desired)
         {
             auto It = Old.find(Item.EndpointId);
-            if (Failed.count(Item.EndpointId) ||
-                (It != Old.end() && SameNetworkAdapter(It->second, Item)))
+            if (Failed.count(Item.EndpointId))
             {
                 Result.push_back(It->second);
+                continue;
+            }
+            if (It != Old.end() && SameNetworkAdapter(It->second, Item))
+            {
+                // Display metadata can change without detaching the NIC or
+                // replacing its endpoint, MAC address or connection state.
+                Result.push_back(Item);
                 continue;
             }
             bool Connect = Item.Connected;

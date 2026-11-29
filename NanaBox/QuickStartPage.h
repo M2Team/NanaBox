@@ -5,8 +5,10 @@
 #include <Windows.h>
 
 #include <string>
+#include <functional>
 #include <vector>
 #include <cstdint>
+#include <winrt/Windows.UI.Xaml.Input.h>
 
 namespace winrt
 {
@@ -23,11 +25,16 @@ namespace winrt::NanaBox::implementation
         QuickStartPage(
             _In_ HWND WindowHandle = nullptr,
             _Out_opt_ std::wstring* ConfigurationFilePath = nullptr,
-            std::wstring const& HistoryKey = {});
+            std::wstring const& HistoryKey = {},
+            std::function<void(std::wstring const&)> Launcher = {});
 
         ~QuickStartPage();
 
         void InitializeComponent();
+        void WorkspaceScopeChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void AddWorkspaceFolderButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        void RemoveWorkspaceFolderButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        void WorkspaceDoubleTapped(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
         void WorkspaceSelectionChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void WorkspaceSearchChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::TextChangedEventArgs const&);
         void RefreshWorkspaceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
@@ -36,7 +43,7 @@ namespace winrt::NanaBox::implementation
         void WorkspaceSettingsButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void WorkspaceFolderButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void RemoveWorkspaceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
-        void ClearWorkspacesButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget ClearWorkspacesButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
 
         void LaunchVirtualMachineButtonClick(
             winrt::IInspectable const& sender,
@@ -62,6 +69,8 @@ namespace winrt::NanaBox::implementation
             winrt::IInspectable const& sender,
             winrt::RoutedEventArgs const& e);
 
+        void HostNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+
         void AboutButtonClick(
             winrt::IInspectable const& sender,
             winrt::RoutedEventArgs const& e);
@@ -75,8 +84,12 @@ namespace winrt::NanaBox::implementation
             std::uint64_t Memory = 0;
             bool Exists = false, Valid = false;
         };
+        std::function<void(std::wstring const&)> m_Launcher;
         std::wstring m_HistoryKey;
-        std::vector<std::wstring> m_HistoryPaths;
+        std::vector<std::wstring> m_HistoryPaths, m_FolderPaths;
+        std::wstring m_ActiveFolder;
+        bool m_RebuildingScopes = false;
+        void ReloadWorkspaceScopes();
         std::vector<Workspace> m_Workspaces;
         winrt::Windows::UI::Xaml::DispatcherTimer m_Timer{nullptr};
         winrt::handle m_SettingsThread;

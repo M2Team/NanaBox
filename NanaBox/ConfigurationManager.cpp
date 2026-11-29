@@ -12,6 +12,8 @@
 
 #include "Utils.h"
 #include "KeyboardText.h"
+#include "ScsiTopology.h"
+#include "NetworkPortSettings.h"
 #include "../GuestTool/WddmMapping.h"
 
 #include <Mile.Helpers.Base.h>
@@ -35,6 +37,28 @@ namespace NanaBox
             Default = 4
         };
     }
+}
+
+std::string NanaBox::GetScsiBackingIdentity(ScsiDeviceConfiguration const& Configuration)
+{
+    if (Configuration.Path.empty()) return {};
+    auto Path = ::GetAbsolutePath(winrt::to_hstring(Configuration.Path).c_str());
+    // File IDs also recognize hard links and alternate spellings. Attribute
+    // access never reads disk contents or changes the file's sharing mode.
+    winrt::handle File(::CreateFileW(Path.c_str(), FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+    FILE_ID_INFO Identity{};
+    if (File.get() != INVALID_HANDLE_VALUE &&
+        ::GetFileInformationByHandleEx(File.get(), FileIdInfo, &Identity, sizeof(Identity)))
+    {
+        std::string Result = "File:" + std::to_string(Identity.VolumeSerialNumber) + ":";
+        constexpr char Hex[] = "0123456789abcdef";
+        for (unsigned char Byte : Identity.FileId.Identifier)
+        { Result += Hex[Byte >> 4]; Result += Hex[Byte & 15]; }
+        return Result;
+    }
+    ::CharUpperBuffW(Path.data(), static_cast<DWORD>(Path.size()));
+    return "Path:" + winrt::to_string(Path);
 }
 
 void NanaBox::ValidateScsiDeviceConfiguration(
@@ -655,19 +679,14 @@ std::string NanaBox::MakeHcsConfiguration(
             Devices["NetworkAdapters"] = NetworkAdapters;
         }
 
-        if (!Configuration.ScsiDevices.empty())
         {
-            nlohmann::json ScsiDevices;
-            std::uint32_t Count = 0;
-            for (NanaBox::ScsiDeviceConfiguration const& ScsiDevice
-                : Configuration.ScsiDevices)
-            {
-                ScsiDevices[std::to_string(Count++)] =
-                    NanaBox::MakeHcsScsiDeviceConfiguration(ScsiDevice);
-            }
-            nlohmann::json ScsiController;
-            ScsiController["Attachments"] = ScsiDevices;
-            Devices["Scsi"]["NanaBox Scsi Controller"] = ScsiController;
+            auto Storage = Configuration;
+            NanaBox::NormalizeScsiTopology(Storage);
+            for (auto const& Controller : Storage.ScsiControllers)
+                Devices["Scsi"][Controller.Id]["Attachments"] = nlohmann::json::object();
+            for (auto const& Device : Storage.ScsiDevices)
+                Devices["Scsi"][Device.ControllerId]["Attachments"][std::to_string(Device.Location)] =
+                    NanaBox::MakeHcsScsiDeviceConfiguration(Device);
         }
 
         {
@@ -983,6 +1002,14 @@ void NanaBox::ComputeNetworkCreateEndpoint(
     Settings["SchemaVersion"]["Minor"] = 0;
     Settings["Owner"] = Owner;
     Settings["HostComputeNetwork"] = winrt::to_string(::FromGuid(SwitchId));
+    if (Configuration.PortSettings.Configured)
+    {
+        NanaBox::ValidateNetworkPortSettings(Configuration.PortSettings);
+        auto PortName = "NanaBox.Endpoint." + winrt::to_string(::FromGuid(EndpointId));
+        Settings["Name"] = PortName;
+        Settings["Policies"] = nlohmann::json::array({{{"Type", "PortName"}, {"Settings", {{"Name", PortName}}}}});
+    }
+
     if (!Configuration.MacAddress.empty())
     {
         Settings["MacAddress"] = Configuration.MacAddress;
@@ -995,11 +1022,10 @@ void NanaBox::ComputeNetworkCreateEndpoint(
         if (!(Network.Flags & NanaBox::HcnNetworkFlags::EnableFirewall))
             throw winrt::hresult_error(E_INVALIDARG, L"The selected HCN network does not enable Hyper-V firewall.");
         Settings["SchemaVersion"]["Minor"] = 16;
-        Settings["Policies"] = nlohmann::json::array({
-            {{"Type", "PortName"}, {"Settings", {{"Name", ""}}}},
-            {{"Type", "Firewall"}, {"Settings", {
-                {"VmCreatorId", winrt::to_string(::FromGuid(Creator))}, {"PolicyFlags", 0}}}}
-        });
+        if (!Settings.contains("Policies"))
+            Settings["Policies"] = nlohmann::json::array({{{"Type", "PortName"}, {"Settings", {{"Name", ""}}}}});
+        Settings["Policies"].push_back({{"Type", "Firewall"}, {"Settings", {
+            {"VmCreatorId", winrt::to_string(::FromGuid(Creator))}, {"PolicyFlags", 0}}}});
     }
 
     EndpointHandle = NanaBox::HcnCreateEndpoint(
@@ -1028,6 +1054,13 @@ void NanaBox::ComputeNetworkDeleteEndpoint(
 {
     if (!Configuration.EndpointId.empty())
         NanaBox::HcnDeleteOwnedEndpoint(winrt::guid(Configuration.EndpointId), Owner);
+}
+
+void NanaBox::ComputeNetworkApplyPortSettings(std::string const& Owner, NetworkAdapterConfiguration const& Configuration)
+{
+    if (Configuration.PortSettings.Configured)
+        NanaBox::ConfigureOwnedEndpointPort(winrt::guid(Configuration.EndpointId), Owner,
+            winrt::to_hstring(NanaBox::FromNetworkPortSettings(Configuration.PortSettings).dump()));
 }
 
 void NanaBox::NormalizeNetworkAdapterIds(std::vector<NetworkAdapterConfiguration>& Adapters)
@@ -1143,14 +1176,11 @@ void NanaBox::ComputeSystemRemoveNetworkAdapter(
 
 void NanaBox::ComputeSystemAddScsiDevice(
     winrt::com_ptr<NanaBox::ComputeSystem> const& Instance,
-    std::uint32_t const& DeviceID,
     NanaBox::ScsiDeviceConfiguration const& Configuration)
 {
     nlohmann::json Result;
 
-    Result["ResourcePath"] = Mile::FormatString(
-        "VirtualMachine/Devices/Scsi/NanaBox Scsi Controller/Attachments/%d",
-        DeviceID);
+    Result["ResourcePath"] = NanaBox::ScsiAttachmentResourcePath(Configuration);
     Result["RequestType"] = "Add";
     Result["Settings"] = NanaBox::MakeHcsScsiDeviceConfiguration(Configuration);
 
@@ -1159,14 +1189,11 @@ void NanaBox::ComputeSystemAddScsiDevice(
 
 void NanaBox::ComputeSystemUpdateScsiDevice(
     winrt::com_ptr<NanaBox::ComputeSystem> const& Instance,
-    std::uint32_t const& DeviceID,
     NanaBox::ScsiDeviceConfiguration const& Configuration)
 {
     nlohmann::json Result;
 
-    Result["ResourcePath"] = Mile::FormatString(
-        "VirtualMachine/Devices/Scsi/NanaBox Scsi Controller/Attachments/%d",
-        DeviceID);
+    Result["ResourcePath"] = NanaBox::ScsiAttachmentResourcePath(Configuration);
     Result["RequestType"] = "Update";
     Result["Settings"] = NanaBox::MakeHcsScsiDeviceConfiguration(Configuration);
 
@@ -1533,7 +1560,7 @@ NanaBox::VirtualMachineConfiguration NanaBox::DeserializeConfiguration(
     NanaBox::VirtualMachineConfiguration Result =
         NanaBox::ToVirtualMachineConfiguration(RootJson);
 
-    if (Result.Version < 1 || Result.Version > 1)
+    if (Result.Version < 1 || Result.Version > 3)
     {
         throw std::exception("Invalid Version");
     }
@@ -1557,6 +1584,13 @@ NanaBox::VirtualMachineConfiguration NanaBox::DeserializeConfiguration(
     if (Result.MirroredHostAddressLoopback && !Result.MirroredLoopback)
         throw std::exception("Host address loopback requires GELNIC loopback");
 
+    for (auto const& Adapter : Result.NetworkAdapters) if (Adapter.PortSettings.Configured)
+    {
+        NanaBox::ValidateNetworkPortSettings(Adapter.PortSettings);
+        Result.Version = (std::max)(Result.Version, 3u);
+    }
+    NanaBox::NormalizeScsiTopology(Result);
+    Result.Version = (std::max)(Result.Version, NanaBox::RequiredScsiConfigurationVersion(Result));
     NanaBox::ValidatePlan9Shares(Result);
     ValidateClipboardConfiguration(Result);
     if (!Result.AdditionalHcsSettings.empty())
@@ -1570,7 +1604,15 @@ std::string NanaBox::SerializeConfiguration(
 {
     nlohmann::json Result;
 
-    Result["NanaBox"] = NanaBox::FromVirtualMachineConfiguration(Configuration);
+    auto Normalized = Configuration;
+    for (auto const& Adapter : Normalized.NetworkAdapters) if (Adapter.PortSettings.Configured)
+    {
+        NanaBox::ValidateNetworkPortSettings(Adapter.PortSettings);
+        Normalized.Version = (std::max)(Normalized.Version, 3u);
+    }
+    NanaBox::NormalizeScsiTopology(Normalized);
+    Normalized.Version = (std::max)(Normalized.Version, NanaBox::RequiredScsiConfigurationVersion(Normalized));
+    Result["NanaBox"] = NanaBox::FromVirtualMachineConfiguration(Normalized);
     Result["NanaBox"]["Type"] = "VirtualMachine";
 
     return Result.dump(2);

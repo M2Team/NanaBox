@@ -90,6 +90,15 @@ int ShowXamlDialog(
     _In_ LPVOID Content,
     _In_ HWND ParentWindowHandle);
 
+void FitXamlDialogHeight(
+    _In_ HWND WindowHandle,
+    _In_ LPVOID Content,
+    _In_ int MaximumHeight);
+
+HRESULT SetXamlWindowContent(HWND WindowHandle, LPVOID Content) noexcept;
+winrt::Windows::Foundation::IAsyncOperation<int> ShowModernMessageBoxAsync(
+    HWND ParentWindowHandle, winrt::hstring Text, winrt::hstring Title, UINT Flags);
+
 void ShowMessageDialog(
     _In_opt_ HWND ParentWindowHandle,
     _In_ winrt::hstring const& InstructionText,
@@ -128,7 +137,8 @@ winrt::handle ShowVirtualMachineSettingsWindow(
     _In_ HWND ParentWindowHandle,
     std::wstring const& ConfigurationFilePath = std::wstring(),
     std::wstring const& Name = std::wstring(),
-    _In_opt_ NanaBox::MainWindow* MainWindow = nullptr);
+    _In_opt_ NanaBox::MainWindow* MainWindow = nullptr,
+    bool HostOnly = false);
 
 winrt::handle ShowNewVirtualHardDiskDialog(
     _In_ HWND ParentWindowHandle);

@@ -10,12 +10,15 @@
 #include "MainWindow.h"
 #include "SettingsText.h"
 #include "WorkspaceHistory.h"
+#include "ScsiTopology.h"
+#include "NetworkPortSettings.h"
 #include <shellapi.h>
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cwchar>
+#include <deque>
 #include <map>
 #include <sstream>
 #include <string_view>
@@ -25,6 +28,7 @@
 #include <virtdisk.h>
 #pragma comment(lib, "virtdisk.lib")
 #include <winrt/Windows.UI.Xaml.Automation.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.ApplicationModel.DataTransfer.h>
 
@@ -99,6 +103,7 @@ namespace
             {L"VmmsDvdMount", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox", L"VmmsDevicePathTextBox"}},
             {L"VmmsDvdRemove", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox"}},
             {L"VmmsNicAdd", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDeviceNameTextBox"}},
+            {L"VmmsNicRename", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox", L"VmmsDeviceNameTextBox"}},
             {L"VmmsNicRemove", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox"}},
             {L"VmmsNicConnect", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox", L"VmmsDeviceSwitchComboBox"}},
             {L"VmmsNicDisconnect", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox"}},
@@ -119,6 +124,15 @@ namespace
         auto Item = Picker.SelectedItem().try_as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
         if (!Item) return;
         auto Action = winrt::unbox_value<winrt::hstring>(Item.Tag());
+        if (auto Execute = Root->FindName(L"SettingsLabel223").template try_as<winrt::Windows::UI::Xaml::Controls::Button>())
+        {
+            bool Destructive = Action == L"VmmsPowerOff" || Action == L"VmmsRemove" ||
+                Action == L"VmmsCheckpointRemove" || Action == L"VmmsDeleteSavedState" ||
+                Action == L"VmmsReplicationRemove";
+            Execute.Style(winrt::Windows::UI::Xaml::Application::Current().Resources().Lookup(
+                winrt::box_value(Destructive ? L"NanaBoxDangerButtonStyle" : L"AccentButtonStyle"))
+                .template as<winrt::Windows::UI::Xaml::Style>());
+        }
         auto const& Fields = ::VmmsActionFields();
         auto Current = Fields.find(std::wstring_view(Action.c_str()));
         for (auto const& Entry : Fields)
@@ -159,8 +173,14 @@ namespace
                         winrt::unbox_value_or<winrt::hstring>(Selected.Content(), winrt::hstring()));
             }
             else if (auto Check = Control.try_as<CheckBox>())
-                Add(winrt::unbox_value_or<winrt::hstring>(Check.Content(), winrt::hstring()),
-                    ::GetSettingsString(Check.IsChecked().Value() ? L"ResultYes" : L"ResultNo"));
+            {
+                auto Caption = winrt::AutomationProperties::GetName(Check);
+                if (Caption.empty())
+                    Caption = winrt::unbox_value_or<winrt::hstring>(Check.Content(), winrt::hstring());
+                if (Caption.empty())
+                    if (auto Text = Check.Content().try_as<winrt::TextBlock>()) Caption = Text.Text();
+                Add(Caption, ::GetSettingsString(Check.IsChecked().Value() ? L"ResultYes" : L"ResultNo"));
+            }
             else if (auto Group = Control.try_as<Panel>())
                 for (auto const& Child : Group.Children())
                     if (auto Field = Child.try_as<winrt::FrameworkElement>()) Describe(Field);
@@ -185,6 +205,10 @@ namespace
     {
         winrt::AutomationProperties::SetName(Slider, Label);
         winrt::AutomationProperties::SetName(Input, Label);
+        // The adjacent editable field already displays the precise value.
+        // Avoid a duplicate popup that can also displace the automation tree
+        // while the slider is being adjusted on older XAML hosts.
+        Slider.IsThumbToolTipEnabled(false);
         auto Updating = std::make_shared<bool>(false);
         auto SyncSlider = [Weak = winrt::make_weak(Slider), Updating, GrowMaximum, AbsoluteMaximum](
             winrt::IInspectable const& Sender, winrt::Windows::UI::Xaml::Controls::TextChangedEventArgs const&)
@@ -225,6 +249,12 @@ namespace
         };
         Input.TextChanged(SyncSlider);
         Slider.ValueChanged(SyncInput);
+        Input.Loaded([SyncSlider](winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
+        {
+            // The template may initialize its range while loading. Reapply
+            // the saved numeric value once both controls are in the visual tree.
+            SyncSlider(Sender, nullptr);
+        });
         SyncSlider(Input, nullptr);
     }
 
@@ -240,6 +270,17 @@ namespace
         Status.dwLength = sizeof(Status);
         if (!::GlobalMemoryStatusEx(&Status)) return 16384;
         return (std::max)(4096.0, static_cast<double>(Status.ullTotalPhys / (1024 * 1024)));
+    }
+
+    void BindEnabled(winrt::CheckBox const& Toggle, winrt::Windows::UI::Xaml::Controls::Control const& Element)
+    {
+        Element.IsEnabled(Toggle.IsChecked().Value());
+        auto Update = [WeakToggle = winrt::make_weak(Toggle), WeakElement = winrt::make_weak(Element)](auto const&, auto const&)
+        {
+            if (auto Current = WeakToggle.get()) if (auto Target = WeakElement.get())
+                Target.IsEnabled(Current.IsChecked().Value());
+        };
+        Toggle.Checked(Update); Toggle.Unchecked(Update);
     }
 
     void BindVisibility(winrt::CheckBox const& Toggle, winrt::FrameworkElement const& Element)
@@ -676,14 +717,28 @@ namespace
         Label.Text(::GetSettingsString(LabelResource));
         Label.TextWrapping(winrt::TextWrapping::Wrap);
         Label.VerticalAlignment(winrt::VerticalAlignment::Center);
-        Row.Children().Append(Label);
 
         winrt::hstring Help = ::GetSettingsString(HelpResource);
         winrt::AutomationProperties::SetName(Input, Label.Text());
         winrt::AutomationProperties::SetAutomationId(Input, winrt::hstring(LabelResource));
         winrt::AutomationProperties::SetHelpText(Input, Help);
         winrt::ToolTipService::SetToolTip(Input, winrt::box_value(Help));
-        winrt::Grid::SetRow(Input, 1);
+        if (auto Check = Input.try_as<winrt::CheckBox>())
+        {
+            // A check box owns its label. A separate label row doubles the
+            // height and separates the text from its interactive target.
+            Row.RowDefinitions().Clear();
+            Row.RowSpacing(0);
+            Check.Content(Label);
+            Check.MinHeight(32);
+            Check.HorizontalAlignment(winrt::HorizontalAlignment::Stretch);
+            winrt::Grid::SetRow(Input, 0);
+        }
+        else
+        {
+            Row.Children().Append(Label);
+            winrt::Grid::SetRow(Input, 1);
+        }
         Row.Children().Append(Input);
         Panel.Children().Append(Row);
         return Row;
@@ -734,6 +789,35 @@ namespace
                     Item.as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>().Tag()));
         });
         return Picker;
+    }
+
+    winrt::CheckBox AddSettingOption(
+        winrt::Grid const& Panel, unsigned Index,
+        LPCWSTR LabelResource, LPCWSTR HelpResource, bool Value)
+    {
+        while (Panel.RowDefinitions().Size() <= Index / 2)
+        {
+            winrt::Windows::UI::Xaml::Controls::RowDefinition Row;
+            Row.Height(winrt::GridLengthHelper::Auto());
+            Panel.RowDefinitions().Append(Row);
+        }
+        winrt::TextBlock Label;
+        Label.Text(::GetSettingsString(LabelResource));
+        Label.TextWrapping(winrt::TextWrapping::Wrap);
+        winrt::CheckBox Check;
+        Check.Content(Label);
+        Check.IsChecked(Value);
+        Check.MinHeight(32);
+        Check.HorizontalAlignment(winrt::HorizontalAlignment::Stretch);
+        auto Help = ::GetSettingsString(HelpResource);
+        winrt::AutomationProperties::SetName(Check, Label.Text());
+        winrt::AutomationProperties::SetAutomationId(Check, LabelResource);
+        winrt::AutomationProperties::SetHelpText(Check, Help);
+        winrt::ToolTipService::SetToolTip(Check, winrt::box_value(Help));
+        winrt::Grid::SetColumn(Check, Index % 2);
+        winrt::Grid::SetRow(Check, Index / 2);
+        Panel.Children().Append(Check);
+        return Check;
     }
 
     void AddPickerItem(winrt::ComboBox const& Picker, winrt::hstring const& Name,
@@ -1189,7 +1273,8 @@ namespace winrt::NanaBox::implementation
         std::wstring const& Name,
         _In_opt_ NanaBox::MainWindow* MainWindow,
         std::function<std::string(std::string const&)> GuestQuery,
-        std::shared_ptr<::NanaBox::SettingsHostOperations> HostOperations) :
+        std::shared_ptr<::NanaBox::SettingsHostOperations> HostOperations, bool HostOnly) :
+        m_HostOnly(HostOnly),
         m_HostOperations(HostOperations ? std::move(HostOperations) : std::make_shared<::NanaBox::SettingsHostOperations>()),
         m_GuestQuery(std::move(GuestQuery)),
         m_WindowHandle(WindowHandle),
@@ -1251,7 +1336,16 @@ namespace winrt::NanaBox::implementation
                 if (Summary) Summary.Text(::GetSettingsString(L"ResultInfo"));
                 if (Tree) Tree.RootNodes().Clear();
             }
+            if (auto Details = this->FindName(winrt::hstring(L"Details" + Id)).try_as<winrt::CheckBox>())
+            {
+                bool Available = Tree && Tree.RootNodes().Size();
+                Details.Visibility(Available ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
+                if (Tree) Tree.Visibility(Available && Details.IsChecked().Value()
+                    ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
+            }
         }
+        if (this->m_HostOnly && Id == L"HostManagementResult")
+            this->ConfigurationStatusTextBox().Text(::DescribeSettingsResult(Raw));
         if (this->m_HostOperations->ReportTestResult)
             this->m_HostOperations->ReportTestResult(Id, Raw);
     }
@@ -1273,6 +1367,11 @@ namespace winrt::NanaBox::implementation
 
     void VirtualMachineSettingsPage::UpdateWindowTitle()
     {
+        if (this->m_HostOnly)
+        {
+            ::SetWindowTextW(this->m_WindowHandle, ::GetSettingsString(L"HostNetworkManagerTitle").c_str());
+            return;
+        }
         LPCWSTR TitleResource = this->m_ConfigurationFilePath.empty()
             ? L"CreateTitle"
             : L"Title";
@@ -1320,32 +1419,110 @@ namespace winrt::NanaBox::implementation
             else if (Property == L"ToolTipService.ToolTip")
                 winrt::ToolTipService::SetToolTip(Element, winrt::box_value(Value));
         }
-        this->SettingsNavigation().SelectionChanged([Weak = this->get_weak()](
-            winrt::IInspectable const& Sender, winrt::SelectionChangedEventArgs const&)
+        this->AddScsiControllerButton().Content(winrt::box_value(::GetSettingsString(L"ScsiControllerAdd")));
+        this->AddScsiControllerButton().Click([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) try
+            {
+                if (Page->m_MainWindow || Page->m_ScsiControllerSettings.size() >= 4) return;
+                GUID Id{};
+                winrt::check_hresult(::CoCreateGuid(&Id));
+                Page->AddScsiController({winrt::to_string(::FromGuid(Id)), {}});
+            }
+            catch (...) { ::ShowSettingsError(Page->m_WindowHandle); }
+        });
+        this->SettingsNavigation().ItemInvoked([Weak = this->get_weak()](
+            winrt::IInspectable const&, TreeViewItemInvokedEventArgs const& Args)
+        {
+            if (auto Page = Weak.get())
+                if (auto Node = Args.InvokedItem().try_as<TreeViewNode>())
+                    Page->SelectNavigation(Node);
+        });
+        this->SettingsNavigation().LayoutUpdated([Weak = this->get_weak()](
+            winrt::IInspectable const&, winrt::IInspectable const&)
+        {
+            if (auto Page = Weak.get()) Page->BindNavigationContainers();
+        });
+        this->SettingsNavigation().Loaded([Weak = this->get_weak()](
+            winrt::IInspectable const&, winrt::RoutedEventArgs const&)
         {
             if (auto Page = Weak.get())
             {
-                winrt::FrameworkElement Sections[] = {
-                    Page->SectionGeneral(),
-                    Page->SectionGpu(),
-                    Page->SectionStorage(),
-                    Page->SectionNetwork(),
-                    Page->SectionShares(),
-                    Page->SectionSession(),
-                    Page->SectionSerial(),
-                    Page->SectionGuestTools(),
-                    Page->SectionHostManagement(),
-                    Page->SectionVmms(),
-                    Page->SectionHcn(),
-                    Page->SectionAdvanced(),
-                };
-                auto Index = Sender.as<ListView>().SelectedIndex();
-                if (auto NavigationItem = Sender.as<ListView>().SelectedItem().try_as<ListViewItem>())
-                    Page->SectionHeading().Text(winrt::AutomationProperties::GetName(NavigationItem));
-                for (int i = 0; i < static_cast<int>(sizeof(Sections) / sizeof(Sections[0])); ++i)
-                    Sections[i].Visibility(i == Index ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
+                Page->m_NavigationAccessibilityBound = false;
+                Page->RebuildNavigation();
             }
         });
+        wchar_t TraceFlag[2]{};
+        if (this->m_HostOperations->ReportTestResult &&
+            ::GetEnvironmentVariableW(L"NANABOX_TEST_TRACE_LAYOUT", TraceFlag, 2) == 1 && TraceFlag[0] == L'1')
+        {
+            struct LayoutHistory
+            {
+                nlohmann::json Last;
+                std::deque<nlohmann::json> Frames;
+                std::uint64_t Sequence = 0, Repeated = 0;
+            };
+            auto History = std::make_shared<LayoutHistory>();
+            this->LayoutUpdated([Weak = this->get_weak(), History](auto const&, auto const&)
+            {
+                auto Page = Weak.get();
+                if (!Page || !Page->IsLoaded()) return;
+                try
+                {
+                    // Opt-in test diagnostics read geometry only. No captions,
+                    // configuration values, or layout properties are changed.
+                    using Object = winrt::Windows::UI::Xaml::DependencyObject;
+                    using Tree = winrt::Windows::UI::Xaml::Media::VisualTreeHelper;
+                    auto Nodes = nlohmann::json::array();
+                    std::function<void(Object const&, std::string const&, unsigned)> Visit;
+                    Visit = [&](Object const& Current, std::string const& Path, unsigned Depth)
+                    {
+                        if (Depth > 32 || Nodes.size() >= 1200) return;
+                        if (auto Element = Current.try_as<winrt::FrameworkElement>())
+                        {
+                            auto Desired = Element.DesiredSize();
+                            nlohmann::json Node = {
+                                {"Path", Path}, {"Name", winrt::to_string(Element.Name())},
+                                {"Type", winrt::to_string(winrt::get_class_name(Current))},
+                                {"Width", Element.ActualWidth()}, {"Height", Element.ActualHeight()},
+                                {"DesiredWidth", Desired.Width}, {"DesiredHeight", Desired.Height},
+                                {"Visibility", static_cast<std::int32_t>(Element.Visibility())}
+                            };
+                            if (auto Scroll = Current.try_as<ScrollViewer>())
+                            {
+                                Node["ExtentHeight"] = Scroll.ExtentHeight();
+                                Node["ViewportHeight"] = Scroll.ViewportHeight();
+                                Node["VerticalOffset"] = Scroll.VerticalOffset();
+                            }
+                            if (auto Bar = Current.try_as<winrt::Windows::UI::Xaml::Controls::Primitives::ScrollBar>())
+                                Node["IndicatorMode"] = static_cast<std::int32_t>(Bar.IndicatorMode());
+                            Nodes.push_back(std::move(Node));
+                            if (Element.Visibility() == winrt::Visibility::Collapsed) return;
+                        }
+                        auto Count = Tree::GetChildrenCount(Current);
+                        for (int Index = 0; Index < Count; ++Index)
+                            Visit(Tree::GetChild(Current, Index), Path + "/" + std::to_string(Index), Depth + 1);
+                    };
+                    Visit(Page->Content().as<Object>(), "root", 0);
+                    nlohmann::json Frame = {{"Navigation", winrt::to_string(Page->m_SelectedNavigation)},
+                        {"RootWidth", Page->ActualWidth()}, {"RootHeight", Page->ActualHeight()}, {"Nodes", std::move(Nodes)}};
+                    ++History->Sequence;
+                    if (Frame == History->Last)
+                    {
+                        ++History->Repeated;
+                        if (History->Repeated & (History->Repeated - 1)) return;
+                    }
+                    else { History->Last = Frame; History->Repeated = 0; }
+                    Frame["Sequence"] = History->Sequence;
+                    Frame["Repeated"] = History->Repeated;
+                    if (History->Frames.size() == 16) History->Frames.pop_front();
+                    History->Frames.push_back(std::move(Frame));
+                    Page->m_HostOperations->ReportTestResult(L"LayoutTrace", winrt::to_hstring(
+                        nlohmann::json(History->Frames).dump()));
+                }
+                catch (...) { /* Diagnostics must not affect the editor. */ }
+            });
+        }
         this->ProcessorCountSlider().Maximum((std::min)(::RecommendedProcessorMaximum(), 4294967295.0));
         ::BindRange(this->ProcessorCountSlider(), this->ProcessorCountTextBox(), ::GetSettingsString(L"ProcessorCountLabel.Text"), true, 4294967295.0, 0);
         this->MemorySizeSlider().Maximum((std::min)(::RecommendedMemoryMaximum(), 9007199254740991.0));
@@ -1370,7 +1547,20 @@ namespace winrt::NanaBox::implementation
         ::BindRange(this->VmmsNicVlanSlider(), this->VmmsNicVlanTextBox(), ::GetSettingsString(L"VmmsNicVlanTextBox.Header"), false, 4094.0, 0);
         ::BindRange(this->VmmsControllerNumberSlider(), this->VmmsControllerNumberTextBox(), ::GetSettingsString(L"VmmsControllerNumberTextBox.Header"), false, 3.0, 0);
         ::BindRange(this->VmmsControllerLocationSlider(), this->VmmsControllerLocationTextBox(), ::GetSettingsString(L"VmmsControllerLocationTextBox.Header"), false, 63.0, 0);
-        this->SettingsNavigation().SelectedIndex(0);
+        // Keep spacing on the visible action fields themselves. A collapsed
+        // parameter must not reserve a gap in the surrounding action form.
+        auto VmmsFields = this->VmmsForm().Content().as<winrt::StackPanel>();
+        VmmsFields.Spacing(0);
+        for (auto const& Child : VmmsFields.Children())
+        {
+            if (auto Field = Child.try_as<winrt::FrameworkElement>())
+            {
+                auto Margin = Field.Margin();
+                Margin.Bottom += 8;
+                Field.Margin(Margin);
+            }
+        }
+        this->RebuildNavigation();
         this->VmmsActionComboBox().SelectionChanged([Weak = this->get_weak()](
             winrt::IInspectable const& Sender, winrt::SelectionChangedEventArgs const&)
         {
@@ -1382,10 +1572,25 @@ namespace winrt::NanaBox::implementation
         this->SizeChanged([Weak = this->get_weak()](winrt::IInspectable const&, winrt::Windows::UI::Xaml::SizeChangedEventArgs const& Args)
         {
             if (auto Page = Weak.get())
-                Page->SettingsNavigationColumn().Width(winrt::GridLengthHelper::FromPixels(Args.NewSize().Width < 720 ? 164 : 208));
+            {
+                double Width = Args.NewSize().Width < 720 ? 184 : 232;
+                if (Page->SettingsNavigationColumn().Width().Value != Width)
+                    Page->SettingsNavigationColumn().Width(winrt::GridLengthHelper::FromPixels(Width));
+            }
         });
         this->m_NetworkEditor = std::make_shared<::NanaBox::StructuredSettingsEditor>(this->NetworkAdvancedSettingsEditor(), L"NetworkAdvancedSettingsEditor");
         this->m_HcnEditor = std::make_shared<::NanaBox::StructuredSettingsEditor>(this->HcnSettingsEditor(), L"HcnSettingsEditor");
+        this->HcnResourceComboBox().PlaceholderText(::GetSettingsString(L"HcnResourcesNotLoaded"));
+        this->HcnGuidedPanel().Spacing(0);
+        for (auto const& Child : this->HcnGuidedPanel().Children())
+        {
+            if (auto Field = Child.try_as<winrt::FrameworkElement>())
+            {
+                auto Margin = Field.Margin();
+                Margin.Bottom += 8;
+                Field.Margin(Margin);
+            }
+        }
         this->m_QueryEditor = std::make_shared<::NanaBox::StructuredSettingsEditor>(this->HcsQueryEditor(), L"HcsQueryEditor");
         this->m_SystemEditor = std::make_shared<::NanaBox::StructuredSettingsEditor>(this->AdditionalHcsSettingsEditor(), L"AdditionalHcsSettingsEditor");
         ::BindVisibility(this->DetailsNetworkPropertiesTextBox(), this->NetworkPropertiesTextBoxTree());
@@ -1402,6 +1607,11 @@ namespace winrt::NanaBox::implementation
         this->SummaryGuestToolsResult().Text(::GetSettingsString(L"ResultWaiting"));
         ::BindVisibility(this->DetailsVmmsResultTextBox(), this->VmmsResultTextBoxTree());
         this->SummaryVmmsResultTextBox().Text(::GetSettingsString(L"ResultWaiting"));
+        for (auto const& Details : { this->DetailsNetworkPropertiesTextBox(),
+            this->DetailsNetworkDiagnosticsTextBox(), this->DetailsHostManagementResult(),
+            this->DetailsHcnResultTextBox(), this->DetailsDiskResultTextBox(),
+            this->DetailsGuestToolsResult(), this->DetailsVmmsResultTextBox() })
+            Details.Visibility(winrt::Visibility::Collapsed);
         ::BindVisibility(this->MirroredNetworkingCheckBox(), this->MirroredOptionsPanel());
         ::BindVisibility(this->NetworkExpertCheckBox(), this->NetworkExpertCheckBoxPanel());
         ::BindVisibility(this->HcnExpertCheckBox(), this->HcnExpertCheckBoxPanel());
@@ -1447,6 +1657,30 @@ namespace winrt::NanaBox::implementation
                     ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
             }
         };
+        this->HostNicNameTextBox().TextChanged([Weak = this->get_weak()](auto const&, auto const&)
+        { if (auto Page = Weak.get()) Page->UpdateHostNicActions(); });
+        this->HostNicVlanTextBox().TextChanged([Weak = this->get_weak()](auto const&, auto const&)
+        { if (auto Page = Weak.get()) Page->UpdateHostNicActions(); });
+        this->HostNicSwitchComboBox().SelectionChanged([Weak = this->get_weak()](auto const&, auto const&)
+        { if (auto Page = Weak.get()) Page->UpdateHostNicActions(); });
+        this->HostNicEnabledToggle().Toggled([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get())
+            {
+                if (Page->m_UpdatingHostNicControls) return;
+                bool Enabled = Page->HostNicEnabledToggle().IsOn();
+                Page->m_UpdatingHostNicControls = true;
+                Page->HostNicEnabledToggle().IsOn(!Enabled);
+                Page->m_UpdatingHostNicControls = false;
+                winrt::Windows::UI::Xaml::Controls::Button Action;
+                Action.Tag(winrt::box_value(Enabled ? L"HostNicEnable" : L"HostNicDisable"));
+                Page->HostManagementButtonClick(Action, nullptr);
+            }
+        });
+        this->ManagedSwitchTypeComboBox().SelectionChanged([Weak = this->get_weak()](auto const&, auto const&)
+        { if (auto Page = Weak.get()) Page->UpdateHostSwitchForm(); });
+        this->HostNicsComboBox().SelectionChanged([Weak = this->get_weak()](auto const&, auto const&)
+        { if (auto Page = Weak.get()) Page->UpdateHostNicSelection(); });
         this->NetworkModeComboBox().SelectionChanged([UpdateNetworkMode](winrt::IInspectable const&, winrt::SelectionChangedEventArgs const&) { UpdateNetworkMode(); });
         this->NetworkExpertCheckBox().Checked([UpdateNetworkMode](winrt::IInspectable const&, winrt::RoutedEventArgs const&) { UpdateNetworkMode(); });
         this->NetworkExpertCheckBox().Unchecked([UpdateNetworkMode](winrt::IInspectable const&, winrt::RoutedEventArgs const&) { UpdateNetworkMode(); });
@@ -1491,11 +1725,314 @@ namespace winrt::NanaBox::implementation
                 this->ShowConfigurationError();
             }
         }
+        if (this->m_HostOnly)
+        {
+            this->ReloadButton().Visibility(winrt::Visibility::Collapsed);
+            this->OpenButton().Visibility(winrt::Visibility::Collapsed);
+            this->ApplyButton().Visibility(winrt::Visibility::Collapsed);
+            this->ValidateConfigurationButton().Visibility(winrt::Visibility::Collapsed);
+            this->SettingsLabel4().Text(::GetSettingsString(L"HostNetworkNavigationTitle"));
+            this->SettingsLabel127().Visibility(winrt::Visibility::Collapsed);
+            this->ConfigurationStatusTextBox().Text(::GetSettingsString(L"HostNetworkManagerNote"));
+        }
         this->RunNetworkManagementOperation(L"Refresh");
+    }
+
+    void VirtualMachineSettingsPage::SelectNavigation(
+        winrt::Windows::UI::Xaml::Controls::TreeViewNode const& Node)
+    {
+        if (this->m_NavigationUpdating) return;
+        for (auto const& Entry : this->m_NavigationEntries)
+        {
+            if (Entry.Node != Node) continue;
+            if (this->m_ActiveNavigationNode == Node) return;
+            bool ChangingPage = this->m_ActiveNavigation != Entry.Id;
+            this->m_ActiveNavigationNode = Node;
+            this->m_ActiveNavigation = Entry.Id;
+            this->m_SelectedNavigation = Entry.Id;
+            winrt::Windows::UI::Xaml::Controls::ScrollViewer Sections[] = {
+                this->SectionGeneral(), this->SectionGpu(), this->SectionStorage(),
+                this->SectionNetwork(), this->SectionShares(), this->SectionSession(),
+                this->SectionSerial(), this->SectionGuestTools(), this->SectionHostManagement(),
+                this->SectionVmms(), this->SectionHcn(), this->SectionAdvanced(),
+                this->SectionSecurity(), this->SectionFirmware()
+            };
+            for (auto const& Section : Sections)
+                Section.Visibility(Section == Entry.Section
+                    ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
+            auto ShowDevice = [&](auto const& Devices)
+            {
+                for (auto const& Device : Devices)
+                    Device.Container.Visibility(Device.Container == Entry.Device
+                        ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
+            };
+            ShowDevice(this->m_GpuDeviceSettings);
+            ShowDevice(this->m_ScsiDeviceSettings);
+            ShowDevice(this->m_ScsiControllerSettings);
+            ShowDevice(this->m_NetworkAdapterSettings);
+            ShowDevice(this->m_Plan9ShareSettings);
+            ShowDevice(this->m_VirtualSmbShareSettings);
+            bool Overview = !Entry.Device;
+            for (auto const& Panel : { this->StorageOverviewPanel(), this->StorageActionsPanel(),
+                this->NetworkOverviewPanel(), this->NetworkActionsPanel(),
+                this->Plan9OverviewPanel(), this->Plan9ActionsPanel(),
+                this->SmbOverviewPanel(), this->SmbActionsPanel() })
+                Panel.Visibility(Overview ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
+            for (auto const& Panel : { this->GuestStatusPanel(), this->GuestMountToolsPanel(),
+                this->GuestClockToolsPanel(), this->GuestFileToolsPanel(),
+                this->SessionKeyboardPanel(), this->SessionRedirectionPanel(), this->SessionDisplayPanel(),
+                this->HostNetworkToolsPanel(), this->HostSwitchOverviewPanel(), this->HostSwitchToolsPanel(), this->HostNicToolsPanel(), this->HostFirewallToolsPanel() })
+                Panel.Visibility(Panel == Entry.Device
+                    ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
+            this->SelectHostNetworkContext(Entry.Id, ChangingPage);
+            this->SectionHeading().Text(winrt::unbox_value<winrt::hstring>(Node.Content()));
+            if (ChangingPage) Entry.Section.ChangeView(nullptr, 0.0, nullptr, true);
+            if (ChangingPage && !this->m_HostManagementRunning &&
+                (Entry.Id == L"TabHostNics" || Entry.Id == L"TabHostSwitches"))
+            {
+                this->m_HostManagementRunning = true;
+                this->RunHostManagementOperation(Entry.Id == L"TabHostNics" ? L"HostNicList" : L"SwitchList", "{}");
+            }
+            return;
+        }
+    }
+
+    void VirtualMachineSettingsPage::BindNavigationContainers()
+    {
+        // ContainerFromNode requires the TreeView template's internal list.
+        // Initialization and collection mutation can run before that list exists.
+        if (this->m_NavigationUpdating || !this->SettingsNavigation().IsLoaded()) return;
+        using namespace winrt::Windows::UI::Xaml::Controls;
+        if (!this->m_NavigationAccessibilityBound)
+        {
+            // TreeView delegates its automation peer to the template's list.
+            // Give that actual tree a stable identity and an accessible name.
+            using Object = winrt::Windows::UI::Xaml::DependencyObject;
+            using VisualTree = winrt::Windows::UI::Xaml::Media::VisualTreeHelper;
+            std::function<bool(Object const&)> BindTree = [&](Object const& Current)
+            {
+                if (auto List = Current.try_as<TreeViewList>())
+                {
+                    winrt::AutomationProperties::SetAutomationId(List, L"SettingsNavigation");
+                    winrt::AutomationProperties::SetName(List, ::GetSettingsString(L"SettingsNavigationTitle.Text"));
+                    return true;
+                }
+                for (int Index = 0; Index < VisualTree::GetChildrenCount(Current); ++Index)
+                    if (BindTree(VisualTree::GetChild(Current, Index))) return true;
+                return false;
+            };
+            this->m_NavigationAccessibilityBound = BindTree(this->SettingsNavigation());
+        }
+        for (auto const& Entry : this->m_NavigationEntries)
+        {
+            auto Item = this->SettingsNavigation().ContainerFromNode(Entry.Node).try_as<TreeViewItem>();
+            if (!Item) continue;
+            auto Id = winrt::hstring(Entry.Id);
+            auto Caption = winrt::unbox_value<winrt::hstring>(Entry.Node.Content());
+            if (winrt::AutomationProperties::GetAutomationId(Item) != Id)
+                winrt::AutomationProperties::SetAutomationId(Item, Id);
+            if (winrt::AutomationProperties::GetName(Item) != Caption)
+                winrt::AutomationProperties::SetName(Item, Caption);
+            if (Item.Tag()) continue;
+            Item.Tag(winrt::box_value(true));
+            Item.RegisterPropertyChangedCallback(Primitives::SelectorItem::IsSelectedProperty(),
+                [Weak = this->get_weak()](auto const& Sender, auto const&)
+            {
+                if (auto Page = Weak.get())
+                {
+                    auto Container = Sender.template as<TreeViewItem>();
+                    if (Container.IsSelected())
+                        Page->SelectNavigation(Page->SettingsNavigation().NodeFromContainer(Container));
+                }
+            });
+        }
+    }
+
+    void VirtualMachineSettingsPage::RefreshNavigationLabels()
+    {
+        // Update captions in place so leaving a text field does not reset focus or scroll position.
+        auto Refresh = [&](auto const& Rows, auto const& Detail)
+        {
+            for (std::size_t Index = 0; Index < Rows.size(); ++Index)
+                for (auto const& Entry : this->m_NavigationEntries)
+                    if (Entry.Device == Rows[Index].Container)
+                    {
+                        auto Label = std::to_wstring(Index + 1) + L"  " + std::wstring(Detail(Rows[Index]));
+                        Entry.Node.Content(winrt::box_value(winrt::hstring(Label)));
+                        if (Entry.Id == this->m_SelectedNavigation)
+                            this->SectionHeading().Text(winrt::hstring(Label));
+                        break;
+                    }
+        };
+        Refresh(this->m_GpuDeviceSettings, [](auto const& Row) { return Row.DeviceInterface.Text(); });
+        for (std::size_t Index = 0; Index < this->m_ScsiControllerSettings.size(); ++Index)
+            for (auto const& Entry : this->m_NavigationEntries)
+                if (Entry.Device == this->m_ScsiControllerSettings[Index].Container)
+                {
+                    auto Name = this->m_ScsiControllerSettings[Index].Name.Text();
+                    auto Label = Name.empty() ? std::wstring(::GetSettingsString(L"ScsiControllerTitle").c_str()) + L" " + std::to_wstring(Index) : std::wstring(Name);
+                    Entry.Node.Content(winrt::box_value(winrt::hstring(Label)));
+                    if (Entry.Id == this->m_SelectedNavigation) this->SectionHeading().Text(winrt::hstring(Label));
+                }
+        for (auto const& Device : this->m_ScsiDeviceSettings)
+            for (auto const& Entry : this->m_NavigationEntries)
+                if (Entry.Device == Device.Container)
+                {
+                    auto Label = std::to_wstring(Device.Slot) + L"  " + std::filesystem::path(Device.Path.Text().c_str()).filename().wstring();
+                    Entry.Node.Content(winrt::box_value(winrt::hstring(Label)));
+                    if (Entry.Id == this->m_SelectedNavigation) this->SectionHeading().Text(winrt::hstring(Label));
+                }
+        Refresh(this->m_NetworkAdapterSettings, [](auto const& Row) {
+            if (!Row.Name.Text().empty()) return Row.Name.Text();
+            return Row.MacAddress.Text().empty() ? ::GetSettingsString(L"NetworkAdapterDefaultName") : Row.MacAddress.Text(); });
+        Refresh(this->m_Plan9ShareSettings, [](auto const& Row) { return Row.Name.Text(); });
+        Refresh(this->m_VirtualSmbShareSettings, [](auto const& Row) { return Row.Name.Text(); });
+        this->BindNavigationContainers();
+    }
+
+    void VirtualMachineSettingsPage::RebuildNavigation()
+    {
+        if (this->m_PopulatingControls || !this->SettingsNavigation().IsLoaded()) return;
+        using namespace winrt::Windows::UI::Xaml::Controls;
+        this->m_NavigationUpdating = true;
+        auto Reset = Mile::ScopeExitTaskHandler([this]() { this->m_NavigationUpdating = false; });
+        // Preserve expansion by stable identifiers; a rebuild never reads or saves the guest configuration.
+        std::map<std::wstring, bool> Expanded;
+        for (auto const& Entry : this->m_NavigationEntries)
+            Expanded[Entry.Id] = Entry.Node.IsExpanded();
+        this->SettingsNavigation().RootNodes().Clear();
+        this->m_NavigationEntries.clear();
+        auto Add = [&](LPCWSTR Id, winrt::hstring const& Title, ScrollViewer const& Section,
+            TreeViewNode const& Parent = nullptr, winrt::StackPanel const& Device = nullptr)
+        {
+            TreeViewNode Node;
+            Node.Content(winrt::box_value(Title));
+            auto Previous = Expanded.find(Id);
+            Node.IsExpanded(Previous == Expanded.end()
+                ? std::wstring_view(Id) == L"TabGeneral" : Previous->second);
+            if (Parent) Parent.Children().Append(Node);
+            else this->SettingsNavigation().RootNodes().Append(Node);
+            this->m_NavigationEntries.push_back({Node, Section, Device, Id});
+            return Node;
+        };
+        auto General = Add(L"TabGeneral", ::GetSettingsString(L"TabGeneral.Content"), this->SectionGeneral());
+        if (!this->m_MainWindow)
+        {
+            Add(L"TabSecurity", ::GetSettingsString(L"TabSecurity.Content"), this->SectionSecurity(), General);
+            Add(L"TabFirmware", ::GetSettingsString(L"TabFirmware.Content"), this->SectionFirmware(), General);
+            Add(L"TabAdvanced", ::GetSettingsString(L"TabAdvanced.Content"), this->SectionAdvanced(), General);
+        }
+        auto Gpu = Add(L"TabGpu", ::GetSettingsString(L"TabGpu.Content"), this->SectionGpu());
+        auto Storage = Add(L"TabStorage", ::GetSettingsString(L"TabStorage.Content"), this->SectionStorage());
+        auto Network = Add(L"TabNetwork", ::GetSettingsString(L"TabNetwork.Content"), this->SectionNetwork());
+        auto Shares = Add(L"TabShares", ::GetSettingsString(L"TabShares.Content"), this->SectionShares());
+        auto Devices = [&](auto const& Rows, TreeViewNode const& Parent, ScrollViewer const& Section,
+            LPCWSTR Prefix, auto const& GetDetail)
+        {
+            for (std::size_t Index = 0; Index < Rows.size(); ++Index)
+            {
+                auto Id = std::wstring(Prefix) + std::to_wstring(Index);
+                auto Label = std::to_wstring(Index + 1) + L"  " + std::wstring(GetDetail(Rows[Index]));
+                Add(Id.c_str(), winrt::hstring(Label), Section, Parent, Rows[Index].Container);
+            }
+        };
+        Devices(this->m_GpuDeviceSettings, Gpu, this->SectionGpu(), L"DeviceGpu",
+            [](auto const& Row) { return Row.DeviceInterface.Text(); });
+        for (std::size_t ControllerIndex = 0; ControllerIndex < this->m_ScsiControllerSettings.size(); ++ControllerIndex)
+        {
+            auto const& Controller = this->m_ScsiControllerSettings[ControllerIndex];
+            auto Id = L"ScsiController" + std::to_wstring(ControllerIndex);
+            auto Caption = Controller.Name.Text().empty()
+                ? std::wstring(::GetSettingsString(L"ScsiControllerTitle").c_str()) + L" " + std::to_wstring(ControllerIndex)
+                : std::wstring(Controller.Name.Text());
+            auto Parent = Add(Id.c_str(), winrt::hstring(Caption), this->SectionStorage(), Storage, Controller.Container);
+            for (std::size_t Index = 0; Index < this->m_ScsiDeviceSettings.size(); ++Index)
+            {
+                auto const& Device = this->m_ScsiDeviceSettings[Index];
+                if (Device.ControllerId != Controller.Id) continue;
+                auto DeviceId = L"DeviceStorage" + std::to_wstring(Index);
+                auto Label = std::to_wstring(Device.Slot) + L"  " + std::filesystem::path(Device.Path.Text().c_str()).filename().wstring();
+                Add(DeviceId.c_str(), winrt::hstring(Label), this->SectionStorage(), Parent, Device.Container);
+            }
+        }
+        Devices(this->m_NetworkAdapterSettings, Network, this->SectionNetwork(), L"DeviceNetwork",
+            [](auto const& Row) {
+            if (!Row.Name.Text().empty()) return Row.Name.Text();
+            return Row.MacAddress.Text().empty() ? ::GetSettingsString(L"NetworkAdapterDefaultName") : Row.MacAddress.Text(); });
+        Devices(this->m_Plan9ShareSettings, Shares, this->SectionShares(), L"DevicePlan9",
+            [](auto const& Row) { return Row.Name.Text(); });
+        Devices(this->m_VirtualSmbShareSettings, Shares, this->SectionShares(), L"DeviceSmb",
+            [](auto const& Row) { return Row.Name.Text(); });
+        auto Session = Add(L"TabSession", ::GetSettingsString(L"TabSession.Content"),
+            this->SectionSession(), nullptr, this->SessionKeyboardPanel());
+        Add(L"TabSessionRedirection", ::GetSettingsString(L"EnhancedSessionTitle.Text"),
+            this->SectionSession(), Session, this->SessionRedirectionPanel());
+        Add(L"TabSessionDisplay", ::GetSettingsString(L"VideoMonitorTitle.Text"),
+            this->SectionSession(), Session, this->SessionDisplayPanel());
+        Add(L"TabSerial", ::GetSettingsString(L"TabSerial.Content"), this->SectionSerial());
+        Add(L"TabGuestMounts", ::GetSettingsString(L"GuestPlan9Title.Text"),
+            this->SectionGuestTools(), Shares, this->GuestMountToolsPanel());
+        auto GuestTools = Add(L"TabGuestTools", ::GetSettingsString(L"TabGuestTools.Content"),
+            this->SectionGuestTools(), nullptr, this->GuestStatusPanel());
+        Add(L"TabGuestClock", ::GetSettingsString(L"GuestClockTitle.Text"),
+            this->SectionGuestTools(), GuestTools, this->GuestClockToolsPanel());
+        Add(L"TabGuestFiles", ::GetSettingsString(L"GuestExchangeTitle.Text"),
+            this->SectionGuestTools(), GuestTools, this->GuestFileToolsPanel());
+        auto Host = Add(L"TabHostManagement", ::GetSettingsString(L"TabHostManagement.Content"),
+            this->SectionHostManagement(), nullptr, this->HostNetworkToolsPanel());
+        auto Switches = Add(L"TabHostSwitches", ::GetSettingsString(L"ManagedSwitchTitle.Text"),
+            this->SectionHostManagement(), this->m_HostOnly ? TreeViewNode{nullptr} : Host, this->HostSwitchOverviewPanel());
+        Add(L"HostSwitchCreate", ::GetSettingsString(L"HostSwitchNewTitle"), this->SectionHostManagement(), Switches, this->HostSwitchToolsPanel());
+        auto NicInventory = nlohmann::json::parse(this->m_HostNicInventory);
+        for (auto const& Switch : nlohmann::json::parse(this->m_HostSwitchInventory))
+        {
+            auto Id = Switch.at("Id").get<std::string>();
+            auto Label = Switch.at("Name").get<std::string>();
+            if (Label.starts_with("NanaBox.Managed.")) Label.erase(0, 16);
+            auto Node = Add(winrt::to_hstring("HostSwitch_" + Id).c_str(), winrt::to_hstring(Label),
+                this->SectionHostManagement(), Switches, this->HostSwitchToolsPanel());
+            for (auto const& Nic : NicInventory)
+                if (Nic.value("SwitchId", std::string()) == Id)
+                    Add(winrt::to_hstring("HostNic_" + Nic.at("Id").get<std::string>()).c_str(),
+                        winrt::to_hstring(Nic.at("Name").get<std::string>()), this->SectionHostManagement(), Node, this->HostNicToolsPanel());
+            if (Switch.value("Type", std::string()) != "Private")
+                Add(winrt::to_hstring("HostNicAdd_" + Id).c_str(), ::GetSettingsString(L"HostNicAddTitle"),
+                    this->SectionHostManagement(), Node, this->HostNicToolsPanel());
+        }
+        Add(L"TabHostNics", ::GetSettingsString(L"HostNicTitle"),
+            this->SectionHostManagement(), Host, this->HostNicToolsPanel());
+        Add(L"TabHostFirewall", ::GetSettingsString(L"FirewallManagerTitle.Text"),
+            this->SectionHostManagement(), Host, this->HostFirewallToolsPanel());
+        Add(L"TabVmms", ::GetSettingsString(L"TabVmms.Content"), this->SectionVmms());
+        Add(L"TabHcn", ::GetSettingsString(L"TabHcn.Content"), this->SectionHcn());
+        if (this->m_HostOnly)
+        {
+            auto Keep = [&](auto const& Entry) { return Entry.Section == this->SectionHostManagement() || Entry.Section == this->SectionHcn(); };
+            for (auto It = this->m_NavigationEntries.begin(); It != this->m_NavigationEntries.end();)
+                if (!Keep(*It)) It = this->m_NavigationEntries.erase(It); else ++It;
+            this->SettingsNavigation().RootNodes().Clear();
+            this->SettingsNavigation().RootNodes().Append(Switches);
+            this->SettingsNavigation().RootNodes().Append(Host);
+            for (auto const& Entry : this->m_NavigationEntries)
+                if (Entry.Section == this->SectionHcn() && !Entry.Node.Parent())
+                    this->SettingsNavigation().RootNodes().Append(Entry.Node);
+            Host.IsExpanded(true);
+            Switches.IsExpanded(true);
+        }
+        auto Selected = this->m_HostOnly ? Switches : this->m_NavigationEntries.front().Node;
+        for (auto const& Entry : this->m_NavigationEntries)
+            if (Entry.Id == this->m_SelectedNavigation) Selected = Entry.Node;
+        if (Selected.Parent()) Selected.Parent().IsExpanded(true);
+        this->SettingsNavigation().SelectedNodes().Clear();
+        this->SettingsNavigation().SelectedNodes().Append(Selected);
+        this->m_NavigationUpdating = false;
+        this->SelectNavigation(Selected);
     }
 
     void VirtualMachineSettingsPage::PopulateControls()
     {
+        this->m_PopulatingControls = true;
+        auto ResetPopulating = Mile::ScopeExitTaskHandler([this]() { this->m_PopulatingControls = false; });
         this->UpdateWindowTitle();
         this->ReloadButton().IsEnabled(!this->m_ConfigurationFilePath.empty());
         this->OpenButton().IsEnabled(!this->m_ConfigurationFilePath.empty());
@@ -1607,9 +2144,13 @@ namespace winrt::NanaBox::implementation
         }
 
         {
+            NanaBox::NormalizeScsiTopology(this->m_Configuration);
             this->ScsiDevicePanel().Children().Clear();
             this->m_ScsiDeviceSettings.clear();
-            this->AddScsiDeviceButton().IsEnabled(true);
+            this->ScsiControllerPanel().Children().Clear();
+            this->m_ScsiControllerSettings.clear();
+            for (auto const& Controller : this->m_Configuration.ScsiControllers)
+                this->AddScsiController(Controller);
             for (auto const& Configuration :
                 this->m_Configuration.ScsiDevices)
             {
@@ -1809,6 +2350,8 @@ namespace winrt::NanaBox::implementation
             }
         }
 
+        this->m_PopulatingControls = false;
+        this->RebuildNavigation();
     }
 
     NanaBox::VirtualMachineConfiguration
@@ -1956,11 +2499,35 @@ namespace winrt::NanaBox::implementation
                 this->m_NetworkAdapterSettings)
             {
                 NanaBox::NetworkAdapterConfiguration Configuration;
+                Configuration.Name = winrt::to_string(Row.Name.Text());
                 Configuration.EndpointId = Row.EndpointId;
                 Configuration.Connected =
                     Row.Connected.IsChecked().Value();
                 Configuration.MacAddress =
                     winrt::to_string(Row.MacAddress.Text());
+                auto& Port = Configuration.PortSettings;
+                Port.AllowMacSpoofing = Row.AllowMacSpoofing.IsChecked().Value();
+                Port.AllowDhcpServer = Row.AllowDhcpServer.IsChecked().Value();
+                Port.RouterGuard = Row.RouterGuard.IsChecked().Value();
+                Port.VlanId = Row.VlanEnabled.IsChecked().Value() ? ::ReadSettingInteger<std::uint32_t>(Row.VlanId) : 0;
+                if (Row.VlanEnabled.IsChecked().Value() && (!Port.VlanId || Port.VlanId > 4094))
+                    ::InvalidSetting(::GetSettingsString(L"NetworkPortVlanIdLabel"));
+                if (Row.BandwidthEnabled.IsChecked().Value())
+                {
+                    Port.MinimumBandwidth = NanaBox::ParseNetworkBandwidth(Row.MinimumBandwidth.Text().c_str());
+                    Port.MaximumBandwidth = NanaBox::ParseNetworkBandwidth(Row.MaximumBandwidth.Text().c_str());
+                }
+                Port.PortMirroring = winrt::to_string(winrt::unbox_value<winrt::hstring>(Row.PortMirroring.Tag()));
+                Port.AllowTeaming = Row.AllowTeaming.IsChecked().Value();
+                Port.VmqEnabled = Row.VmqEnabled.IsChecked().Value();
+                Port.IpsecOffloadMaximumSecurityAssociation = Row.IpsecEnabled.IsChecked().Value()
+                    ? ::ReadSettingInteger<std::uint32_t>(Row.IpsecSaLimit) : 0;
+                if (Row.IpsecEnabled.IsChecked().Value() && !Port.IpsecOffloadMaximumSecurityAssociation)
+                    ::InvalidSetting(::GetSettingsString(L"NetworkPortIpsecSaLabel"));
+                NanaBox::ValidateNetworkPortSettings(Port);
+                Port.Configured = true;
+                NanaBox::NetworkPortConfiguration Defaults; Defaults.Configured = true;
+                Port.Configured = Row.PortConfigured || !NanaBox::SameNetworkPortSettings(Port, Defaults);
                 Configuration.NetworkId = winrt::to_string(Row.NetworkId.Text());
                 Configuration.FirewallCreatorId = winrt::to_string(Row.FirewallCreatorId.Text());
                 if (!Configuration.NetworkId.empty())
@@ -1999,6 +2566,9 @@ namespace winrt::NanaBox::implementation
         }
 
         {
+            Result.ScsiControllers.clear();
+            for (auto const& Row : this->m_ScsiControllerSettings)
+                Result.ScsiControllers.push_back({Row.Id, winrt::to_string(Row.Name.Text())});
             Result.ScsiDevices.clear();
             for (ScsiDeviceSettings const& Row : this->m_ScsiDeviceSettings)
             {
@@ -2006,6 +2576,8 @@ namespace winrt::NanaBox::implementation
                 Configuration.Type = static_cast<NanaBox::ScsiDeviceType>(
                     ::ReadSettingIndex(Row.Type) + 1);
                 Configuration.Path = winrt::to_string(Row.Path.Text());
+                Configuration.ControllerId = Row.ControllerId;
+                Configuration.Location = Row.Slot;
                 if (Configuration.Path.empty() &&
                     NanaBox::ScsiDeviceType::VirtualImage != Configuration.Type)
                 {
@@ -2018,6 +2590,7 @@ namespace winrt::NanaBox::implementation
                 }
                 Result.ScsiDevices.push_back(Configuration);
             }
+            NanaBox::NormalizeScsiTopology(Result);
         }
 
         {
@@ -2494,11 +3067,13 @@ namespace winrt::NanaBox::implementation
             ::PopulateRedirectionChoices(
                 this->DrivePanel(), Available, Selected);
             this->DriveRefreshError().Text(L"");
+            this->DriveRefreshError().Visibility(winrt::Visibility::Collapsed);
         }
         catch (...)
         {
             this->DriveRefreshError().Text(
                 ::GetSettingsString(L"EnumerationFailed"));
+            this->DriveRefreshError().Visibility(winrt::Visibility::Visible);
         }
     }
 
@@ -2555,11 +3130,13 @@ namespace winrt::NanaBox::implementation
             ::PopulateRedirectionChoices(
                 this->DevicePanel(), Available, Selected);
             this->DeviceRefreshError().Text(L"");
+            this->DeviceRefreshError().Visibility(winrt::Visibility::Collapsed);
         }
         catch (...)
         {
             this->DeviceRefreshError().Text(
                 ::GetSettingsString(L"EnumerationFailed"));
+            this->DeviceRefreshError().Visibility(winrt::Visibility::Visible);
         }
     }
 
@@ -2615,6 +3192,7 @@ namespace winrt::NanaBox::implementation
             winrt::to_hstring(PartitionId),
             false);
         Row.PartitionId.HorizontalAlignment(winrt::HorizontalAlignment::Left);
+        Row.PartitionId.Width(160);
 
         winrt::CheckBox Expert;
         Expert.Content(winrt::box_value(::GetSettingsString(L"GpuExpert")));
@@ -2658,6 +3236,8 @@ namespace winrt::NanaBox::implementation
                 Instance->GpuDevicePanel().Children().RemoveAt(Index);
                 auto& Settings = Instance->m_GpuDeviceSettings;
                 Settings.erase(Settings.begin() + Index);
+                Instance->m_SelectedNavigation = L"TabGpu";
+                Instance->RebuildNavigation();
             }
             catch (...)
             {
@@ -2675,6 +3255,13 @@ namespace winrt::NanaBox::implementation
             this->m_GpuDeviceSettings.pop_back();
             throw;
         }
+        Row.DeviceInterface.LostFocus([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) Page->RefreshNavigationLabels();
+        });
+        if (!this->m_PopulatingControls)
+            this->m_SelectedNavigation = L"DeviceGpu" + std::to_wstring(this->m_GpuDeviceSettings.size() - 1);
+        this->RebuildNavigation();
     }
 
 
@@ -2695,8 +3282,9 @@ namespace winrt::NanaBox::implementation
         this->GuestWindowsShareNote().Visibility(WindowsGuest ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
     }
 
-    void VirtualMachineSettingsPage::GuestToolsButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
+    winrt::fire_and_forget VirtualMachineSettingsPage::GuestToolsButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
     {
+        auto Lifetime = this->get_strong();
         try
         {
             auto Resource = winrt::to_string(winrt::unbox_value<winrt::hstring>(
@@ -2705,9 +3293,9 @@ namespace winrt::NanaBox::implementation
             {
                 if (this->m_GuestCancellation) this->m_GuestCancellation->store(true);
                 this->GuestCancelControl().IsEnabled(false);
-                return;
+                co_return;
             }
-            if (this->m_GuestToolsRunning) return;
+            if (this->m_GuestToolsRunning) co_return;
             if (Resource == "Plan9Shares" && static_cast<NanaBox::GuestType>(this->GuestTypeComboBox().SelectedIndex()) ==
                 NanaBox::GuestType::Windows) Resource = "VirtualSmbShares";
 
@@ -2720,7 +3308,7 @@ namespace winrt::NanaBox::implementation
                     ARRAYSIZE(Types), Types, nullptr, nullptr,
                     Resource == "BrowseDownload" ? DefaultName.c_str() : nullptr, &Raw);
                 auto Free = Mile::ScopeExitTaskHandler([&]() { ::CoTaskMemFree(Raw); });
-                if (Hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
+                if (Hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) co_return;
                 winrt::check_hresult(Hr);
                 if (Raw)
                 {
@@ -2729,7 +3317,7 @@ namespace winrt::NanaBox::implementation
                     if (Resource == "BrowseUpload" && this->GuestFileNameTextBox().Text().empty())
                         this->GuestFileNameTextBox().Text(winrt::hstring(Path.substr(Path.find_last_of(L"\\/") + 1)));
                 }
-                return;
+                co_return;
             }
 
             bool Transfer = Resource == "FileUpload" || Resource == "FileDownload";
@@ -2754,9 +3342,9 @@ namespace winrt::NanaBox::implementation
                 if (Resource == "Plan9Mount") Path = this->GuestPlan9PathTextBox().Text().c_str();
             }
             if ((Resource == "TimeSync" || (Transfer && Overwrite)) &&
-                ::MessageBoxW(this->m_WindowHandle,
+                (co_await ::ShowModernMessageBoxAsync(this->m_WindowHandle,
                     ::GetSettingsString(Resource == "TimeSync" ? L"GuestClockConfirm" : L"GuestOverwriteConfirm").c_str(),
-                    L"NanaBox", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+                    L"NanaBox", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2)) != IDYES) co_return;
 
             auto Cancellation = std::make_shared<std::atomic<bool>>(false);
             std::function<std::string(std::string const&)> Query;
@@ -2939,17 +3527,18 @@ namespace winrt::NanaBox::implementation
         }
     }
 
-    void VirtualMachineSettingsPage::DeleteNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    winrt::fire_and_forget VirtualMachineSettingsPage::DeleteNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
     {
-        if (this->m_NetworkManagementRunning) return;
+        auto Lifetime = this->get_strong();
+        if (this->m_NetworkManagementRunning) co_return;
         try
         {
             auto Item = this->HostNetworksComboBox().SelectedItem();
-            if (!Item) return;
+            if (!Item) co_return;
             auto Id = winrt::unbox_value<winrt::hstring>(
                 Item.as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>().Tag());
-            if (::MessageBoxW(this->m_WindowHandle, ::GetSettingsString(L"DeleteNetworkConfirm").c_str(),
-                L"NanaBox", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+            if ((co_await ::ShowModernMessageBoxAsync(this->m_WindowHandle, ::GetSettingsString(L"DeleteNetworkConfirm").c_str(),
+                L"NanaBox", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2)) != IDYES) co_return;
             this->RunNetworkManagementOperation(L"Delete", Id);
         }
         catch (...) { ::ShowSettingsError(this->m_WindowHandle); }
@@ -3029,9 +3618,10 @@ namespace winrt::NanaBox::implementation
         }
     }
 
-    void VirtualMachineSettingsPage::HostManagementButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
+    winrt::fire_and_forget VirtualMachineSettingsPage::HostManagementButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
     {
-        if (this->m_HostManagementRunning) return;
+        auto Lifetime = this->get_strong();
+        if (this->m_HostManagementRunning) co_return;
         using Json = nlohmann::json;
         using Item = winrt::Windows::UI::Xaml::Controls::ComboBoxItem;
         auto Selected = [](winrt::ComboBox const& Box) -> std::string
@@ -3039,27 +3629,62 @@ namespace winrt::NanaBox::implementation
             if (!Box.SelectedItem()) throw winrt::hresult_invalid_argument(L"Select an item first.");
             return winrt::to_string(winrt::unbox_value<winrt::hstring>(Box.SelectedItem().as<Item>().Tag()));
         };
-        auto Confirm = [&]()
+        auto Confirm = [this]() -> winrt::Windows::Foundation::IAsyncOperation<bool>
         {
-            return ::MessageBoxW(this->m_WindowHandle, ::GetSettingsString(L"HostManagementConfirm").c_str(),
-                L"NanaBox", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES;
+            co_return (co_await ::ShowModernMessageBoxAsync(this->m_WindowHandle, ::GetSettingsString(L"HostManagementConfirm").c_str(),
+                L"NanaBox", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2)) == IDYES;
         };
         try
         {
             auto Action = winrt::unbox_value<winrt::hstring>(
                 Sender.as<winrt::Windows::UI::Xaml::Controls::Button>().Tag());
             Json Data = Json::object();
-            if (Action == L"SwitchCreate")
+            if (Action == L"HostNicBeginCreate")
+            {
+                auto Wanted = L"HostNicAdd_" + std::wstring(winrt::to_hstring(this->m_SelectedHostSwitchId).c_str());
+                for (auto const& Entry : this->m_NavigationEntries)
+                    if (Entry.Id == Wanted) { this->SettingsNavigation().SelectedNodes().Clear(); this->SettingsNavigation().SelectedNodes().Append(Entry.Node); this->SelectNavigation(Entry.Node); co_return; }
+                co_return;
+            }
+            if (Action == L"HostNicList") {}
+            else if (Action == L"HostSwitchRename")
+                Data = {{"Id", this->m_SelectedHostSwitchId.empty() ? Selected(this->ManagedSwitchesComboBox()) : this->m_SelectedHostSwitchId}, {"Name", winrt::to_string(this->ManagedSwitchNameTextBox().Text())}};
+            else if (std::wstring_view(Action.c_str()).starts_with(L"HostNic"))
+            {
+                if (Action != L"HostNicCreate") Data["Id"] = this->m_SelectedHostNicId.empty() ? Selected(this->HostNicsComboBox()) : this->m_SelectedHostNicId;
+                if (Action == L"HostNicCreate" || Action == L"HostNicRename")
+                    Data["Name"] = winrt::to_string(this->HostNicNameTextBox().Text());
+                if (Action == L"HostNicCreate")
+                    Data["SwitchId"] = this->m_SelectedHostSwitchId.empty() ? Selected(this->HostNicSwitchComboBox()) : this->m_SelectedHostSwitchId;
+                if (Action == L"HostNicVlan")
+                    {
+                    auto Text = winrt::to_string(this->HostNicVlanTextBox().Text());
+                    if (Text.empty() || Text.find_first_not_of("0123456789") != std::string::npos)
+                        throw winrt::hresult_invalid_argument(::GetSettingsString(L"HostNicVlanError"));
+                    auto Value = std::stoul(Text);
+                    if (Value > 4094) throw winrt::hresult_invalid_argument(::GetSettingsString(L"HostNicVlanError"));
+                    Data["Vlan"] = Value;
+                }
+                if (Action != L"HostNicCreate" && Action != L"HostNicRename" && !(co_await Confirm())) co_return;
+            }
+            else if (Action == L"SwitchCreate" || Action == L"HostSwitchUplinks")
             {
                 auto Type = Selected(this->ManagedSwitchTypeComboBox());
-                if (Type == "External" && !Confirm()) return;
-                Data = {{"Name", winrt::to_string(this->ManagedSwitchNameTextBox().Text())},
-                    {"Type", Type}, {"Adapter", Type == "External" ? Selected(this->PhysicalAdaptersComboBox()) : ""}};
+                if (Type == "External" && !(co_await Confirm())) co_return;
+                Data = {{"Name", winrt::to_string(this->ManagedSwitchNameTextBox().Text())}, {"Type", Type}, {"Adapters", Json::array()},
+                    {"Adapter", this->PhysicalAdaptersComboBox().SelectedItem() ? Selected(this->PhysicalAdaptersComboBox()) : ""}};
+                if (Type == "External")
+                {
+                    for (auto const& Member : this->PhysicalAdaptersListView().SelectedItems())
+                        Data["Adapters"].push_back(winrt::to_string(winrt::unbox_value<winrt::hstring>(Member.as<winrt::Windows::UI::Xaml::Controls::ListViewItem>().Tag())));
+                    if (Data["Adapters"].empty()) throw winrt::hresult_invalid_argument(::GetSettingsString(L"HostSwitchSelectUplinkError"));
+                }
+                if (Action == L"HostSwitchUplinks") Data["Id"] = this->m_SelectedHostSwitchId;
             }
             else if (Action == L"SwitchDelete")
             {
-                Data["Id"] = Selected(this->ManagedSwitchesComboBox());
-                if (!Confirm()) return;
+                Data["Id"] = this->m_SelectedHostSwitchId.empty() ? Selected(this->ManagedSwitchesComboBox()) : this->m_SelectedHostSwitchId;
+                if (!(co_await Confirm())) co_return;
             }
             else if (Action == L"CreatorRegister")
                 Data["Name"] = winrt::to_string(this->FirewallCreatorNameTextBox().Text());
@@ -3069,11 +3694,11 @@ namespace winrt::NanaBox::implementation
             {
                 if (this->m_MainWindow) throw winrt::hresult_invalid_argument(L"Stop the VM before changing mirrored firewall settings.");
                 this->MirroredFirewallCreatorTextBox().Text(winrt::to_hstring(Selected(this->FirewallCreatorsComboBox())));
-                return;
+                co_return;
             }
             else if (Action == L"FirewallConfigure")
             {
-                if (!Confirm()) return;
+                if (!(co_await Confirm())) co_return;
                 Data = {{"Id", Selected(this->FirewallCreatorsComboBox())},
                     {"Inbound", Selected(this->FirewallInboundComboBox())}, {"Outbound", Selected(this->FirewallOutboundComboBox())},
                     {"Loopback", this->FirewallLoopbackCheckBox().IsChecked().Value()},
@@ -3089,7 +3714,7 @@ namespace winrt::NanaBox::implementation
             else if (Action == L"RuleEnable" || Action == L"RuleDisable" || Action == L"RuleDelete")
             {
                 Data = {{"Id", Selected(this->FirewallCreatorsComboBox())}, {"Rule", Selected(this->FirewallRulesComboBox())}};
-                if (Action == L"RuleDelete" && !Confirm()) return;
+                if (Action == L"RuleDelete" && !(co_await Confirm())) co_return;
             }
             else if (Action != L"SwitchList" && Action != L"AdapterList" && Action != L"CreatorList")
                 throw winrt::hresult_invalid_argument();
@@ -3100,6 +3725,177 @@ namespace winrt::NanaBox::implementation
         catch (...) { this->m_HostManagementRunning = false; ::ShowSettingsError(this->m_WindowHandle); }
     }
 
+
+    void VirtualMachineSettingsPage::UpdateHostSwitchForm()
+    {
+        if (this->m_UpdatingHostSwitchForm) return;
+        this->m_UpdatingHostSwitchForm = true;
+        auto Reset = Mile::ScopeExitTaskHandler([&]() { this->m_UpdatingHostSwitchForm = false; });
+        auto Visible = [](bool Value) { return Value ? winrt::Visibility::Visible : winrt::Visibility::Collapsed; };
+        bool Existing = !this->m_SelectedHostSwitchId.empty();
+        bool Team = false, Managed = false;
+        nlohmann::json Uplinks = nlohmann::json::array();
+        if (Existing)
+            for (auto const& Switch : nlohmann::json::parse(this->m_HostSwitchInventory))
+                if (Switch.at("Id") == this->m_SelectedHostSwitchId)
+                {
+                    auto Type = Switch.value("Type", std::string());
+                    this->ManagedSwitchTypeComboBox().SelectedIndex(Type == "External" ? 2 : Type == "Private" ? 1 : 0);
+                    Team = Switch.value("EmbeddedTeaming", false);
+                    Managed = Switch.at("Name").get<std::string>().starts_with("NanaBox.Managed.");
+                    Uplinks = Switch.value("UplinkIds", nlohmann::json::array());
+                    break;
+                }
+        bool External = this->ManagedSwitchTypeComboBox().SelectedIndex() == 2;
+        this->ManagedSwitchTypeComboBox().IsEnabled(!Existing);
+        this->HostSwitchRename().Visibility(Visible(Existing));
+        this->SettingsLabel122().Visibility(Visible(!Existing));
+        this->HostSwitchHostGroup().Visibility(Visible(Existing && this->ManagedSwitchTypeComboBox().SelectedIndex() != 1));
+        this->HostSwitchRemoveGroup().Visibility(Visible(Existing));
+        this->SettingsLabel117().IsEnabled(Managed);
+        this->HostSwitchUplinkPanel().Visibility(Visible(External));
+        this->PhysicalAdaptersListView().IsEnabled(!Existing || Team);
+        this->HostSwitchUplinksApply().Visibility(Visible(Existing && External && Team));
+        this->HostSwitchUplinkStatus().Text(Existing && External && !Team
+            ? ::GetSettingsString(L"HostSwitchSingleUplinkNote") : winrt::hstring());
+        if (Existing)
+        {
+            auto Selected = this->PhysicalAdaptersListView().SelectedItems();
+            Selected.Clear();
+            for (auto const& Item : this->PhysicalAdaptersListView().Items())
+            {
+                auto Id = winrt::to_string(winrt::unbox_value<winrt::hstring>(Item.as<winrt::Windows::UI::Xaml::Controls::ListViewItem>().Tag()));
+                if (std::find(Uplinks.begin(), Uplinks.end(), Id) != Uplinks.end()) Selected.Append(Item);
+            }
+        }
+    }
+
+    void VirtualMachineSettingsPage::SelectHostNetworkContext(std::wstring const& Id, bool Changed)
+    {
+        using Item = winrt::Windows::UI::Xaml::Controls::ComboBoxItem;
+        auto Select = [](winrt::ComboBox const& Box, std::string const& Value)
+        {
+            for (uint32_t Index = 0; Index < Box.Items().Size(); ++Index)
+                if (winrt::to_string(winrt::unbox_value<winrt::hstring>(Box.Items().GetAt(Index).as<Item>().Tag())) == Value)
+                { Box.SelectedIndex(Index); return; }
+        };
+        if (Id.starts_with(L"HostSwitch_"))
+        {
+            this->m_SelectedHostNicId.clear();
+            this->m_SelectedHostSwitchId = winrt::to_string(winrt::hstring(Id.substr(11)));
+            Select(this->ManagedSwitchesComboBox(), this->m_SelectedHostSwitchId);
+            for (auto const& Switch : nlohmann::json::parse(this->m_HostSwitchInventory))
+                if (Switch.at("Id") == this->m_SelectedHostSwitchId)
+                {
+                    auto Name = Switch.at("Name").get<std::string>();
+                    if (Name.starts_with("NanaBox.Managed.")) Name.erase(0, 16);
+                    this->ManagedSwitchNameTextBox().Text(winrt::to_hstring(Name));
+                    this->HostSwitchRename().IsEnabled(Name != "Default Switch");
+                    break;
+                }
+            this->UpdateHostSwitchForm();
+        }
+        else if (Id == L"HostSwitchCreate")
+        {
+            this->m_SelectedHostSwitchId.clear(); this->m_SelectedHostNicId.clear();
+            if (Changed) { this->ManagedSwitchNameTextBox().Text(L""); this->PhysicalAdaptersListView().SelectedItems().Clear(); }
+            this->UpdateHostSwitchForm();
+        }
+        else if (Id.starts_with(L"HostNic_"))
+        {
+            this->m_SelectedHostNicId = winrt::to_string(winrt::hstring(Id.substr(8)));
+            Select(this->HostNicsComboBox(), this->m_SelectedHostNicId);
+            this->UpdateHostNicSelection();
+        }
+        else if (Id.starts_with(L"HostNicAdd_"))
+        {
+            this->m_SelectedHostSwitchId = winrt::to_string(winrt::hstring(Id.substr(11)));
+            this->m_SelectedHostNicId.clear();
+            this->HostNicsComboBox().SelectedIndex(-1);
+            Select(this->HostNicSwitchComboBox(), this->m_SelectedHostSwitchId);
+            if (Changed) this->HostNicNameTextBox().Text(L"");
+            this->UpdateHostNicSelection();
+        }
+        else if (Id == L"TabHostNics")
+        {
+            this->m_SelectedHostSwitchId.clear();
+            this->UpdateHostNicSelection();
+        }
+    }
+
+    void VirtualMachineSettingsPage::UpdateHostNicActions()
+    {
+        bool Existing = static_cast<bool>(this->HostNicsComboBox().SelectedItem());
+        auto Name = this->HostNicNameTextBox().Text();
+        bool Named = std::any_of(Name.begin(), Name.end(), [](wchar_t Character) { return !::iswspace(Character); });
+        bool Ready = !this->m_HostManagementRunning;
+        this->HostNicCreate().IsEnabled(Ready && Named && static_cast<bool>(this->HostNicSwitchComboBox().SelectedItem()));
+        this->HostNicRename().IsEnabled(Ready && Existing && Named);
+        this->HostNicEnabledToggle().IsEnabled(Ready && Existing);
+        this->HostNicDelete().IsEnabled(Ready && Existing);
+        auto Vlan = winrt::to_string(this->HostNicVlanTextBox().Text());
+        bool Valid = !Vlan.empty() && Vlan.find_first_not_of("0123456789") == std::string::npos;
+        if (Valid) try { Valid = std::stoul(Vlan) <= 4094; } catch (...) { Valid = false; }
+        this->HostNicVlan().IsEnabled(Ready && Existing && Valid);
+    }
+
+    void VirtualMachineSettingsPage::UpdateHostNicSelection()
+    {
+        using Item = winrt::Windows::UI::Xaml::Controls::ComboBoxItem;
+        auto Selected = this->HostNicsComboBox().SelectedItem().try_as<Item>();
+        auto Visible = [](bool Value) { return Value ? winrt::Visibility::Visible : winrt::Visibility::Collapsed; };
+        bool Existing = static_cast<bool>(Selected);
+        this->HostNicSelectorPanel().Visibility(Visible(this->m_SelectedNavigation == L"TabHostNics"));
+        this->HostNicRename().Visibility(Visible(Existing));
+        this->HostNicCreate().Visibility(Visible(!Existing));
+        this->HostNicEnabledPanel().Visibility(Visible(Existing));
+        this->HostNicVlanGroup().Visibility(Visible(Existing));
+        this->HostNicRemoveGroup().Visibility(Visible(Existing));
+        this->HostNicSwitchComboBox().IsEnabled(!Existing && this->m_SelectedHostSwitchId.empty());
+
+        if (!Selected)
+        {
+            this->HostNicSelectedDetails().Text(::GetSettingsString(L"HostNicCreateNote"));
+            this->UpdateHostNicActions();
+            return;
+        }
+        try
+        {
+            auto Id = winrt::to_string(winrt::unbox_value<winrt::hstring>(Selected.Tag()));
+            this->m_SelectedHostNicId = Id;
+            for (auto const& Nic : nlohmann::json::parse(this->m_HostNicInventory))
+            {
+                if (Nic.at("Id") != Id) continue;
+                this->HostNicNameTextBox().Text(winrt::to_hstring(Nic.at("Name").get<std::string>()));
+                this->m_SelectedHostSwitchId = Nic.value("SwitchId", std::string());
+                this->m_UpdatingHostNicControls = true;
+                this->HostNicEnabledToggle().IsOn(Nic.value("AdminStatus", Nic.value("Status", std::string())) != "Disabled" && Nic.value("AdminStatus", "Up") != "Down");
+                this->m_UpdatingHostNicControls = false;
+                this->HostNicVlanTextBox().Text(winrt::to_hstring(Nic.value("AccessVlanId", 0)));
+                std::wstring Text;
+                for (auto const& Field : {std::pair{"Switch", L"HostNicDetailSwitch"},
+                    {"InterfaceAlias", L"HostNicDetailInterface"}, {"MacAddress", L"HostNicDetailMac"},
+                    {"Status", L"HostNicDetailStatus"}})
+                {
+                    auto Value = Nic.value(Field.first, std::string());
+                    if (!Value.empty()) Text += std::wstring(::GetSettingsString(Field.second).c_str()) + L": " + winrt::to_hstring(Value).c_str() + L"\n";
+                }
+                if (Nic.contains("Addresses"))
+                    for (auto const& Address : Nic.at("Addresses"))
+                        Text += std::wstring(winrt::to_hstring(Address.get<std::string>()).c_str()) + L"  ";
+                this->HostNicSelectedDetails().Text(winrt::hstring(Text));
+                auto SwitchId = Nic.value("SwitchId", std::string());
+                auto Choices = this->HostNicSwitchComboBox().Items();
+                for (uint32_t Index = 0; Index < Choices.Size(); ++Index)
+                    if (winrt::to_string(winrt::unbox_value<winrt::hstring>(Choices.GetAt(Index).as<Item>().Tag())) == SwitchId)
+                        this->HostNicSwitchComboBox().SelectedIndex(Index);
+                break;
+            }
+        }
+        catch (...) { this->HostNicSelectedDetails().Text(Mile::WinRT::ToHResultError().message()); }
+        this->UpdateHostNicActions();
+    }
+
     winrt::fire_and_forget VirtualMachineSettingsPage::RunHostManagementOperation(
         winrt::hstring Action, std::string Arguments)
     {
@@ -3107,7 +3903,8 @@ namespace winrt::NanaBox::implementation
         winrt::apartment_context Foreground;
         using Json = nlohmann::json;
         using Item = winrt::Windows::UI::Xaml::Controls::ComboBoxItem;
-        Json Result, List, Details;
+        this->SectionHostManagement().IsEnabled(false);
+        Json Result, List, Details, NetworkInventory;
         std::wstring ErrorText;
         try
         {
@@ -3118,7 +3915,11 @@ namespace winrt::NanaBox::implementation
             };
             auto Data = Json::parse(Arguments);
             Result = Run(Action, Data);
-            if (Action == L"SwitchCreate" || Action == L"SwitchDelete")
+            if (std::wstring_view(Action.c_str()).starts_with(L"HostNic")) NetworkInventory = Result;
+            else if (std::wstring_view(Action.c_str()).starts_with(L"Switch") ||
+                Action == L"HostSwitchRename" || Action == L"HostSwitchUplinks")
+                NetworkInventory = Run(L"HostNicList", Json::object());
+            if (Action == L"SwitchCreate" || Action == L"SwitchDelete" || Action == L"HostSwitchRename")
                 List = Run(L"SwitchList", Json::object());
             else if (Action == L"CreatorRegister")
                 List = Run(L"CreatorList", Json::object());
@@ -3132,6 +3933,8 @@ namespace winrt::NanaBox::implementation
         {
             co_await Foreground;
             this->m_HostManagementRunning = false;
+            this->SectionHostManagement().IsEnabled(true);
+            this->UpdateHostNicActions();
             if (!ErrorText.empty())
             {
                 this->SetOperationResult(L"HostManagementResult", winrt::to_hstring(Json{{"Success", false}, {"Operation", winrt::to_string(Action)},
@@ -3150,7 +3953,8 @@ namespace winrt::NanaBox::implementation
                     auto Id = Entry.at(Key).get<std::string>();
                     Value.Tag(winrt::box_value(winrt::to_hstring(Id)));
                     auto Name = Entry.value("Name", Id);
-                    Value.Content(winrt::box_value(winrt::to_hstring(Name + (Name == Id ? "" : " (" + Id + ")"))));
+                    Value.Content(winrt::box_value(winrt::to_hstring(Name)));
+                    winrt::Windows::UI::Xaml::Controls::ToolTipService::SetToolTip(Value, winrt::box_value(winrt::to_hstring(Id)));
                     if (Id == Preferred) Selection = static_cast<int>(Box.Items().Size());
                     winrt::AutomationProperties::SetAutomationId(Value, winrt::hstring(
                         std::wstring(winrt::AutomationProperties::GetAutomationId(Box).c_str()) + L"_" + winrt::to_hstring(Id).c_str()));
@@ -3159,15 +3963,60 @@ namespace winrt::NanaBox::implementation
                 if (Selection >= 0) Box.SelectedIndex(Selection);
                 else if (Box.Items().Size()) Box.SelectedIndex(0);
             };
-            if (Action == L"SwitchList" || Action == L"SwitchCreate" || Action == L"SwitchDelete")
+            if (Action == L"SwitchList" || Action == L"SwitchCreate" || Action == L"SwitchDelete" || Action == L"HostSwitchRename")
                 Fill(this->ManagedSwitchesComboBox(), List.is_null() ? Result : List, "Id", "");
+            else if (std::wstring_view(Action.c_str()).starts_with(L"HostNic"))
+            {
+                this->m_HostNicInventory = Result.at("Items").dump();
+                auto HostSwitches = Json::array();
+                for (auto const& Switch : Result.at("Switches"))
+                    if (Switch.value("Type", std::string()) != "Private") HostSwitches.push_back(Switch);
+                Fill(this->HostNicSwitchComboBox(), HostSwitches, "Id", "");
+                Fill(this->HostNicsComboBox(), Result.at("Items"), "Id", "");
+                this->UpdateHostNicSelection();
+            }
             else if (Action == L"AdapterList")
+            {
                 Fill(this->PhysicalAdaptersComboBox(), Result, "Name", "");
+                this->m_PhysicalAdapterInventory = Result.dump();
+                this->PhysicalAdaptersListView().Items().Clear();
+                for (auto const& Adapter : Result)
+                {
+                    winrt::Windows::UI::Xaml::Controls::ListViewItem Row;
+                    auto Name = Adapter.at("Name").get<std::string>();
+                    auto Id = Adapter.value("Id", Name);
+                    Row.Content(winrt::box_value(winrt::to_hstring(Name) + L" — " + winrt::to_hstring(Adapter.value("Description", std::string()))));
+                    Row.Tag(winrt::box_value(winrt::to_hstring(Id)));
+                    winrt::AutomationProperties::SetAutomationId(Row, winrt::to_hstring("PhysicalAdapter_" + Id));
+                    this->PhysicalAdaptersListView().Items().Append(Row);
+                }
+                this->UpdateHostSwitchForm();
+            }
             else if (Action == L"CreatorList" || Action == L"CreatorRegister")
             {
                 Fill(this->FirewallCreatorsComboBox(), List.is_null() ? Result : List, "Id",
                     Action == L"CreatorRegister" ? Result.at("Id").get<std::string>() : "");
                 this->FirewallRulesComboBox().Items().Clear();
+            }
+            if (NetworkInventory.is_object() && NetworkInventory.contains("Switches") && NetworkInventory.contains("Items"))
+            {
+                this->m_HostSwitchInventory = NetworkInventory.at("Switches").dump();
+                this->m_HostNicInventory = NetworkInventory.at("Items").dump();
+                Fill(this->ManagedSwitchesComboBox(), NetworkInventory.at("Switches"), "Id", this->m_SelectedHostSwitchId);
+                auto HostSwitches = Json::array();
+                for (auto const& Switch : NetworkInventory.at("Switches"))
+                    if (Switch.value("Type", std::string()) != "Private") HostSwitches.push_back(Switch);
+                Fill(this->HostNicSwitchComboBox(), HostSwitches, "Id", this->m_SelectedHostSwitchId);
+                Fill(this->HostNicsComboBox(), NetworkInventory.at("Items"), "Id", this->m_SelectedHostNicId);
+                if (Action == L"SwitchCreate")
+                    for (auto const& Switch : NetworkInventory.at("Switches"))
+                        if (Switch.at("Name") == Result.value("Name", std::string())) this->m_SelectedNavigation = L"HostSwitch_" + std::wstring(winrt::to_hstring(Switch.at("Id").get<std::string>()).c_str());
+                if (Action == L"HostNicCreate")
+                    for (auto const& Nic : NetworkInventory.at("Items"))
+                        if (Nic.at("Name") == Json::parse(Arguments).value("Name", std::string())) this->m_SelectedNavigation = L"HostNic_" + std::wstring(winrt::to_hstring(Nic.at("Id").get<std::string>()).c_str());
+                if (Action == L"HostNicDelete") this->m_SelectedNavigation = L"HostSwitch_" + std::wstring(winrt::to_hstring(this->m_SelectedHostSwitchId).c_str());
+                if (Action == L"SwitchDelete") this->m_SelectedNavigation = L"TabHostSwitches";
+                this->RebuildNavigation();
             }
             if (Action == L"FirewallInspect") Details = Result;
             if (!Details.is_null())
@@ -3193,7 +4042,11 @@ namespace winrt::NanaBox::implementation
     void VirtualMachineSettingsPage::HcnKindChanged(winrt::IInspectable const&,
         winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&)
     {
-        if (auto Box = this->HcnResourceComboBox()) Box.Items().Clear();
+        if (auto Box = this->HcnResourceComboBox())
+        {
+            Box.Items().Clear();
+            Box.PlaceholderText(::GetSettingsString(L"HcnResourcesNotLoaded"));
+        }
         if (auto Button = this->HcnModifyButton())
         {
             auto Selected = this->HcnKindComboBox().SelectedItem().try_as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
@@ -3201,9 +4054,10 @@ namespace winrt::NanaBox::implementation
         }
     }
 
-    void VirtualMachineSettingsPage::HcnResourceButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
+    winrt::fire_and_forget VirtualMachineSettingsPage::HcnResourceButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
     {
-        if (this->m_HcnResourceRunning) return;
+        auto Lifetime = this->get_strong();
+        if (this->m_HcnResourceRunning) co_return;
         using Json = nlohmann::json;
         using Item = winrt::Windows::UI::Xaml::Controls::ComboBoxItem;
         auto Selected = [](winrt::ComboBox const& Box)
@@ -3311,8 +4165,8 @@ namespace winrt::NanaBox::implementation
                 }
             }
             if ((Action == L"HcnModify" || Action == L"HcnDelete") &&
-                ::MessageBoxW(this->m_WindowHandle, ::GetSettingsString(L"HostManagementConfirm").c_str(),
-                    L"NanaBox", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+                (co_await ::ShowModernMessageBoxAsync(this->m_WindowHandle, ::GetSettingsString(L"HostManagementConfirm").c_str(),
+                    L"NanaBox", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2)) != IDYES) co_return;
             this->m_HcnResourceRunning = true;
             this->HcnKindComboBox().IsEnabled(false);
             this->SetOperationResult(L"HcnResultTextBox", ::GetSettingsString(L"DiskOperationRunning"));
@@ -3415,6 +4269,8 @@ namespace winrt::NanaBox::implementation
                     }
                     if (Selection >= 0) Box.SelectedIndex(Selection);
                     else if (Box.Items().Size()) Box.SelectedIndex(0);
+                    Box.PlaceholderText(Box.Items().Size() ? winrt::hstring()
+                        : ::GetSettingsString(L"HcnResourcesEmpty"));
                 }
             }
             Result["Operation"] = winrt::to_string(Action);
@@ -3432,9 +4288,10 @@ namespace winrt::NanaBox::implementation
         if (auto Box = this->VmmsGpuSourceComboBox()) Box.Items().Clear();
     }
 
-    void VirtualMachineSettingsPage::VmmsButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
+    winrt::fire_and_forget VirtualMachineSettingsPage::VmmsButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
     {
-        if (this->m_VmmsRunning) return;
+        auto Lifetime = this->get_strong();
+        if (this->m_VmmsRunning) co_return;
         using Json = nlohmann::json;
         using Item = winrt::Windows::UI::Xaml::Controls::ComboBoxItem;
         auto Selected = [](winrt::ComboBox const& Box) -> std::string
@@ -3623,12 +4480,18 @@ namespace winrt::NanaBox::implementation
                     }
                     else if (Action == L"VmmsDiskDetach" || Action == L"VmmsDiskQoS" ||
                         Action == L"VmmsDvdMount" || Action == L"VmmsDvdRemove" ||
-                        Action == L"VmmsNicRemove" || Action == L"VmmsNicConnect" ||
+                        Action == L"VmmsNicRemove" || Action == L"VmmsNicRename" || Action == L"VmmsNicConnect" ||
                         Action == L"VmmsNicDisconnect" || Action == L"VmmsNicMac" ||
                         Action == L"VmmsNicVlan" || Action == L"VmmsNicGuard" || Action == L"VmmsIntegration")
                     {
                         Data["DeviceId"] = Selected(this->VmmsDevicesComboBox());
-                        if (Action == L"VmmsDiskQoS")
+                        if (Action == L"VmmsNicRename")
+                        {
+                            auto Name = this->VmmsDeviceNameTextBox().Text();
+                            if (Name.empty()) throw winrt::hresult_invalid_argument(::GetSettingsString(L"NetworkAdapterNameLabel"));
+                            Data["Name"] = winrt::to_string(Name);
+                        }
+                        else if (Action == L"VmmsDiskQoS")
                         {
                             Data["MinimumIOPS"] = Number(this->VmmsDiskMinIopsTextBox(), 0, UINT64_MAX);
                             Data["MaximumIOPS"] = Number(this->VmmsDiskMaxIopsTextBox(), 0, UINT64_MAX);
@@ -3659,8 +4522,8 @@ namespace winrt::NanaBox::implementation
                     }
                 }
                 Confirmation += L"\n\n" + std::wstring(::GetSettingsString(L"HostManagementConfirm").c_str());
-                if (::MessageBoxW(this->m_WindowHandle, Confirmation.c_str(), L"NanaBox",
-                    MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+                if ((co_await ::ShowModernMessageBoxAsync(this->m_WindowHandle, Confirmation.c_str(), L"NanaBox",
+                    MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2)) != IDYES) co_return;
             }
             else if (Action == L"VmmsInspect") Data["Id"] = Selected(this->VmmsMachinesComboBox());
             else if (Action == L"HcsServiceProperties" || Action == L"HcsSystemProperties")
@@ -3946,6 +4809,10 @@ namespace winrt::NanaBox::implementation
         Row.Container.Spacing(4);
         Row.Container.Margin(winrt::ThicknessHelper::FromLengths(
             8, 0, 0, 8));
+        Row.Name = ::AddSettingTextBox(Row.Container, L"NetworkAdapterNameLabel",
+            L"NetworkAdapterNameHelp", winrt::to_hstring(Configuration.Name), false);
+        Row.Name.MaxLength(128);
+        Row.Name.PlaceholderText(::GetSettingsString(L"NetworkAdapterDefaultName"));
         Row.Connected = ::AddSettingCheckBox(
             Row.Container,
             L"NetworkAdapterConnectedLabel",
@@ -3971,6 +4838,60 @@ namespace winrt::NanaBox::implementation
             Row.NetworkPicker = ::MakeHostPicker(Row.Container, Row.NetworkId, L"HostNetworkLabel", L"HostNetworkHelp");
             ::FillNetworkPicker(Row.NetworkPicker, this->m_HostNetworks, true, Row.NetworkId.Text());
         }
+        auto const& Port = Configuration.PortSettings;
+        Row.PortConfigured = Port.Configured;
+        auto Heading = [&](wchar_t const* Key)
+        {
+            winrt::TextBlock Title;
+            Title.Text(::GetSettingsString(Key)); Title.FontSize(16); Title.FontWeight({600});
+            Title.Margin(winrt::ThicknessHelper::FromLengths(0, 16, 0, 4));
+            Row.Container.Children().Append(Title);
+        };
+        Heading(L"NetworkPortSecurityTitle");
+        Row.AllowMacSpoofing = ::AddSettingCheckBox(Row.Container, L"NetworkPortMacSpoofLabel", L"NetworkPortMacSpoofHelp", Port.AllowMacSpoofing, false);
+        Row.AllowDhcpServer = ::AddSettingCheckBox(Row.Container, L"NetworkPortDhcpServerLabel", L"NetworkPortDhcpServerHelp", Port.AllowDhcpServer, false);
+        Row.RouterGuard = ::AddSettingCheckBox(Row.Container, L"NetworkPortRouterGuardLabel", L"NetworkPortRouterGuardHelp", Port.RouterGuard, false);
+        Heading(L"NetworkPortVlanTitle");
+        Row.VlanEnabled = ::AddSettingCheckBox(Row.Container, L"NetworkPortVlanEnabledLabel", L"NetworkPortVlanHelp", Port.VlanId != 0, false);
+        Row.VlanId = ::AddSettingTextBox(Row.Container, L"NetworkPortVlanIdLabel", L"NetworkPortVlanHelp", winrt::to_hstring(Port.VlanId ? Port.VlanId : 1), false);
+        ::BindEnabled(Row.VlanEnabled, Row.VlanId);
+        Heading(L"NetworkPortBandwidthTitle");
+        Row.BandwidthEnabled = ::AddSettingCheckBox(Row.Container, L"NetworkPortBandwidthEnabledLabel", L"NetworkPortBandwidthHelp", Port.MinimumBandwidth || Port.MaximumBandwidth, false);
+        Row.MinimumBandwidth = ::AddSettingTextBox(Row.Container, L"NetworkPortMinimumBandwidthLabel", L"NetworkPortBandwidthHelp", winrt::hstring(NanaBox::NetworkBandwidthText(Port.MinimumBandwidth)), false);
+        Row.MaximumBandwidth = ::AddSettingTextBox(Row.Container, L"NetworkPortMaximumBandwidthLabel", L"NetworkPortBandwidthHelp", winrt::hstring(NanaBox::NetworkBandwidthText(Port.MaximumBandwidth)), false);
+        ::BindEnabled(Row.BandwidthEnabled, Row.MinimumBandwidth);
+        ::BindEnabled(Row.BandwidthEnabled, Row.MaximumBandwidth);
+        Heading(L"NetworkPortAdvancedTitle");
+        Row.PortMirroring = winrt::Windows::UI::Xaml::Controls::Button();
+        Row.PortMirroring.HorizontalAlignment(winrt::HorizontalAlignment::Stretch);
+        Row.PortMirroring.HorizontalContentAlignment(winrt::HorizontalAlignment::Left);
+        Row.PortMirroring.Tag(winrt::box_value(winrt::to_hstring(Port.PortMirroring)));
+        winrt::Windows::UI::Xaml::Controls::MenuFlyout Modes;
+        for (auto const& [Value, Label] : {std::pair{L"None", L"NetworkPortMirrorNone"},
+            {L"Source", L"NetworkPortMirrorSource"}, {L"Destination", L"NetworkPortMirrorDestination"}})
+        {
+            winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem Item;
+            Item.Text(::GetSettingsString(Label)); Item.Tag(winrt::box_value(winrt::hstring(Value)));
+            Item.IsChecked(Port.PortMirroring == winrt::to_string(Value));
+            if (Item.IsChecked()) Row.PortMirroring.Content(winrt::box_value(Item.Text()));
+            Item.Click([WeakButton = winrt::make_weak(Row.PortMirroring), WeakMenu = winrt::make_weak(Modes), Mode = winrt::hstring(Value), Text = Item.Text()](auto const&, auto const&)
+            {
+                if (auto Button = WeakButton.get()) { Button.Tag(winrt::box_value(Mode)); Button.Content(winrt::box_value(Text)); }
+                if (auto Menu = WeakMenu.get()) for (auto const& Entry : Menu.Items())
+                    if (auto Toggle = Entry.try_as<winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem>())
+                        Toggle.IsChecked(winrt::unbox_value<winrt::hstring>(Toggle.Tag()) == Mode);
+            });
+            Modes.Items().Append(Item);
+        }
+        Row.PortMirroring.Flyout(Modes);
+        ::AddSettingRow(Row.Container, Row.PortMirroring, L"NetworkPortMirroringLabel", L"NetworkPortMirroringHelp", true);
+        Row.AllowTeaming = ::AddSettingCheckBox(Row.Container, L"NetworkPortTeamingLabel", L"NetworkPortTeamingHelp", Port.AllowTeaming, false);
+        Heading(L"NetworkPortOffloadTitle");
+        Row.VmqEnabled = ::AddSettingCheckBox(Row.Container, L"NetworkPortVmqLabel", L"NetworkPortOffloadHelp", Port.VmqEnabled, false);
+        Row.IpsecEnabled = ::AddSettingCheckBox(Row.Container, L"NetworkPortIpsecLabel", L"NetworkPortOffloadHelp", Port.IpsecOffloadMaximumSecurityAssociation != 0, false);
+        Row.IpsecSaLimit = ::AddSettingTextBox(Row.Container, L"NetworkPortIpsecSaLabel", L"NetworkPortIpsecSaHelp",
+            winrt::to_hstring(Port.IpsecOffloadMaximumSecurityAssociation ? Port.IpsecOffloadMaximumSecurityAssociation : 512), false);
+        ::BindEnabled(Row.IpsecEnabled, Row.IpsecSaLimit);
         Row.SuggestedSwitchId = ::AddSettingTextBox(
             Advanced,
             L"NetworkAdapterSuggestedSwitchIdLabel",
@@ -4032,6 +4953,8 @@ namespace winrt::NanaBox::implementation
                 Instance->NetworkAdapterPanel().Children().RemoveAt(Index);
                 auto& Settings = Instance->m_NetworkAdapterSettings;
                 Settings.erase(Settings.begin() + Index);
+                Instance->m_SelectedNavigation = L"TabNetwork";
+                Instance->RebuildNavigation();
             }
             catch (...)
             {
@@ -4049,6 +4972,17 @@ namespace winrt::NanaBox::implementation
             this->m_NetworkAdapterSettings.pop_back();
             throw;
         }
+        Row.Name.TextChanged([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) Page->RefreshNavigationLabels();
+        });
+        Row.MacAddress.LostFocus([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) Page->RefreshNavigationLabels();
+        });
+        if (!this->m_PopulatingControls)
+            this->m_SelectedNavigation = L"DeviceNetwork" + std::to_wstring(this->m_NetworkAdapterSettings.size() - 1);
+        this->RebuildNavigation();
     }
 
     void VirtualMachineSettingsPage::AddNetworkAdapterButtonClick(
@@ -4112,6 +5046,174 @@ namespace winrt::NanaBox::implementation
         }
     }
 
+    void VirtualMachineSettingsPage::AddScsiController(NanaBox::ScsiControllerConfiguration const& Configuration)
+    {
+        if (this->m_ScsiControllerSettings.size() >= 4)
+            throw winrt::hresult_invalid_argument(::GetSettingsString(L"ScsiControllerLimit"));
+        NanaBox::ValidateScsiControllerId(Configuration.Id);
+        ScsiControllerSettings Row;
+        Row.Id = Configuration.Id;
+        Row.Container = winrt::StackPanel();
+        Row.Container.Spacing(12);
+        Row.Name = ::AddSettingTextBox(Row.Container, L"ScsiControllerNameLabel", L"ScsiControllerNameHelp",
+            winrt::to_hstring(Configuration.Name), false);
+        winrt::TextBlock Note;
+        Note.Text(::GetSettingsString(L"ScsiControllerDescription"));
+        Note.TextWrapping(winrt::TextWrapping::Wrap);
+        Row.Container.Children().Append(Note);
+        winrt::Windows::UI::Xaml::Controls::Button AddDisk;
+        AddDisk.Content(winrt::box_value(::GetSettingsString(L"AddScsiDeviceButton.Content")));
+        winrt::AutomationProperties::SetAutomationId(AddDisk, L"ScsiControllerAddDevice");
+        AddDisk.Click([Weak = this->get_weak(), Id = Row.Id](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) try
+            {
+                NanaBox::ScsiDeviceConfiguration Device;
+                Device.Type = NanaBox::ScsiDeviceType::VirtualDisk;
+                Device.ControllerId = Id;
+                Page->AddScsiDevice(Device);
+            }
+            catch (...) { ::ShowSettingsError(Page->m_WindowHandle); }
+        });
+        Row.Container.Children().Append(AddDisk);
+        Row.Remove = winrt::Windows::UI::Xaml::Controls::Button();
+        Row.Remove.Content(winrt::box_value(::GetSettingsString(L"ScsiControllerRemove")));
+        winrt::AutomationProperties::SetAutomationId(Row.Remove, L"ScsiControllerRemove");
+        Row.Remove.Click([Weak = this->get_weak(), Id = Row.Id](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) try
+            {
+                if (Page->m_MainWindow || std::any_of(Page->m_ScsiDeviceSettings.begin(), Page->m_ScsiDeviceSettings.end(),
+                    [&](auto const& Device) { return Device.ControllerId == Id; })) return;
+                auto& Rows = Page->m_ScsiControllerSettings;
+                auto Found = std::find_if(Rows.begin(), Rows.end(), [&](auto const& Item) { return Item.Id == Id; });
+                if (Found == Rows.end()) return;
+                Page->ScsiControllerPanel().Children().RemoveAt(static_cast<std::uint32_t>(Found - Rows.begin()));
+                Rows.erase(Found);
+                Page->RefreshScsiChoices();
+                Page->m_SelectedNavigation = L"TabStorage";
+                Page->RebuildNavigation();
+            }
+            catch (...) { ::ShowSettingsError(Page->m_WindowHandle); }
+        });
+        Row.Container.Children().Append(Row.Remove);
+        Row.Name.LostFocus([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get())
+            {
+                Page->RefreshScsiChoices();
+                Page->RefreshNavigationLabels();
+            }
+        });
+        this->m_ScsiControllerSettings.push_back(Row);
+        try { this->ScsiControllerPanel().Children().Append(Row.Container); }
+        catch (...) { this->m_ScsiControllerSettings.pop_back(); throw; }
+        this->RefreshScsiChoices();
+        if (!this->m_PopulatingControls)
+            this->m_SelectedNavigation = L"ScsiController" + std::to_wstring(this->m_ScsiControllerSettings.size() - 1);
+        this->RebuildNavigation();
+    }
+
+    void VirtualMachineSettingsPage::RefreshScsiChoices()
+    {
+        if (this->m_UpdatingScsiChoices) return;
+        this->m_UpdatingScsiChoices = true;
+        auto Restore = Mile::ScopeExitTaskHandler([&]() { this->m_UpdatingScsiChoices = false; });
+        this->AddScsiControllerButton().IsEnabled(!this->m_MainWindow && this->m_ScsiControllerSettings.size() < 4);
+        bool HasCapacity = false;
+        for (auto const& Controller : this->m_ScsiControllerSettings)
+        {
+            auto Count = std::count_if(this->m_ScsiDeviceSettings.begin(), this->m_ScsiDeviceSettings.end(),
+                [&](auto const& Device) { return Device.ControllerId == Controller.Id; });
+            HasCapacity = HasCapacity || Count < 64;
+            Controller.Remove.IsEnabled(!this->m_MainWindow && Count == 0);
+        }
+        this->AddScsiDeviceButton().IsEnabled(HasCapacity);
+        for (auto const& Device : this->m_ScsiDeviceSettings)
+        {
+            // Update existing items in place. Rebuilding an open ComboBox's
+            // collection can invalidate the old Windows XAML selection model.
+            if (Device.Controller.IsDropDownOpen()) continue;
+            for (std::uint32_t Index = Device.Controller.Items().Size(); Index > 0; --Index)
+            {
+                auto Item = Device.Controller.Items().GetAt(Index - 1).as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
+                auto Id = winrt::to_string(winrt::unbox_value<winrt::hstring>(Item.Tag()));
+                if (std::none_of(this->m_ScsiControllerSettings.begin(), this->m_ScsiControllerSettings.end(),
+                    [&](auto const& Controller) { return Controller.Id == Id; })) Device.Controller.Items().RemoveAt(Index - 1);
+            }
+            for (std::size_t Index = 0; Index < this->m_ScsiControllerSettings.size(); ++Index)
+            {
+                auto const& Controller = this->m_ScsiControllerSettings[Index];
+                winrt::Windows::UI::Xaml::Controls::ComboBoxItem Item{nullptr};
+                for (auto const& Candidate : Device.Controller.Items())
+                {
+                    auto Choice = Candidate.as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
+                    if (winrt::to_string(winrt::unbox_value<winrt::hstring>(Choice.Tag())) == Controller.Id) { Item = Choice; break; }
+                }
+                if (!Item)
+                {
+                    Item = winrt::Windows::UI::Xaml::Controls::ComboBoxItem();
+                    Item.Tag(winrt::box_value(winrt::to_hstring(Controller.Id)));
+                    Device.Controller.Items().Append(Item);
+                }
+                auto Label = std::wstring(::GetSettingsString(L"ScsiControllerTitle").c_str()) + L" " + std::to_wstring(Index);
+                if (!Controller.Name.Text().empty()) Label += L" — " + std::wstring(Controller.Name.Text());
+                Item.Content(winrt::box_value(winrt::hstring(Label)));
+                if (Device.ControllerId == Controller.Id) Device.Controller.SelectedItem(Item);
+            }
+            this->UpdateScsiLocationChoices(Device.Container);
+        }
+    }
+
+    void VirtualMachineSettingsPage::UpdateScsiLocationChoices(winrt::StackPanel const& Container)
+    {
+        auto Found = std::find_if(this->m_ScsiDeviceSettings.begin(), this->m_ScsiDeviceSettings.end(),
+            [&](auto const& Row) { return Row.Container == Container; });
+        if (Found == this->m_ScsiDeviceSettings.end()) return;
+        for (std::uint32_t Slot = 0; Slot < 64; ++Slot)
+        {
+            bool Used = std::any_of(this->m_ScsiDeviceSettings.begin(), this->m_ScsiDeviceSettings.end(),
+                [&](auto const& Other) { return Other.Container != Container && Other.ControllerId == Found->ControllerId && Other.Slot == Slot; });
+            Found->Locations[Slot].IsEnabled(!Used);
+            Found->Locations[Slot].IsChecked(Slot == Found->Slot);
+        }
+        Found->LocationValue.Text(winrt::to_hstring(Found->Slot));
+        winrt::AutomationProperties::SetName(Found->Location,
+            ::GetSettingsString(L"ScsiLocationLabel") + L" " + winrt::to_hstring(Found->Slot));
+    }
+
+    void VirtualMachineSettingsPage::ScsiAddressChanged(winrt::StackPanel const& Container, bool ControllerChanged,
+        std::uint32_t RequestedSlot)
+    {
+        if (this->m_UpdatingScsiChoices) return;
+        try
+        {
+            auto Found = std::find_if(this->m_ScsiDeviceSettings.begin(), this->m_ScsiDeviceSettings.end(),
+                [&](auto const& Row) { return Row.Container == Container; });
+            if (Found == this->m_ScsiDeviceSettings.end()) return;
+            auto Selected = Found->Controller.SelectedItem().try_as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
+            if (!Selected) return;
+            auto Id = winrt::to_string(winrt::unbox_value<winrt::hstring>(Selected.Tag()));
+            auto Slot = RequestedSlot == UINT32_MAX ? Found->Slot : RequestedSlot;
+            auto Used = [&](std::uint32_t Candidate) { return std::any_of(this->m_ScsiDeviceSettings.begin(), this->m_ScsiDeviceSettings.end(),
+                [&](auto const& Other) { return Other.Container != Container && Other.ControllerId == Id && Other.Slot == Candidate; }); };
+            if (Used(Slot) && ControllerChanged)
+            { Slot = 0; while (Slot < 64 && Used(Slot)) ++Slot; }
+            if (Slot >= 64 || Used(Slot))
+            {
+                this->RefreshScsiChoices();
+                throw winrt::hresult_invalid_argument(::GetSettingsString(L"ScsiControllerFull"));
+            }
+            Found->ControllerId = Id;
+            Found->Slot = Slot;
+            this->RefreshScsiChoices();
+            // Let the selection event finish before moving its navigation node.
+            this->Dispatcher().RunAsync(winrt::CoreDispatcherPriority::Low, [Weak = this->get_weak()]()
+            { if (auto Page = Weak.get()) Page->RebuildNavigation(); });
+        }
+        catch (...) { this->m_UpdatingScsiChoices = false; ::ShowSettingsError(this->m_WindowHandle); }
+    }
+
     void VirtualMachineSettingsPage::AddScsiDevice(
         NanaBox::ScsiDeviceConfiguration const& Configuration,
         _In_ bool Existing)
@@ -4121,6 +5223,76 @@ namespace winrt::NanaBox::implementation
         Row.Container.Spacing(4);
         Row.Container.Margin(winrt::ThicknessHelper::FromLengths(
             8, 0, 0, 8));
+        Row.ControllerId = Configuration.ControllerId;
+        Row.Slot = Configuration.Location;
+        if (Row.ControllerId.empty())
+        {
+            if (this->m_ScsiControllerSettings.empty())
+                throw winrt::hresult_invalid_argument(::GetSettingsString(L"ScsiControllerRequired"));
+            Row.ControllerId = this->m_ScsiControllerSettings.front().Id;
+        }
+        if (Row.Slot == NanaBox::UnassignedScsiLocation)
+        {
+            Row.Slot = 0;
+            while (Row.Slot < 64 && std::any_of(this->m_ScsiDeviceSettings.begin(), this->m_ScsiDeviceSettings.end(),
+                [&](auto const& Other) { return Other.ControllerId == Row.ControllerId && Other.Slot == Row.Slot; })) ++Row.Slot;
+            if (Row.Slot == 64) throw winrt::hresult_invalid_argument(::GetSettingsString(L"ScsiControllerFull"));
+        }
+        Row.Controller = winrt::ComboBox();
+        Row.Controller.HorizontalAlignment(winrt::HorizontalAlignment::Stretch);
+        ::AddSettingRow(Row.Container, Row.Controller, L"ScsiControllerLabel", L"ScsiControllerHelp", true);
+        // Use the standard menu presenter for the finite set of addresses.
+        // It provides visible disabled choices and a checked current address.
+        Row.Location = winrt::Windows::UI::Xaml::Controls::Button();
+        Row.Location.HorizontalAlignment(winrt::HorizontalAlignment::Left);
+        Row.Location.HorizontalContentAlignment(winrt::HorizontalAlignment::Stretch);
+        Row.Location.Width(160);
+        winrt::Grid Value;
+        Value.ColumnSpacing(8);
+        Value.ColumnDefinitions().Append(winrt::ColumnDefinition());
+        winrt::ColumnDefinition ArrowColumn;
+        ArrowColumn.Width(winrt::GridLengthHelper::Auto());
+        Value.ColumnDefinitions().Append(ArrowColumn);
+        Row.LocationValue = winrt::TextBlock();
+        Row.LocationValue.Text(winrt::to_hstring(Row.Slot));
+        Row.LocationValue.VerticalAlignment(winrt::VerticalAlignment::Center);
+        Value.Children().Append(Row.LocationValue);
+        winrt::Windows::UI::Xaml::Controls::FontIcon Arrow;
+        Arrow.FontFamily(winrt::Windows::UI::Xaml::Media::FontFamily(L"Segoe MDL2 Assets"));
+        Arrow.Glyph(L"\xE70D");
+        Arrow.FontSize(12);
+        winrt::Grid::SetColumn(Arrow, 1);
+        Value.Children().Append(Arrow);
+        Row.Location.Content(Value);
+        winrt::Windows::UI::Xaml::Controls::MenuFlyout Choices;
+        winrt::Windows::UI::Xaml::Style PresenterStyle(
+            winrt::xaml_typename<winrt::Windows::UI::Xaml::Controls::MenuFlyoutPresenter>());
+        PresenterStyle.Setters().Append(winrt::Windows::UI::Xaml::Setter(
+            winrt::FrameworkElement::MaxHeightProperty(), winrt::box_value(320.0)));
+        PresenterStyle.Setters().Append(winrt::Windows::UI::Xaml::Setter(
+            winrt::FrameworkElement::MinWidthProperty(), winrt::box_value(160.0)));
+        Choices.MenuFlyoutPresenterStyle(PresenterStyle);
+        for (std::uint32_t Slot = 0; Slot < 64; ++Slot)
+        {
+            winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem Item;
+            Item.Text(winrt::to_hstring(Slot));
+            winrt::AutomationProperties::SetAutomationId(Item, winrt::hstring(L"ScsiLocation" + std::to_wstring(Slot)));
+            Item.Click([Weak = this->get_weak(), Container = winrt::make_weak(Row.Container), Slot](auto const&, auto const&)
+            {
+                if (auto Page = Weak.get()) if (auto Target = Container.get())
+                    Page->ScsiAddressChanged(Target, false, Slot);
+            });
+            Row.Locations.push_back(Item);
+            Choices.Items().Append(Item);
+        }
+        Choices.Opening([Weak = this->get_weak(), Container = winrt::make_weak(Row.Container)](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) if (auto Target = Container.get()) Page->UpdateScsiLocationChoices(Target);
+        });
+        Row.Location.Flyout(Choices);
+        ::AddSettingRow(Row.Container, Row.Location, L"ScsiLocationLabel", L"ScsiLocationHelp", true);
+        Row.Controller.IsEnabled(!(this->m_MainWindow && Existing));
+        Row.Location.IsEnabled(!(this->m_MainWindow && Existing));
         Row.Type = winrt::ComboBox();
         Row.Type.MinWidth(120);
         Row.Type.HorizontalAlignment(winrt::HorizontalAlignment::Left);
@@ -4246,6 +5418,9 @@ namespace winrt::NanaBox::implementation
                 Instance->ScsiDevicePanel().Children().RemoveAt(Index);
                 auto& Settings = Instance->m_ScsiDeviceSettings;
                 Settings.erase(Settings.begin() + Index);
+                Instance->RefreshScsiChoices();
+                Instance->m_SelectedNavigation = L"TabStorage";
+                Instance->RebuildNavigation();
             }
             catch (...)
             {
@@ -4263,6 +5438,20 @@ namespace winrt::NanaBox::implementation
             this->m_ScsiDeviceSettings.pop_back();
             throw;
         }
+        this->RefreshScsiChoices();
+        auto WeakContainer = winrt::make_weak(Row.Container);
+        Row.Controller.SelectionChanged([Weak = this->get_weak(), WeakContainer](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) if (auto Container = WeakContainer.get())
+                Page->ScsiAddressChanged(Container, true);
+        });
+        Row.Path.LostFocus([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) Page->RefreshNavigationLabels();
+        });
+        if (!this->m_PopulatingControls)
+            this->m_SelectedNavigation = L"DeviceStorage" + std::to_wstring(this->m_ScsiDeviceSettings.size() - 1);
+        this->RebuildNavigation();
     }
 
     void VirtualMachineSettingsPage::AddScsiDeviceButtonClick(
@@ -4276,6 +5465,20 @@ namespace winrt::NanaBox::implementation
         {
             NanaBox::ScsiDeviceConfiguration Configuration;
             Configuration.Type = NanaBox::ScsiDeviceType::VirtualDisk;
+            // Prefer the selected controller; otherwise choose one with capacity.
+            for (auto const& Controller : this->m_ScsiControllerSettings)
+            {
+                auto Count = std::count_if(this->m_ScsiDeviceSettings.begin(), this->m_ScsiDeviceSettings.end(),
+                    [&](auto const& Device) { return Device.ControllerId == Controller.Id; });
+                if (Count >= 64) continue;
+                if (Configuration.ControllerId.empty()) Configuration.ControllerId = Controller.Id;
+                auto Parent = this->m_ActiveNavigationNode ? this->m_ActiveNavigationNode.Parent() : nullptr;
+                if (std::any_of(this->m_NavigationEntries.begin(), this->m_NavigationEntries.end(),
+                    [&](auto const& Entry) { return Entry.Device == Controller.Container &&
+                        (Entry.Node == Parent || Entry.Node == this->m_ActiveNavigationNode); }))
+                { Configuration.ControllerId = Controller.Id; break; }
+            }
+            if (Configuration.ControllerId.empty()) throw winrt::hresult_invalid_argument(::GetSettingsString(L"ScsiControllerFull"));
             this->AddScsiDevice(Configuration);
         }
         catch (...)
@@ -4292,11 +5495,11 @@ namespace winrt::NanaBox::implementation
         Row.Container.Spacing(4);
         Row.Container.Margin(winrt::ThicknessHelper::FromLengths(
             8, 0, 0, 8));
-        Row.ReadOnly = ::AddSettingCheckBox(
+        Row.Name = ::AddSettingTextBox(
             Row.Container,
-            L"Plan9ShareReadOnlyLabel",
-            L"Plan9ShareReadOnlyHelp",
-            Configuration.ReadOnly,
+            L"Plan9ShareNameLabel",
+            L"Plan9ShareNameHelp",
+            winrt::to_hstring(Configuration.Name),
             false);
         Row.Port = ::AddSettingTextBox(
             Row.Container,
@@ -4305,14 +5508,27 @@ namespace winrt::NanaBox::implementation
             winrt::to_hstring(Configuration.Port),
             false);
         Row.Port.HorizontalAlignment(winrt::HorizontalAlignment::Left);
-        Row.Path = ::AddSettingTextBox(
-            Row.Container,
-            L"Plan9SharePathLabel",
-            L"Plan9SharePathHelp",
-            winrt::to_hstring(Configuration.Path),
-            false);
+        Row.Port.Width(160);
+        Row.Path = winrt::TextBox();
+        Row.Path.Text(winrt::to_hstring(Configuration.Path));
+        Row.Path.MinWidth(0);
+        Row.Path.HorizontalAlignment(winrt::HorizontalAlignment::Stretch);
+        // Parent() is unavailable until XAML attaches the visual tree. Keep
+        // the row returned by the builder while configuring its columns.
+        auto PathRow = ::AddSettingRow(Row.Container, Row.Path,
+            L"Plan9SharePathLabel", L"Plan9SharePathHelp", true);
         winrt::Windows::UI::Xaml::Controls::Button Browse;
-        Browse.Content(winrt::box_value(::GetSettingsString(L"Plan9BrowseFolder")));
+        winrt::Windows::UI::Xaml::Controls::FontIcon FolderIcon;
+        FolderIcon.FontFamily(winrt::Windows::UI::Xaml::Media::FontFamily(L"Segoe MDL2 Assets"));
+        FolderIcon.Glyph(L"\xE8B7");
+        FolderIcon.FontSize(16);
+        Browse.Content(FolderIcon);
+        Browse.Width(36);
+        Browse.Padding(winrt::ThicknessHelper::FromUniformLength(0));
+        Browse.HorizontalContentAlignment(winrt::HorizontalAlignment::Center);
+        Browse.VerticalAlignment(winrt::VerticalAlignment::Bottom);
+        winrt::AutomationProperties::SetName(Browse, ::GetSettingsString(L"Plan9BrowseFolder"));
+        winrt::ToolTipService::SetToolTip(Browse, winrt::box_value(::GetSettingsString(L"Plan9BrowseFolder")));
         winrt::AutomationProperties::SetAutomationId(Browse, L"Plan9Browse");
         Browse.Click([Weak = this->get_weak(), Target = winrt::make_weak(Row.Path)](
             winrt::IInspectable const&, winrt::RoutedEventArgs const&)
@@ -4342,27 +5558,38 @@ namespace winrt::NanaBox::implementation
             }
             catch (...) { ::ShowSettingsError(Instance->m_WindowHandle); }
         });
-        Row.Container.Children().Append(Browse);
-        Row.Name = ::AddSettingTextBox(
-            Row.Container,
-            L"Plan9ShareNameLabel",
-            L"Plan9ShareNameHelp",
-            winrt::to_hstring(Configuration.Name),
-            false);
-        Row.AutoMount = ::AddSettingCheckBox(Row.Container, L"Plan9AutoMountLabel",
-            L"Plan9AutoMountHelp", Configuration.AutoMount, false);
-        Row.LinuxMetadata = ::AddSettingCheckBox(Row.Container, L"Plan9LinuxMetadataLabel",
-            L"Plan9LinuxMetadataHelp", Configuration.LinuxMetadata, false);
-        Row.CaseSensitive = ::AddSettingCheckBox(Row.Container, L"Plan9CaseSensitiveLabel",
-            L"Plan9CaseSensitiveHelp", Configuration.CaseSensitive, false);
-        Row.UseShareRootIdentity = ::AddSettingCheckBox(Row.Container, L"Plan9UseShareRootIdentityLabel",
-            L"Plan9UseShareRootIdentityHelp", Configuration.UseShareRootIdentity, false);
-        Row.AllowOptions = ::AddSettingCheckBox(Row.Container, L"Plan9AllowOptionsLabel",
-            L"Plan9AllowOptionsHelp", Configuration.AllowOptions, false);
-        Row.AllowSubPaths = ::AddSettingCheckBox(Row.Container, L"Plan9AllowSubPathsLabel",
-            L"Plan9AllowSubPathsHelp", Configuration.AllowSubPaths, false);
-        Row.UnlimitedConnections = ::AddSettingCheckBox(Row.Container, L"Plan9UnlimitedConnectionsLabel",
-            L"Plan9UnlimitedConnectionsHelp", Configuration.UnlimitedConnections, false);
+        winrt::ColumnDefinition PathColumn;
+        winrt::ColumnDefinition BrowseColumn;
+        BrowseColumn.Width(winrt::GridLengthHelper::Auto());
+        PathRow.ColumnDefinitions().Append(PathColumn);
+        PathRow.ColumnDefinitions().Append(BrowseColumn);
+        PathRow.ColumnSpacing(8);
+        winrt::Grid::SetColumnSpan(PathRow.Children().GetAt(0).as<winrt::FrameworkElement>(), 2);
+        winrt::Grid::SetRow(Browse, 1);
+        winrt::Grid::SetColumn(Browse, 1);
+        PathRow.Children().Append(Browse);
+        winrt::Grid Options;
+        Options.ColumnSpacing(16);
+        Options.RowSpacing(4);
+        Options.ColumnDefinitions().Append(winrt::ColumnDefinition());
+        Options.ColumnDefinitions().Append(winrt::ColumnDefinition());
+        Row.Container.Children().Append(Options);
+        Row.ReadOnly = ::AddSettingOption(Options, 0, L"Plan9ShareReadOnlyLabel",
+            L"Plan9ShareReadOnlyHelp", Configuration.ReadOnly);
+        Row.AutoMount = ::AddSettingOption(Options, 1, L"Plan9AutoMountLabel",
+            L"Plan9AutoMountHelp", Configuration.AutoMount);
+        Row.LinuxMetadata = ::AddSettingOption(Options, 2, L"Plan9LinuxMetadataLabel",
+            L"Plan9LinuxMetadataHelp", Configuration.LinuxMetadata);
+        Row.CaseSensitive = ::AddSettingOption(Options, 3, L"Plan9CaseSensitiveLabel",
+            L"Plan9CaseSensitiveHelp", Configuration.CaseSensitive);
+        Row.UseShareRootIdentity = ::AddSettingOption(Options, 4, L"Plan9UseShareRootIdentityLabel",
+            L"Plan9UseShareRootIdentityHelp", Configuration.UseShareRootIdentity);
+        Row.AllowOptions = ::AddSettingOption(Options, 5, L"Plan9AllowOptionsLabel",
+            L"Plan9AllowOptionsHelp", Configuration.AllowOptions);
+        Row.AllowSubPaths = ::AddSettingOption(Options, 6, L"Plan9AllowSubPathsLabel",
+            L"Plan9AllowSubPathsHelp", Configuration.AllowSubPaths);
+        Row.UnlimitedConnections = ::AddSettingOption(Options, 7, L"Plan9UnlimitedConnectionsLabel",
+            L"Plan9UnlimitedConnectionsHelp", Configuration.UnlimitedConnections);
         Row.AllowedFiles = ::AddSettingTextBox(Row.Container, L"Plan9AllowedFilesLabel",
             L"Plan9AllowedFilesHelp", ::MakeSettingLines(Configuration.AllowedFiles), false);
         Row.AllowedFiles.AcceptsReturn(true);
@@ -4402,6 +5629,8 @@ namespace winrt::NanaBox::implementation
                 Instance->Plan9SharePanel().Children().RemoveAt(Index);
                 auto& Settings = Instance->m_Plan9ShareSettings;
                 Settings.erase(Settings.begin() + Index);
+                Instance->m_SelectedNavigation = L"TabShares";
+                Instance->RebuildNavigation();
             }
             catch (...)
             {
@@ -4419,6 +5648,13 @@ namespace winrt::NanaBox::implementation
             this->m_Plan9ShareSettings.pop_back();
             throw;
         }
+        Row.Name.LostFocus([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) Page->RefreshNavigationLabels();
+        });
+        if (!this->m_PopulatingControls)
+            this->m_SelectedNavigation = L"DevicePlan9" + std::to_wstring(this->m_Plan9ShareSettings.size() - 1);
+        this->RebuildNavigation();
     }
 
     void VirtualMachineSettingsPage::AddPlan9ShareButtonClick(
@@ -4548,6 +5784,8 @@ namespace winrt::NanaBox::implementation
                 Instance->VirtualSmbSharePanel().Children().RemoveAt(Index);
                 auto& Settings = Instance->m_VirtualSmbShareSettings;
                 Settings.erase(Settings.begin() + Index);
+                Instance->m_SelectedNavigation = L"TabShares";
+                Instance->RebuildNavigation();
             }
             catch (...)
             {
@@ -4565,6 +5803,13 @@ namespace winrt::NanaBox::implementation
             this->m_VirtualSmbShareSettings.pop_back();
             throw;
         }
+        Row.Name.LostFocus([Weak = this->get_weak()](auto const&, auto const&)
+        {
+            if (auto Page = Weak.get()) Page->RefreshNavigationLabels();
+        });
+        if (!this->m_PopulatingControls)
+            this->m_SelectedNavigation = L"DeviceSmb" + std::to_wstring(this->m_VirtualSmbShareSettings.size() - 1);
+        this->RebuildNavigation();
     }
 
     void VirtualMachineSettingsPage::AddVirtualSmbShareButtonClick(

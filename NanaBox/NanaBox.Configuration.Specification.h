@@ -71,6 +71,21 @@ namespace NanaBox
         std::map<std::string, std::uint16_t> SelectedDevices;
     };
 
+    struct NetworkPortConfiguration
+    {
+        bool Configured = false;
+        bool AllowMacSpoofing = false;
+        bool AllowDhcpServer = true;
+        bool RouterGuard = false;
+        std::uint32_t VlanId = 0;
+        std::uint64_t MinimumBandwidth = 0; // Bits per second; zero means no reservation.
+        std::uint64_t MaximumBandwidth = 0; // Bits per second; zero means unlimited.
+        std::string PortMirroring = "None";
+        bool AllowTeaming = false;
+        bool VmqEnabled = true;
+        std::uint32_t IpsecOffloadMaximumSecurityAssociation = 512; // Zero disables offload.
+    };
+
     struct NetworkAdapterConfiguration
     {
         bool Connected = false;
@@ -78,15 +93,28 @@ namespace NanaBox
         std::string EndpointId;
         std::string NetworkId;
         std::string FirewallCreatorId;
+        NetworkPortConfiguration PortSettings;
         std::string SuggestedSwitchId;
         std::string SuggestedSwitchName;
         std::string SuggestedSwitchSubnet;
+        std::string Name;
+    };
+
+    inline constexpr char DefaultScsiControllerId[] = "NanaBox Scsi Controller";
+    inline constexpr std::uint32_t UnassignedScsiLocation = UINT32_MAX;
+
+    struct ScsiControllerConfiguration
+    {
+        std::string Id = DefaultScsiControllerId;
+        std::string Name;
     };
 
     struct ScsiDeviceConfiguration
     {
         ScsiDeviceType Type;
         std::string Path;
+        std::string ControllerId;
+        std::uint32_t Location = UnassignedScsiLocation;
     };
 
     struct KeyboardConfiguration
@@ -228,6 +256,7 @@ namespace NanaBox
         std::string AdditionalHcsSettings;
         std::vector<Plan9ShareConfiguration> Plan9Shares;
         std::vector<VirtualSmbShareConfiguration> VirtualSmbShares;
+        std::vector<ScsiControllerConfiguration> ScsiControllers = {{DefaultScsiControllerId, ""}};
     };
 }
 

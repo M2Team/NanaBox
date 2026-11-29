@@ -85,6 +85,8 @@ namespace
     public:
         HWND WindowHandle = nullptr;
         HWND ToolbarHandle = nullptr;
+        std::wstring* DiagnosticContext = nullptr;
+        void Stage(LPCWSTR Value) { if (this->DiagnosticContext) *this->DiagnosticContext = Value; }
         winrt::IDirect3DDevice Device = nullptr;
         winrt::Direct3D11CaptureFramePool Pool = nullptr;
         winrt::GraphicsCaptureSession Session = nullptr;
@@ -102,13 +104,15 @@ namespace
             RECT Result = {};
             RECT Toolbar = {};
             winrt::check_bool(::GetClientRect(this->WindowHandle, &Result));
-            winrt::check_bool(::GetClientRect(this->ToolbarHandle, &Toolbar));
+            if (this->ToolbarHandle)
+                winrt::check_bool(::GetClientRect(this->ToolbarHandle, &Toolbar));
             Result.top = Toolbar.bottom;
             winrt::check_bool(Result.right > 0 && Result.bottom > Result.top);
             return Result;
         }
         void Initialize()
         {
+            this->Stage(L"Create D3D device");
             winrt::com_ptr<ID3D11Device> Native;
             HRESULT Result = ::D3D11CreateDevice(
                 nullptr,
@@ -137,17 +141,20 @@ namespace
             }
             winrt::check_hresult(Result);
             winrt::com_ptr<IInspectable> Interface;
+            this->Stage(L"Create WinRT D3D device");
             winrt::check_hresult(::CreateDirect3D11DeviceFromDXGIDevice(
                 Native.as<IDXGIDevice>().get(),
                 Interface.put()));
             this->Device = Interface.as<winrt::IDirect3DDevice>();
             winrt::GraphicsCaptureItem Item = nullptr;
+            this->Stage(L"Create capture item for HWND");
             winrt::check_hresult(winrt::get_activation_factory<
                 winrt::GraphicsCaptureItem,
                 IGraphicsCaptureItemInterop>()->CreateForWindow(
                     this->WindowHandle,
                     winrt::guid_of<winrt::GraphicsCaptureItem>(),
                     winrt::put_abi(Item)));
+            this->Stage(L"Create frame pool");
             this->Pool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(
                 this->Device,
                 winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized,
@@ -187,12 +194,16 @@ namespace
                     ::SetEvent(Instance->Available.get());
                 }
             });
+            this->Stage(L"Create capture session");
             this->Session = this->Pool.CreateCaptureSession(Item);
+            this->Stage(L"Configure capture cursor");
             this->Session.IsCursorCaptureEnabled(false);
+            this->Stage(L"Start capture session");
             this->Session.StartCapture();
         }
         winrt::Buffer Read()
         {
+            this->Stage(L"Read capture frame");
             winrt::Direct3D11CaptureFrame Frame = nullptr;
             {
                 std::lock_guard<std::mutex> Lock(this->Mutex);
@@ -220,6 +231,7 @@ namespace
                 }
                 return nullptr;
             }
+            this->Stage(L"Copy frame surface to software bitmap");
             auto Bitmap = winrt::SoftwareBitmap::CreateCopyFromSurfaceAsync(
                 Frame.Surface()).get();
             this->Timestamp = Frame.SystemRelativeTime().count();
@@ -251,6 +263,7 @@ namespace
             winrt::Buffer Source(
                 Bitmap.PixelWidth() * Bitmap.PixelHeight() * 4);
             Source.Length(Source.Capacity());
+            this->Stage(L"Copy software bitmap to pixel buffer");
             Bitmap.CopyToBuffer(Source);
             Width = (std::min)(Width, OutputWidth);
             Height = (std::min)(Height, OutputHeight);
@@ -518,15 +531,17 @@ namespace
 }
 winrt::IRandomAccessStream NanaBox::CaptureVirtualMachine(
     _In_ HWND WindowHandle,
-    _In_ HWND ToolbarHandle,
+    _In_opt_ HWND ToolbarHandle,
     _In_opt_ HANDLE StopEvent,
     std::wstring const& FilePath,
-    std::function<void()> const& RecordingStarted)
+    std::function<void()> const& RecordingStarted,
+    _Out_opt_ std::wstring* DiagnosticContext)
 {
     winrt::com_ptr<WindowCapture> Capture;
     Capture.attach(new WindowCapture());
     Capture->WindowHandle = WindowHandle;
     Capture->ToolbarHandle = ToolbarHandle;
+    Capture->DiagnosticContext = DiagnosticContext;
     auto Close = Mile::ScopeExitTaskHandler([&]()
     {
         Capture->Close();
@@ -545,14 +560,17 @@ winrt::IRandomAccessStream NanaBox::CaptureVirtualMachine(
         } while (!Pixels);
         SIZE Canvas = Capture->Canvas;
         winrt::InMemoryRandomAccessStream Stream;
+        Capture->Stage(L"Create PNG encoder");
         auto Encoder = winrt::BitmapEncoder::CreateAsync(
             winrt::BitmapEncoder::PngEncoderId(),
             Stream).get();
+        Capture->Stage(L"Create output software bitmap");
         Encoder.SetSoftwareBitmap(winrt::SoftwareBitmap::CreateCopyFromBuffer(
             Pixels,
             winrt::BitmapPixelFormat::Bgra8,
             Canvas.cx,
             Canvas.cy));
+        Capture->Stage(L"Encode PNG");
         Encoder.FlushAsync().get();
         return Stream;
     }

@@ -60,7 +60,8 @@ namespace winrt::NanaBox::implementation
             std::wstring const& Name = std::wstring(),
             _In_opt_ NanaBox::MainWindow* MainWindow = nullptr,
             std::function<std::string(std::string const&)> GuestQuery = {},
-            std::shared_ptr<::NanaBox::SettingsHostOperations> HostOperations = {});
+            std::shared_ptr<::NanaBox::SettingsHostOperations> HostOperations = {},
+            bool HostOnly = false);
 
         ~VirtualMachineSettingsPage();
 
@@ -93,7 +94,7 @@ namespace winrt::NanaBox::implementation
             winrt::RoutedEventArgs const& Arguments);
 
         void GuestTypeSelectionChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-        void GuestToolsButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget GuestToolsButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget RunGuestToolsQuery(std::string Resource,
             std::function<std::string(std::string const&)> Query);
         void SetGuestToolsBusy(bool Busy, bool Cancellable = false);
@@ -102,12 +103,12 @@ namespace winrt::NanaBox::implementation
         winrt::fire_and_forget RunHostPreflight();
         void RefreshNetworksButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void CreateNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
-        void DeleteNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget DeleteNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void InspectNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
-        void HostManagementButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
-        void HcnResourceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget HostManagementButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget HcnResourceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void HcnKindChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&);
-        void VmmsButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget VmmsButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void VmmsSelectionChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void DiskManagerButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget RunDiskManagerOperation(winrt::hstring Action, winrt::hstring Path, std::uint64_t Size);
@@ -145,8 +146,15 @@ namespace winrt::NanaBox::implementation
         struct NetworkAdapterSettings
         {
             winrt::StackPanel Container = nullptr;
+            winrt::TextBox Name = nullptr;
             std::string EndpointId;
             winrt::CheckBox Connected = nullptr;
+            bool PortConfigured = false;
+            winrt::CheckBox AllowMacSpoofing = nullptr, AllowDhcpServer = nullptr, RouterGuard = nullptr;
+            winrt::CheckBox VlanEnabled = nullptr, BandwidthEnabled = nullptr, AllowTeaming = nullptr;
+            winrt::CheckBox VmqEnabled = nullptr, IpsecEnabled = nullptr;
+            winrt::TextBox VlanId = nullptr, MinimumBandwidth = nullptr, MaximumBandwidth = nullptr, IpsecSaLimit = nullptr;
+            winrt::Windows::UI::Xaml::Controls::Button PortMirroring = nullptr;
             winrt::TextBox MacAddress = nullptr;
             winrt::TextBox NetworkId = nullptr;
             winrt::ComboBox NetworkPicker = nullptr;
@@ -161,6 +169,20 @@ namespace winrt::NanaBox::implementation
             winrt::StackPanel Container = nullptr;
             winrt::ComboBox Type = nullptr;
             winrt::TextBox Path = nullptr;
+            winrt::ComboBox Controller = nullptr;
+            winrt::Windows::UI::Xaml::Controls::Button Location = nullptr;
+            winrt::Windows::UI::Xaml::Controls::TextBlock LocationValue = nullptr;
+            std::vector<winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem> Locations;
+            std::string ControllerId;
+            std::uint32_t Slot = 0;
+        };
+
+        struct ScsiControllerSettings
+        {
+            winrt::StackPanel Container = nullptr;
+            winrt::TextBox Name = nullptr;
+            winrt::Windows::UI::Xaml::Controls::Button Remove = nullptr;
+            std::string Id;
         };
 
         struct Plan9ShareSettings
@@ -207,6 +229,18 @@ namespace winrt::NanaBox::implementation
         void SetNetworkManagementBusy(bool Busy);
         winrt::fire_and_forget RunNetworkManagementOperation(winrt::hstring Action, winrt::hstring Value = {}, bool Firewall = false, winrt::hstring CustomSettings = {});
         winrt::fire_and_forget RunHostManagementOperation(winrt::hstring Action, std::string Arguments);
+        void UpdateHostNicSelection();
+        void UpdateHostNicActions();
+        void SelectHostNetworkContext(std::wstring const& Id, bool Changed);
+        void UpdateHostSwitchForm();
+        std::string m_HostSwitchInventory = "[]";
+        std::string m_SelectedHostSwitchId;
+        std::string m_SelectedHostNicId;
+        bool m_UpdatingHostNicControls = false;
+        bool m_UpdatingHostSwitchForm = false;
+        std::string m_PhysicalAdapterInventory = "[]";
+        std::string m_HostNicInventory = "[]";
+        bool m_HostOnly = false;
         HWND m_WindowHandle = nullptr;
         std::wstring m_ConfigurationFilePath;
         std::string m_LoadedConfigurationContent;
@@ -218,6 +252,13 @@ namespace winrt::NanaBox::implementation
         std::vector<GpuDeviceSettings> m_GpuDeviceSettings;
         std::vector<NetworkAdapterSettings> m_NetworkAdapterSettings;
         std::vector<ScsiDeviceSettings> m_ScsiDeviceSettings;
+        std::vector<ScsiControllerSettings> m_ScsiControllerSettings;
+        bool m_UpdatingScsiChoices = false;
+        void AddScsiController(NanaBox::ScsiControllerConfiguration const& Configuration);
+        void RefreshScsiChoices();
+        void UpdateScsiLocationChoices(winrt::StackPanel const& Container);
+        void ScsiAddressChanged(winrt::StackPanel const& Container, bool ControllerChanged,
+            std::uint32_t RequestedSlot = UINT32_MAX);
         std::vector<Plan9ShareSettings> m_Plan9ShareSettings;
         std::vector<VirtualSmbShareSettings> m_VirtualSmbShareSettings;
 
@@ -228,6 +269,24 @@ namespace winrt::NanaBox::implementation
         void UpdateWindowTitle();
 
         void PopulateControls();
+        void RebuildNavigation();
+        void RefreshNavigationLabels();
+        void SelectNavigation(winrt::Windows::UI::Xaml::Controls::TreeViewNode const& Node);
+        void BindNavigationContainers();
+        struct NavigationEntry
+        {
+            winrt::Windows::UI::Xaml::Controls::TreeViewNode Node{nullptr};
+            winrt::Windows::UI::Xaml::Controls::ScrollViewer Section{nullptr};
+            winrt::StackPanel Device{nullptr};
+            std::wstring Id;
+        };
+        std::vector<NavigationEntry> m_NavigationEntries;
+        bool m_PopulatingControls = false;
+        bool m_NavigationUpdating = false;
+        bool m_NavigationAccessibilityBound = false;
+        std::wstring m_SelectedNavigation = L"TabGeneral";
+        winrt::Windows::UI::Xaml::Controls::TreeViewNode m_ActiveNavigationNode{nullptr};
+        std::wstring m_ActiveNavigation;
 
         NanaBox::VirtualMachineConfiguration ReadConfiguration();
 

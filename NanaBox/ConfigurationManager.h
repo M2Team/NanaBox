@@ -20,6 +20,7 @@
 
 namespace NanaBox
 {
+    std::string GetScsiBackingIdentity(ScsiDeviceConfiguration const& Configuration);
     void ValidateScsiDeviceConfiguration(
         winrt::hstring const& HcsVmId,
         ScsiDeviceConfiguration const& Configuration);
@@ -60,6 +61,8 @@ namespace NanaBox
         std::string const& Owner,
         NetworkAdapterConfiguration const& Configuration);
 
+    void ComputeNetworkApplyPortSettings(std::string const& Owner, NetworkAdapterConfiguration const& Configuration);
+
     void NormalizeNetworkAdapterIds(std::vector<NetworkAdapterConfiguration>& Adapters);
 
     void ComputeSystemUpdateMemorySize(
@@ -91,12 +94,10 @@ namespace NanaBox
 
     void ComputeSystemAddScsiDevice(
         winrt::com_ptr<ComputeSystem> const& Instance,
-        std::uint32_t const& DeviceID,
         ScsiDeviceConfiguration const& Configuration);
 
     void ComputeSystemUpdateScsiDevice(
         winrt::com_ptr<ComputeSystem> const& Instance,
-        std::uint32_t const& DeviceID,
         ScsiDeviceConfiguration const& Configuration);
 
     nlohmann::json MakeHcsGpuModification(GpuConfiguration const& Configuration);

@@ -7,6 +7,49 @@
   xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
   mc:Ignorable="d">
   <Page.Resources>
+    <Style x:Key="HostSettingsGroupStyle" TargetType="Border"><Setter Property="Padding" Value="16"/><Setter Property="CornerRadius" Value="8"/><Setter Property="BorderThickness" Value="1"/><Setter Property="BorderBrush" Value="{ThemeResource SystemControlForegroundBaseLowBrush}"/><Setter Property="Background" Value="{ThemeResource SystemControlBackgroundAltHighBrush}"/></Style>
+
+    <!-- Keep indicator mode stable: the animated indicator states in the host
+         theme can repeatedly invalidate scrollbar measurement on older hosts.
+         Standard ScrollViewer parts retain keyboard, wheel, touch and UIA support. -->
+    <Style x:Key="NanaBoxScrollViewerStyle" TargetType="ScrollViewer">
+      <Setter Property="HorizontalScrollMode" Value="Disabled" />
+      <Setter Property="VerticalScrollMode" Value="Enabled" />
+      <Setter Property="ZoomMode" Value="Disabled" />
+      <Setter Property="IsTabStop" Value="False" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Top" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollViewer">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <ScrollContentPresenter x:Name="ScrollContentPresenter"
+                  ContentTemplate="{TemplateBinding ContentTemplate}" Margin="{TemplateBinding Padding}" />
+                <ScrollBar x:Name="VerticalScrollBar" Grid.Column="1" Orientation="Vertical"
+                  IndicatorMode="MouseIndicator" IsTabStop="False"
+                  Maximum="{TemplateBinding ScrollableHeight}" Value="{TemplateBinding VerticalOffset}"
+                  ViewportSize="{TemplateBinding ViewportHeight}"
+                  Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
+                <ScrollBar x:Name="HorizontalScrollBar" Grid.Row="1" Orientation="Horizontal"
+                  IndicatorMode="MouseIndicator" IsTabStop="False"
+                  Maximum="{TemplateBinding ScrollableWidth}" Value="{TemplateBinding HorizontalOffset}"
+                  ViewportSize="{TemplateBinding ViewportWidth}"
+                  Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
+              </Grid>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ScrollViewer" BasedOn="{StaticResource NanaBoxScrollViewerStyle}" />
+    <DataTemplate x:Key="SettingsNavigationTemplate">
+      <TextBlock Text="{Binding Content}" TextTrimming="CharacterEllipsis"
+        VerticalAlignment="Center" AutomationProperties.Name="{Binding Content}" />
+    </DataTemplate>
     <DataTemplate x:Key="OperationPropertyTemplate">
       <TextBlock Text="{Binding Content}" TextWrapping="Wrap" AutomationProperties.Name="{Binding Content}" AutomationProperties.AutomationId="OperationPropertyLabel" />
     </DataTemplate>
@@ -14,7 +57,7 @@
       <TextBlock Text="{Binding}" TextWrapping="Wrap" />
     </DataTemplate>
   </Page.Resources>
-  <Grid>
+  <Grid Background="{ThemeResource SystemControlBackgroundChromeMediumLowBrush}">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
@@ -79,107 +122,24 @@
     </Grid>
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition x:Name="SettingsNavigationColumn" Width="208" />
+        <ColumnDefinition x:Name="SettingsNavigationColumn" Width="232" />
         <ColumnDefinition Width="*" />
       </Grid.ColumnDefinitions>
       <Border BorderThickness="0,0,1,0" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}">
         <Grid Padding="8,12,8,8">
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
           <TextBlock x:Name="SettingsLabel4" x:Uid="/VirtualMachineSettingsPage/SettingsNavigationTitle" Text="Settings" FontSize="20" FontWeight="SemiBold" Margin="12,0,0,12" TextWrapping="Wrap" />
-          <ListView Grid.Row="1" x:Name="SettingsNavigation" SelectionMode="Single" IsItemClickEnabled="False"
+          <TreeView Grid.Row="1" x:Name="SettingsNavigation" SelectionMode="Single"
+            ItemTemplate="{StaticResource SettingsNavigationTemplate}"
+            CanDragItems="False" CanReorderItems="False" AllowDrop="False"
             ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-            AutomationProperties.AutomationId="SettingsNavigation">
-            <ListView.ItemsPanel><ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate></ListView.ItemsPanel>
-          <ListViewItem x:Name="NavGeneral" AutomationProperties.Name="General &amp; system" AutomationProperties.AutomationId="TabGeneral" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE713;" FontSize="16" />
-              <TextBlock x:Name="NavGeneralLabel" Grid.Column="1" Text="General &amp; system" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavGpu" AutomationProperties.Name="Graphics" AutomationProperties.AutomationId="TabGpu" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE7F4;" FontSize="16" />
-              <TextBlock x:Name="NavGpuLabel" Grid.Column="1" Text="Graphics" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavStorage" AutomationProperties.Name="Storage" AutomationProperties.AutomationId="TabStorage" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE7F1;" FontSize="16" />
-              <TextBlock x:Name="NavStorageLabel" Grid.Column="1" Text="Storage" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavNetwork" AutomationProperties.Name="Network" AutomationProperties.AutomationId="TabNetwork" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE968;" FontSize="16" />
-              <TextBlock x:Name="NavNetworkLabel" Grid.Column="1" Text="Network" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavShares" AutomationProperties.Name="Shared folders" AutomationProperties.AutomationId="TabShares" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE8B7;" FontSize="16" />
-              <TextBlock x:Name="NavSharesLabel" Grid.Column="1" Text="Shared folders" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavSession" AutomationProperties.Name="Keyboard &amp; session" AutomationProperties.AutomationId="TabSession" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE765;" FontSize="16" />
-              <TextBlock x:Name="NavSessionLabel" Grid.Column="1" Text="Keyboard &amp; session" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavSerial" AutomationProperties.Name="Serial ports" AutomationProperties.AutomationId="TabSerial" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE88E;" FontSize="16" />
-              <TextBlock x:Name="NavSerialLabel" Grid.Column="1" Text="Serial ports" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavGuestTools" AutomationProperties.Name="Guest tools" AutomationProperties.AutomationId="TabGuestTools" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE90F;" FontSize="16" />
-              <TextBlock x:Name="NavGuestToolsLabel" Grid.Column="1" Text="Guest tools" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavHostManagement" AutomationProperties.Name="Host networking" AutomationProperties.AutomationId="TabHostManagement" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE943;" FontSize="16" />
-              <TextBlock x:Name="NavHostManagementLabel" Grid.Column="1" Text="Host networking" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavVmms" AutomationProperties.Name="Hyper-V manager" AutomationProperties.AutomationId="TabVmms" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE8A7;" FontSize="16" />
-              <TextBlock x:Name="NavVmmsLabel" Grid.Column="1" Text="Hyper-V manager" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavHcn" AutomationProperties.Name="Network resources" AutomationProperties.AutomationId="TabHcn" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE9CE;" FontSize="16" />
-              <TextBlock x:Name="NavHcnLabel" Grid.Column="1" Text="Network resources" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          <ListViewItem x:Name="NavAdvanced" AutomationProperties.Name="Advanced settings" AutomationProperties.AutomationId="TabAdvanced" HorizontalContentAlignment="Stretch" Padding="8,8" MinHeight="42">
-            <Grid ColumnSpacing="10">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE9D9;" FontSize="16" />
-              <TextBlock x:Name="NavAdvancedLabel" Grid.Column="1" Text="Advanced settings" TextWrapping="Wrap" VerticalAlignment="Center" />
-            </Grid>
-          </ListViewItem>
-          </ListView>
+            AutomationProperties.AutomationId="SettingsNavigation" />
         </Grid>
       </Border>
-      <Grid Grid.Column="1">
+      <Border Grid.Column="1" Margin="12,12,16,0" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" Background="{ThemeResource SystemControlBackgroundAltHighBrush}">
+      <Grid>
         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-        <TextBlock x:Name="SectionHeading" Text="General &amp; system" FontSize="24" FontWeight="SemiBold" Margin="24,16,24,4" TextWrapping="Wrap" AutomationProperties.AutomationId="SectionHeading" />
+        <TextBlock x:Name="SectionHeading" Text="General &amp; system" FontSize="22" FontWeight="SemiBold" Margin="24,16,24,4" TextWrapping="Wrap" AutomationProperties.AutomationId="SectionHeading" />
         <ScrollViewer Grid.Row="1" x:Name="SectionGeneral" Visibility="Visible" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
 
@@ -205,7 +165,7 @@
             <StackPanel x:Name="NameRow" Spacing="4">
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -229,7 +189,7 @@
             <StackPanel x:Name="ProcessorCountRow" Spacing="4">
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -254,7 +214,7 @@
             </StackPanel>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -299,81 +259,10 @@
               <TextBox x:Name="StorageIopsMaximumTextBox" x:Uid="/VirtualMachineSettingsPage/StorageIopsMaximumTextBox" Header="Storage IOPS limit (0 = default)" AutomationProperties.Name="Storage IOPS limit (0 = default)" AutomationProperties.AutomationId="StorageIopsMaximumTextBox" />
               <TextBox x:Name="StorageBandwidthMaximumTextBox" x:Uid="/VirtualMachineSettingsPage/StorageBandwidthMaximumTextBox" Header="Storage bandwidth limit (bytes/s; 0 = default)" AutomationProperties.Name="Storage bandwidth limit (bytes/s; 0 = default)" AutomationProperties.AutomationId="StorageBandwidthMaximumTextBox" />
             </StackPanel>
-            <StackPanel x:Name="SecureBootRow" Spacing="4">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="12" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="SettingsLabel12"
-                  x:Uid="/VirtualMachineSettingsPage/SecureBootLabel"
-                  MinWidth="0"
-                  VerticalAlignment="Center"
-                  Text="Secure Boot"
-                  TextWrapping="Wrap" />
-                <CheckBox
-                  x:Name="SecureBootCheckBox"
-                  x:Uid="/VirtualMachineSettingsPage/SecureBootCheckBox"
-                  Grid.Column="2"
-                  HorizontalAlignment="Left"
-                  AutomationProperties.HelpText="Check the boot loader signature during startup."
-                  AutomationProperties.Name="Secure Boot"
-                  ToolTipService.ToolTip="Check the boot loader signature during startup." AutomationProperties.AutomationId="SecureBootCheckBox" />
-              </Grid>
-            </StackPanel>
-            <StackPanel x:Name="TpmRow" Spacing="4">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="12" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="SettingsLabel13"
-                  x:Uid="/VirtualMachineSettingsPage/TpmLabel"
-                  MinWidth="0"
-                  VerticalAlignment="Center"
-                  Text="Virtual TPM (Trusted Platform Module)"
-                  TextWrapping="Wrap" />
-                <CheckBox
-                  x:Name="TpmCheckBox"
-                  x:Uid="/VirtualMachineSettingsPage/TpmCheckBox"
-                  Grid.Column="2"
-                  HorizontalAlignment="Left"
-                  AutomationProperties.HelpText="Enable a virtual security chip for features such as Windows 11 and BitLocker."
-                  AutomationProperties.Name="Trusted Platform Module (TPM)"
-                  ToolTipService.ToolTip="Enable a virtual security chip for features such as Windows 11 and BitLocker." AutomationProperties.AutomationId="TpmCheckBox" />
-              </Grid>
-              <TextBlock x:Name="SettingsLabel14"
-                x:Uid="/VirtualMachineSettingsPage/TpmNote"
-                FontSize="12"
-                Opacity="0.75"
-                Text="Note: You need Windows 11 Version 24H2 or later Host OS."
-                TextWrapping="Wrap" />
-            </StackPanel>
-            <StackPanel x:Name="VirtualizationExtensionsRow" Spacing="4">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="12" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="SettingsLabel15"
-                  x:Uid="/VirtualMachineSettingsPage/VirtualizationExtensionsLabel"
-                  MinWidth="0"
-                  VerticalAlignment="Center"
-                  Text="Nested virtualization"
-                  TextWrapping="Wrap" />
-                <CheckBox
-                  x:Name="VirtualizationExtensionsCheckBox"
-                  x:Uid="/VirtualMachineSettingsPage/VirtualizationExtensionsCheckBox"
-                  Grid.Column="2"
-                  HorizontalAlignment="Left"
-                  AutomationProperties.HelpText="Enable this when running Hyper-V, WSL 2 or another hypervisor inside the guest."
-                  AutomationProperties.Name="Expose Virtualization Extensions"
-                  ToolTipService.ToolTip="Enable this when running Hyper-V, WSL 2 or another hypervisor inside the guest." AutomationProperties.AutomationId="VirtualizationExtensionsCheckBox" />
-              </Grid>
-            </StackPanel>
+
+
+
+
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionGpu" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
@@ -386,7 +275,7 @@
               Text="GPU" TextWrapping="Wrap" />
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -412,27 +301,20 @@
               </ComboBox>
             </Grid>
             <StackPanel x:Name="EnableHostDriverStoreRow" Spacing="4">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="12" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
+              <CheckBox
+                  x:Name="EnableHostDriverStoreCheckBox"
+                  x:Uid="/VirtualMachineSettingsPage/EnableHostDriverStoreCheckBox"
+                  HorizontalAlignment="Stretch"
+                  AutomationProperties.HelpText="Expose read-only host GPU driver directories for the selected guest operating system. Linux uses Plan 9; Windows uses the driver store and Virtual SMB where supported."
+                  AutomationProperties.Name="Share Host Driver Store"
+                  ToolTipService.ToolTip="Expose read-only host GPU driver directories for the selected guest operating system. Linux uses Plan 9; Windows uses the driver store and Virtual SMB where supported." AutomationProperties.AutomationId="EnableHostDriverStoreCheckBox">
                 <TextBlock x:Name="SettingsLabel22"
                   x:Uid="/VirtualMachineSettingsPage/EnableHostDriverStoreLabel"
                   MinWidth="0"
                   VerticalAlignment="Center"
                   Text="Use host graphics drivers"
                   TextWrapping="Wrap" />
-                <CheckBox
-                  x:Name="EnableHostDriverStoreCheckBox"
-                  x:Uid="/VirtualMachineSettingsPage/EnableHostDriverStoreCheckBox"
-                  Grid.Column="2"
-                  HorizontalAlignment="Left"
-                  AutomationProperties.HelpText="Expose read-only host GPU driver directories for the selected guest operating system. Linux uses Plan 9; Windows uses the driver store and Virtual SMB where supported."
-                  AutomationProperties.Name="Share Host Driver Store"
-                  ToolTipService.ToolTip="Expose read-only host GPU driver directories for the selected guest operating system. Linux uses Plan 9; Windows uses the driver store and Virtual SMB where supported." AutomationProperties.AutomationId="EnableHostDriverStoreCheckBox" />
-              </Grid>
+              </CheckBox>
               <TextBlock x:Name="SettingsLabel23"
                 x:Uid="/VirtualMachineSettingsPage/ShareNote"
                 FontSize="12"
@@ -464,6 +346,7 @@
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionStorage" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
+<StackPanel x:Name="StorageOverviewPanel" Spacing="8">
             <TextBlock x:Name="SettingsLabel26"
               x:Uid="/VirtualMachineSettingsPage/ScsiDeviceTitle"
               Margin="0,8,0,0"
@@ -491,7 +374,11 @@
             <TextBlock x:Name="SummaryDiskResultTextBox" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryDiskResultTextBox" />
             <CheckBox x:Name="DetailsDiskResultTextBox" x:Uid="/VirtualMachineSettingsPage/DetailsDiskResultTextBox" Content="Show technical details" AutomationProperties.AutomationId="DetailsDiskResultTextBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
             <TreeView x:Name="DiskResultTextBoxTree" Visibility="Collapsed" MaxHeight="320" SelectionMode="None" CanDragItems="False" AllowDrop="False" AutomationProperties.AutomationId="DiskResultTextBoxTree"  ItemTemplate="{StaticResource OperationPropertyTemplate}" />
-            <StackPanel x:Name="ScsiDevicePanel" Spacing="4" />
+            </StackPanel>
+<StackPanel x:Name="ScsiControllerPanel" Spacing="4" />
+<StackPanel x:Name="ScsiDevicePanel" Spacing="4" />
+<StackPanel x:Name="StorageActionsPanel" Spacing="8">
+            <Button x:Name="AddScsiControllerButton" Content="Add SCSI controller" AutomationProperties.AutomationId="AddScsiControllerButton" />
             <Button
               x:Name="AddScsiDeviceButton"
               x:Uid="/VirtualMachineSettingsPage/AddScsiDeviceButton"
@@ -512,7 +399,7 @@
                 Text="State Files" TextWrapping="Wrap" />
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -534,7 +421,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -560,11 +447,12 @@
                 Opacity="0.75"
                 Text="Note: The relative path is supported."
                 TextWrapping="Wrap" />
-            </StackPanel>
+            </StackPanel></StackPanel>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionNetwork" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
+<StackPanel x:Name="NetworkOverviewPanel" Spacing="8">
             <TextBlock x:Name="SettingsLabel39"
               x:Uid="/VirtualMachineSettingsPage/NetworkAdapterTitle"
               Margin="0,8,0,0"
@@ -577,7 +465,9 @@
               Opacity="0.75"
               Text="Add a network adapter and choose the network it connects to. The default switch provides internet access on most computers."
               TextWrapping="Wrap" />
-            <StackPanel x:Name="NetworkAdapterPanel" Spacing="4" />
+            </StackPanel>
+<StackPanel x:Name="NetworkAdapterPanel" Spacing="4" />
+<StackPanel x:Name="NetworkActionsPanel" Spacing="8">
             <Button
               x:Name="AddNetworkAdapterButton"
               x:Uid="/VirtualMachineSettingsPage/AddNetworkAdapterButton"
@@ -618,12 +508,13 @@
             </Grid>
             <TextBlock x:Name="SummaryNetworkDiagnosticsTextBox" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryNetworkDiagnosticsTextBox" />
             <CheckBox x:Name="DetailsNetworkDiagnosticsTextBox" x:Uid="/VirtualMachineSettingsPage/DetailsNetworkDiagnosticsTextBox" Content="Show technical details" AutomationProperties.AutomationId="DetailsNetworkDiagnosticsTextBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-            <TreeView x:Name="NetworkDiagnosticsTextBoxTree" Visibility="Collapsed" MaxHeight="320" SelectionMode="None" CanDragItems="False" AllowDrop="False" AutomationProperties.AutomationId="NetworkDiagnosticsTextBoxTree"  ItemTemplate="{StaticResource OperationPropertyTemplate}" />
+            <TreeView x:Name="NetworkDiagnosticsTextBoxTree" Visibility="Collapsed" MaxHeight="320" SelectionMode="None" CanDragItems="False" AllowDrop="False" AutomationProperties.AutomationId="NetworkDiagnosticsTextBoxTree"  ItemTemplate="{StaticResource OperationPropertyTemplate}" /></StackPanel>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionShares" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="12" MaxWidth="920" HorizontalAlignment="Stretch">
             <StackPanel x:Name="Plan9ShareSection" Spacing="4">
+<StackPanel x:Name="Plan9OverviewPanel" Spacing="8">
               <TextBlock x:Name="SettingsLabel51"
                 x:Uid="/VirtualMachineSettingsPage/Plan9ShareTitle"
                 Margin="0,8,0,0"
@@ -636,7 +527,9 @@
                 Opacity="0.75"
                 Text="Configure 9P shares over Hyper-V sockets. Linux guests can add, remove or change shares while running; busy mounts prevent removal. Automatic mounts use /media. Other guests require shutdown for changes."
                 TextWrapping="Wrap" />
-              <StackPanel x:Name="Plan9SharePanel" Spacing="4" />
+              </StackPanel>
+<StackPanel x:Name="Plan9SharePanel" Spacing="4" />
+<StackPanel x:Name="Plan9ActionsPanel" Spacing="8">
               <Button
                 x:Name="AddPlan9ShareButton"
                 x:Uid="/VirtualMachineSettingsPage/AddPlan9ShareButton"
@@ -653,9 +546,10 @@
                 FontSize="12"
                 Opacity="0.75"
                 Text="When sharing host graphics drivers, keep their reserved share names unchanged."
-                TextWrapping="Wrap" />
+                TextWrapping="Wrap" /></StackPanel>
             </StackPanel>
             <StackPanel x:Name="VirtualSmbShareSection" Spacing="4">
+<StackPanel x:Name="SmbOverviewPanel" Spacing="8">
               <TextBlock x:Name="SettingsLabel55"
                 x:Uid="/VirtualMachineSettingsPage/VirtualSmbShareTitle"
                 Margin="0,8,0,0"
@@ -672,7 +566,9 @@
                 x:Uid="/VirtualMachineSettingsPage/VirtualSmbLiveNote"
                 Visibility="Collapsed" FontSize="12" Opacity="0.75" TextWrapping="Wrap"
                 Text="Add exports to an existing VSMB device or change automatic mounting while Windows is running. Shut down the VM to remove or replace exports." />
-              <StackPanel x:Name="VirtualSmbSharePanel" Spacing="4" />
+              </StackPanel>
+<StackPanel x:Name="VirtualSmbSharePanel" Spacing="4" />
+<StackPanel x:Name="SmbActionsPanel" Spacing="8">
               <Button
                 x:Name="AddVirtualSmbShareButton"
                 x:Uid="/VirtualMachineSettingsPage/AddVirtualSmbShareButton"
@@ -689,39 +585,33 @@
                 FontSize="12"
                 Opacity="0.75"
                 Text="When sharing host graphics drivers, keep their reserved share names unchanged."
-                TextWrapping="Wrap" />
+                TextWrapping="Wrap" /></StackPanel>
             </StackPanel>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionSession" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
-            <TextBlock x:Name="SettingsLabel59"
+            <StackPanel x:Name="SessionKeyboardPanel" Spacing="8">
+<TextBlock x:Name="SettingsLabel59"
               x:Uid="/VirtualMachineSettingsPage/KeyboardTitle"
               Margin="0,8,0,0"
               FontSize="16"
               FontWeight="SemiBold"
               Text="Keyboard" TextWrapping="Wrap" />
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            <CheckBox
+                x:Name="RedirectKeyCombinationsCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectKeyCombinationsCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Send keyboard shortcuts to the guest."
+                AutomationProperties.Name="Send keyboard shortcuts to the guest"
+                ToolTipService.ToolTip="Send keyboard shortcuts to the guest." AutomationProperties.AutomationId="RedirectKeyCombinationsCheckBox">
               <TextBlock x:Name="SettingsLabel60"
                 x:Uid="/VirtualMachineSettingsPage/RedirectKeyCombinationsLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Send keyboard shortcuts to the guest"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectKeyCombinationsCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectKeyCombinationsCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Send keyboard shortcuts to the guest."
-                AutomationProperties.Name="Send keyboard shortcuts to the guest"
-                ToolTipService.ToolTip="Send keyboard shortcuts to the guest." AutomationProperties.AutomationId="RedirectKeyCombinationsCheckBox" />
-            </Grid>
+            </CheckBox>
             <ComboBox x:Name="ClipboardKeyboardLayoutComboBox" x:Uid="/VirtualMachineSettingsPage/ClipboardKeyboardLayoutChoice" Header="Clipboard keyboard layout" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ClipboardKeyboardLayoutComboBox" />
             <TextBox Visibility="Collapsed" x:Name="ClipboardKeyboardLayoutTextBox" x:Uid="/VirtualMachineSettingsPage/ClipboardKeyboardLayoutTextBox"
               Header="Custom keyboard layout code" PlaceholderText="00000409"
@@ -741,7 +631,7 @@
               TextWrapping="Wrap" Opacity="0.8" />
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -766,7 +656,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -791,7 +681,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -816,7 +706,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -841,7 +731,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -866,7 +756,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -891,7 +781,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -916,7 +806,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -941,7 +831,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -970,243 +860,168 @@
               Opacity="0.75"
               Text="Choose the key to press with the modifier keys described for each shortcut. For other keys, choose a custom key code."
               TextWrapping="Wrap" />
-            <TextBlock x:Name="SettingsLabel74"
+            </StackPanel>
+<StackPanel x:Name="SessionRedirectionPanel" Spacing="8">
+<TextBlock Visibility="Collapsed" x:Name="SettingsLabel74"
               x:Uid="/VirtualMachineSettingsPage/EnhancedSessionTitle"
               Margin="0,8,0,0"
               FontSize="16"
               FontWeight="SemiBold"
               Text="Enhanced Session" TextWrapping="Wrap" />
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            <CheckBox
+                x:Name="RedirectAudioCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectAudioCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Play guest audio on this computer."
+                AutomationProperties.Name="Play guest audio on this computer"
+                ToolTipService.ToolTip="Play guest audio on this computer." AutomationProperties.AutomationId="RedirectAudioCheckBox">
               <TextBlock x:Name="SettingsLabel75"
                 x:Uid="/VirtualMachineSettingsPage/RedirectAudioLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Play guest audio on this computer"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectAudioCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectAudioCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Play guest audio on this computer."
-                AutomationProperties.Name="Play guest audio on this computer"
-                ToolTipService.ToolTip="Play guest audio on this computer." AutomationProperties.AutomationId="RedirectAudioCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectAudioCaptureCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectAudioCaptureCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share the microphone."
+                AutomationProperties.Name="Share the microphone"
+                ToolTipService.ToolTip="Share the microphone." AutomationProperties.AutomationId="RedirectAudioCaptureCheckBox">
               <TextBlock x:Name="SettingsLabel76"
                 x:Uid="/VirtualMachineSettingsPage/RedirectAudioCaptureLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share the microphone"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectAudioCaptureCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectAudioCaptureCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share the microphone."
-                AutomationProperties.Name="Share the microphone"
-                ToolTipService.ToolTip="Share the microphone." AutomationProperties.AutomationId="RedirectAudioCaptureCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectDrivesCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectDrivesCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share local drives."
+                AutomationProperties.Name="Share local drives"
+                ToolTipService.ToolTip="Share local drives." AutomationProperties.AutomationId="RedirectDrivesCheckBox">
               <TextBlock x:Name="SettingsLabel77"
                 x:Uid="/VirtualMachineSettingsPage/RedirectDrivesLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share local drives"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectDrivesCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectDrivesCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share local drives."
-                AutomationProperties.Name="Share local drives"
-                ToolTipService.ToolTip="Share local drives." AutomationProperties.AutomationId="RedirectDrivesCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectPrintersCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectPrintersCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share printers."
+                AutomationProperties.Name="Share printers"
+                ToolTipService.ToolTip="Share printers." AutomationProperties.AutomationId="RedirectPrintersCheckBox">
               <TextBlock x:Name="SettingsLabel78"
                 x:Uid="/VirtualMachineSettingsPage/RedirectPrintersLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share printers"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectPrintersCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectPrintersCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share printers."
-                AutomationProperties.Name="Share printers"
-                ToolTipService.ToolTip="Share printers." AutomationProperties.AutomationId="RedirectPrintersCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectPortsCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectPortsCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share serial and parallel ports."
+                AutomationProperties.Name="Share serial and parallel ports"
+                ToolTipService.ToolTip="Share serial and parallel ports." AutomationProperties.AutomationId="RedirectPortsCheckBox">
               <TextBlock x:Name="SettingsLabel79"
                 x:Uid="/VirtualMachineSettingsPage/RedirectPortsLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share serial and parallel ports"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectPortsCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectPortsCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share serial and parallel ports."
-                AutomationProperties.Name="Share serial and parallel ports"
-                ToolTipService.ToolTip="Share serial and parallel ports." AutomationProperties.AutomationId="RedirectPortsCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectSmartCardsCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectSmartCardsCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share smart cards."
+                AutomationProperties.Name="Share smart cards"
+                ToolTipService.ToolTip="Share smart cards." AutomationProperties.AutomationId="RedirectSmartCardsCheckBox">
               <TextBlock x:Name="SettingsLabel80"
                 x:Uid="/VirtualMachineSettingsPage/RedirectSmartCardsLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share smart cards"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectSmartCardsCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectSmartCardsCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share smart cards."
-                AutomationProperties.Name="Share smart cards"
-                ToolTipService.ToolTip="Share smart cards." AutomationProperties.AutomationId="RedirectSmartCardsCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectClipboardCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectClipboardCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share the clipboard."
+                AutomationProperties.Name="Share the clipboard"
+                ToolTipService.ToolTip="Share the clipboard." AutomationProperties.AutomationId="RedirectClipboardCheckBox">
               <TextBlock x:Name="SettingsLabel81"
                 x:Uid="/VirtualMachineSettingsPage/RedirectClipboardLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share the clipboard"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectClipboardCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectClipboardCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share the clipboard."
-                AutomationProperties.Name="Share the clipboard"
-                ToolTipService.ToolTip="Share the clipboard." AutomationProperties.AutomationId="RedirectClipboardCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectDevicesCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectDevicesCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share local devices."
+                AutomationProperties.Name="Share local devices"
+                ToolTipService.ToolTip="Share local devices." AutomationProperties.AutomationId="RedirectDevicesCheckBox">
               <TextBlock x:Name="SettingsLabel82"
                 x:Uid="/VirtualMachineSettingsPage/RedirectDevicesLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share local devices"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectDevicesCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectDevicesCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share local devices."
-                AutomationProperties.Name="Share local devices"
-                ToolTipService.ToolTip="Share local devices." AutomationProperties.AutomationId="RedirectDevicesCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectPOSDevicesCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectPOSDevicesCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share point-of-sale devices."
+                AutomationProperties.Name="Share point-of-sale devices"
+                ToolTipService.ToolTip="Share point-of-sale devices." AutomationProperties.AutomationId="RedirectPOSDevicesCheckBox">
               <TextBlock x:Name="SettingsLabel83"
                 x:Uid="/VirtualMachineSettingsPage/RedirectPOSDevicesLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share point-of-sale devices"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectPOSDevicesCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectPOSDevicesCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share point-of-sale devices."
-                AutomationProperties.Name="Share point-of-sale devices"
-                ToolTipService.ToolTip="Share point-of-sale devices." AutomationProperties.AutomationId="RedirectPOSDevicesCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectDynamicDrivesCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectDynamicDrivesCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share newly connected drives."
+                AutomationProperties.Name="Share newly connected drives"
+                ToolTipService.ToolTip="Share newly connected drives." AutomationProperties.AutomationId="RedirectDynamicDrivesCheckBox">
               <TextBlock x:Name="SettingsLabel84"
                 x:Uid="/VirtualMachineSettingsPage/RedirectDynamicDrivesLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share newly connected drives"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectDynamicDrivesCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectDynamicDrivesCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share newly connected drives."
-                AutomationProperties.Name="Share newly connected drives"
-                ToolTipService.ToolTip="Share newly connected drives." AutomationProperties.AutomationId="RedirectDynamicDrivesCheckBox" />
-            </Grid>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
+            </CheckBox>
+            <CheckBox
+                x:Name="RedirectDynamicDevicesCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/RedirectDynamicDevicesCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="Share newly connected devices."
+                AutomationProperties.Name="Share newly connected devices"
+                ToolTipService.ToolTip="Share newly connected devices." AutomationProperties.AutomationId="RedirectDynamicDevicesCheckBox">
               <TextBlock x:Name="SettingsLabel85"
                 x:Uid="/VirtualMachineSettingsPage/RedirectDynamicDevicesLabel"
                 MinWidth="0"
                 VerticalAlignment="Center"
                 Text="Share newly connected devices"
                 TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="RedirectDynamicDevicesCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/RedirectDynamicDevicesCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="Share newly connected devices."
-                AutomationProperties.Name="Share newly connected devices"
-                ToolTipService.ToolTip="Share newly connected devices." AutomationProperties.AutomationId="RedirectDynamicDevicesCheckBox" />
-            </Grid>
+            </CheckBox>
             <TextBlock x:Name="SettingsLabel86" x:Uid="/VirtualMachineSettingsPage/DriveTitleTextBlock" Text="Drives" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsLabel87"
               x:Uid="/VirtualMachineSettingsPage/DriveDescription"
@@ -1218,7 +1033,7 @@
               x:Uid="/VirtualMachineSettingsPage/RefreshDriveButton"
               Click="RefreshDriveButtonClick"
               Content="Refresh" AutomationProperties.AutomationId="RefreshDriveButton" />
-            <TextBlock x:Name="DriveRefreshError" TextWrapping="Wrap" />
+            <TextBlock x:Name="DriveRefreshError" Visibility="Collapsed" TextWrapping="Wrap" />
             <StackPanel x:Name="DrivePanel" />
             <TextBlock x:Name="SettingsLabel89" x:Uid="/VirtualMachineSettingsPage/DeviceTitleTextBlock" Text="Devices" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsLabel90"
@@ -1231,8 +1046,96 @@
               x:Uid="/VirtualMachineSettingsPage/RefreshDeviceButton"
               Click="RefreshDeviceButtonClick"
               Content="Refresh" AutomationProperties.AutomationId="RefreshDeviceButton" />
-            <TextBlock x:Name="DeviceRefreshError" TextWrapping="Wrap" />
+            <TextBlock x:Name="DeviceRefreshError" Visibility="Collapsed" TextWrapping="Wrap" />
             <StackPanel x:Name="DevicePanel" />
+            </StackPanel>
+<StackPanel x:Name="SessionDisplayPanel" Spacing="8">
+<TextBlock Visibility="Collapsed" x:Name="SettingsLabel249"
+              x:Uid="/VirtualMachineSettingsPage/VideoMonitorTitle"
+              Margin="0,8,0,0"
+              FontSize="16"
+              FontWeight="SemiBold"
+              Text="Display" TextWrapping="Wrap" />
+            <StackPanel x:Name="HorizontalResolutionRow" Spacing="4">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="172" />
+                  <ColumnDefinition Width="12" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SettingsLabel250"
+                  x:Uid="/VirtualMachineSettingsPage/HorizontalResolutionLabel"
+                  MinWidth="0"
+                  VerticalAlignment="Center"
+                  Text="Horizontal Resolution"
+                  TextWrapping="Wrap" />
+                <TextBox
+                  x:Name="HorizontalResolutionTextBox"
+                  x:Uid="/VirtualMachineSettingsPage/HorizontalResolutionTextBox"
+                  Grid.Column="2"
+                  MinWidth="96"
+                  HorizontalAlignment="Stretch"
+                  InputScope="Number" AutomationProperties.HelpText="(Optional) The horizontal resolution of the video monitor of virtual machine."
+                  AutomationProperties.Name="Horizontal Resolution"
+                  ToolTipService.ToolTip="(Optional) The horizontal resolution of the video monitor of virtual machine." AutomationProperties.AutomationId="HorizontalResolutionTextBox" />
+              </Grid>
+            </StackPanel>
+            <StackPanel x:Name="VerticalResolutionRow" Spacing="4">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="172" />
+                  <ColumnDefinition Width="12" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="SettingsLabel251"
+                  x:Uid="/VirtualMachineSettingsPage/VerticalResolutionLabel"
+                  MinWidth="0"
+                  VerticalAlignment="Center"
+                  Text="Vertical Resolution"
+                  TextWrapping="Wrap" />
+                <TextBox
+                  x:Name="VerticalResolutionTextBox"
+                  x:Uid="/VirtualMachineSettingsPage/VerticalResolutionTextBox"
+                  Grid.Column="2"
+                  MinWidth="96"
+                  HorizontalAlignment="Stretch"
+                  InputScope="Number" AutomationProperties.HelpText="(Optional) The vertical resolution of the video monitor of virtual machine."
+                  AutomationProperties.Name="Vertical Resolution"
+                  ToolTipService.ToolTip="(Optional) The vertical resolution of the video monitor of virtual machine." AutomationProperties.AutomationId="VerticalResolutionTextBox" />
+              </Grid>
+              <TextBlock x:Name="SettingsLabel252"
+                x:Uid="/VirtualMachineSettingsPage/ResolutionNote"
+                FontSize="12"
+                Opacity="0.75"
+                Text="Note: Only the Basic Session Mode is constrainted with this setting."
+                TextWrapping="Wrap" />
+            </StackPanel>
+            <CheckBox
+                x:Name="DisableDpiScalingCheckBox"
+                x:Uid="/VirtualMachineSettingsPage/DisableDpiScalingCheckBox"
+                HorizontalAlignment="Stretch"
+                AutomationProperties.HelpText="(Optional) Disable the DPI scaling for the Basic Session Mode of virtual machine if set it true."
+                AutomationProperties.Name="Disable Basic Session DPI Scaling"
+                ToolTipService.ToolTip="(Optional) Disable the DPI scaling for the Basic Session Mode of virtual machine if set it true." AutomationProperties.AutomationId="DisableDpiScalingCheckBox">
+              <TextBlock x:Name="SettingsLabel253"
+                x:Uid="/VirtualMachineSettingsPage/DisableDpiScalingLabel"
+                MinWidth="0"
+                VerticalAlignment="Center"
+                Text="Disable Basic Session DPI Scaling"
+                TextWrapping="Wrap" />
+            </CheckBox>
+            <CheckBox x:Name="DpiOverrideCheckBox" x:Uid="/VirtualMachineSettingsPage/DpiOverride" Content="Override display scaling" AutomationProperties.AutomationId="DpiOverrideCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+            <StackPanel x:Name="DpiScaleRangePanel" Spacing="4">
+                <TextBlock x:Name="DpiScaleRangeLabel" Text="Display scaling (100–500%)" TextWrapping="Wrap" />
+                <Grid ColumnSpacing="8">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                  <Slider x:Name="DpiScaleSlider" Minimum="100" Maximum="500" StepFrequency="1" SmallChange="25" LargeChange="50" HorizontalAlignment="Stretch" VerticalAlignment="Center" AutomationProperties.AutomationId="DpiScaleSlider" />
+                  <TextBox x:Name="DpiScaleTextBox" AutomationProperties.AutomationId="DpiScaleTextBox" AutomationProperties.Name="Display scaling" InputScope="Number"  Grid.Column="1" Width="100" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            <CheckBox x:Name="ContentResizingCheckBox" x:Uid="/VirtualMachineSettingsPage/ContentResizing" Content="Resize the enhanced-session desktop with the window" AutomationProperties.AutomationId="ContentResizingCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+            <CheckBox x:Name="ConnectionBarCheckBox" x:Uid="/VirtualMachineSettingsPage/ConnectionBar" Content="Show connection bar in full screen" AutomationProperties.AutomationId="ConnectionBarCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+</StackPanel>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionSerial" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
@@ -1246,7 +1149,7 @@
             <StackPanel x:Name="UefiConsoleRow" Spacing="4">
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -1274,7 +1177,7 @@
             </StackPanel>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -1296,7 +1199,7 @@
             </Grid>
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
               </Grid.ColumnDefinitions>
@@ -1341,14 +1244,18 @@
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionGuestTools" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
-            <TextBlock x:Name="SettingsLabel107" x:Uid="/VirtualMachineSettingsPage/GuestToolsTitle" Text="Guest agent" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <StackPanel x:Name="GuestStatusPanel" Spacing="8">
+<TextBlock x:Name="SettingsLabel107" x:Uid="/VirtualMachineSettingsPage/GuestToolsTitle" Text="Guest agent" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsLabel108" x:Uid="/VirtualMachineSettingsPage/GuestToolsNote" Text="Install the NanaBox guest agent in the Windows or Linux VM, then start the VM to query it over Hyper-V sockets." TextWrapping="Wrap" />
-            <StackPanel Spacing="8">
-              <Button x:Name="GuestHeartbeatControl" x:Uid="/VirtualMachineSettingsPage/GuestHeartbeat" Content="Check heartbeat" Tag="Heartbeat" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestHeartbeatButton" />
-              <Button x:Name="GuestInformationControl" x:Uid="/VirtualMachineSettingsPage/GuestInformation" Content="System information" Tag="GuestInformation" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestInformationButton" />
-              <Button x:Name="GuestDiagnosticsControl" x:Uid="/VirtualMachineSettingsPage/GuestDiagnostics" Content="Network diagnostics" Tag="Diagnostics" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestDiagnosticsButton" />
-            </StackPanel>
-            <TextBlock x:Name="SettingsLabel109" x:Uid="/VirtualMachineSettingsPage/GuestPlan9Title" Text="Shared folders and GPU drivers" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
+            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Button Grid.Column="0" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" x:Name="GuestHeartbeatControl" x:Uid="/VirtualMachineSettingsPage/GuestHeartbeat" Content="Check heartbeat" Tag="Heartbeat" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestHeartbeatButton" />
+              <Button Grid.Column="1" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" x:Name="GuestInformationControl" x:Uid="/VirtualMachineSettingsPage/GuestInformation" Content="System information" Tag="GuestInformation" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestInformationButton" />
+              <Button Grid.Column="2" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" x:Name="GuestDiagnosticsControl" x:Uid="/VirtualMachineSettingsPage/GuestDiagnostics" Content="Network diagnostics" Tag="Diagnostics" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestDiagnosticsButton" />
+            </Grid>
+
+</StackPanel>
+<StackPanel x:Name="GuestMountToolsPanel" Spacing="8">
+<TextBlock Visibility="Collapsed" x:Name="SettingsLabel109" x:Uid="/VirtualMachineSettingsPage/GuestPlan9Title" Text="Shared folders and GPU drivers" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
             <TextBlock x:Name="GuestLinuxShareNote" x:Uid="/VirtualMachineSettingsPage/GuestPlan9Note" Text="The guest mounts enabled shares under /media. Specify a share name to mount or unmount it, and optionally choose an empty guest directory." TextWrapping="Wrap" Opacity="0.75" />
             <TextBlock x:Name="GuestWindowsShareNote" x:Uid="/VirtualMachineSettingsPage/GuestWindowsShareNote"
               Text="Native VSMB shares use NanaBox Guest Shares under ProgramData. Mount or unmount a configured share by name. WinFsp 9P shares use NanaBox Guest 9P; the optional mount directory applies only to 9P. Unmounting VSMB removes the local directory mapping while the host share remains configured."
@@ -1372,7 +1279,10 @@
             </Grid>
               </StackPanel>
             </StackPanel>
-            <TextBlock x:Name="SettingsLabel110" x:Uid="/VirtualMachineSettingsPage/GuestClockTitle" Text="Guest clock" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
+
+</StackPanel>
+<StackPanel x:Name="GuestClockToolsPanel" Spacing="8">
+<TextBlock Visibility="Collapsed" x:Name="SettingsLabel110" x:Uid="/VirtualMachineSettingsPage/GuestClockTitle" Text="Guest clock" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsLabel111" x:Uid="/VirtualMachineSettingsPage/GuestClockNote" Text="Changing the guest clock requires explicit permission in the guest service." TextWrapping="Wrap" Opacity="0.75" />
             <Grid ColumnSpacing="8" RowSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -1380,7 +1290,10 @@
               <Button x:Name="GuestClockQueryControl" x:Uid="/VirtualMachineSettingsPage/GuestClockQuery" Content="Check clock offset" Tag="TimeQuery" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestClockQueryButton"  Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
               <Button x:Name="GuestClockSyncControl" x:Uid="/VirtualMachineSettingsPage/GuestClockSync" Content="Synchronize to host clock" Tag="TimeSync" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestClockSyncButton"  Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
             </Grid>
-            <TextBlock x:Name="SettingsLabel112" x:Uid="/VirtualMachineSettingsPage/GuestExchangeTitle" Text="File exchange" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
+
+</StackPanel>
+<StackPanel x:Name="GuestFileToolsPanel" Spacing="8">
+<TextBlock Visibility="Collapsed" x:Name="SettingsLabel112" x:Uid="/VirtualMachineSettingsPage/GuestExchangeTitle" Text="File exchange" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsLabel113" x:Uid="/VirtualMachineSettingsPage/GuestExchangeNote" Text="Files are transferred into the configured exchange directory in the guest. Transfers verify SHA-256 before publishing the destination." TextWrapping="Wrap" Opacity="0.75" />
             <TextBox x:Name="GuestFileNameTextBox" x:Uid="/VirtualMachineSettingsPage/GuestFileName" Header="Guest exchange filename" AutomationProperties.AutomationId="GuestFileNameTextBox" />
             <TextBox x:Name="GuestFilePathTextBox" x:Uid="/VirtualMachineSettingsPage/GuestFilePath" Header="Local file path" AutomationProperties.AutomationId="GuestFilePathTextBox" />
@@ -1398,21 +1311,24 @@
               <Button x:Name="GuestDownloadControl" x:Uid="/VirtualMachineSettingsPage/GuestDownload" Content="Download from guest" Tag="FileDownload" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestDownloadButton"  Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
               <Button x:Name="GuestCancelControl" x:Uid="/VirtualMachineSettingsPage/GuestCancel" Content="Cancel transfer" Tag="Cancel" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestCancelButton" IsEnabled="False"  Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
             </Grid>
-            <TextBlock x:Name="SummaryGuestToolsResult" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryGuestToolsResult" />
+
+</StackPanel>
+<TextBlock x:Name="SummaryGuestToolsResult" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryGuestToolsResult" />
             <CheckBox x:Name="DetailsGuestToolsResult" x:Uid="/VirtualMachineSettingsPage/DetailsGuestToolsResult" Content="Show technical details" AutomationProperties.AutomationId="DetailsGuestToolsResult"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
             <TreeView x:Name="GuestToolsResultTree" Visibility="Collapsed" MaxHeight="320" SelectionMode="None" CanDragItems="False" AllowDrop="False" AutomationProperties.AutomationId="GuestToolsResultTree"  ItemTemplate="{StaticResource OperationPropertyTemplate}" />
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionHostManagement" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
-            <TextBlock x:Name="SettingsLabel41" x:Uid="/VirtualMachineSettingsPage/HostNetworksTitle" Text="Virtual networks on this computer" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
+            <StackPanel x:Name="HostNetworkToolsPanel" Spacing="8">
+<TextBlock x:Name="SettingsLabel41" x:Uid="/VirtualMachineSettingsPage/HostNetworksTitle" Text="Virtual networks on this computer" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
             <ComboBox x:Name="HostNetworksComboBox" x:Uid="/VirtualMachineSettingsPage/HostNetworksPicker" Header="Available networks" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="HostNetworksComboBox" />
             <Grid ColumnSpacing="8" RowSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
               <Button x:Name="RefreshNetworksControl" x:Uid="/VirtualMachineSettingsPage/RefreshNetworks" Content="Refresh" Click="RefreshNetworksButtonClick" AutomationProperties.AutomationId="RefreshNetworks"  Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
               <Button x:Name="InspectNetworkControl" x:Uid="/VirtualMachineSettingsPage/InspectNetwork" Content="Properties" Click="InspectNetworkButtonClick" AutomationProperties.AutomationId="InspectNetwork"  Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-              <Button x:Name="DeleteNetworkControl" x:Uid="/VirtualMachineSettingsPage/DeleteNetwork" Content="Delete managed network" Click="DeleteNetworkButtonClick" AutomationProperties.AutomationId="DeleteNetwork"  Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+              <Button x:Name="DeleteNetworkControl" x:Uid="/VirtualMachineSettingsPage/DeleteNetwork" Content="Delete managed network" Click="DeleteNetworkButtonClick" AutomationProperties.AutomationId="DeleteNetwork"  Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}"  Style="{StaticResource NanaBoxDangerButtonStyle}"/>
             </Grid>
             <TextBlock x:Name="SummaryNetworkPropertiesTextBox" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryNetworkPropertiesTextBox" />
             <CheckBox x:Name="DetailsNetworkPropertiesTextBox" x:Uid="/VirtualMachineSettingsPage/DetailsNetworkPropertiesTextBox" Content="Show technical details" AutomationProperties.AutomationId="DetailsNetworkPropertiesTextBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
@@ -1436,27 +1352,38 @@
               <ContentControl x:Name="NetworkAdvancedSettingsEditorContainer" HorizontalContentAlignment="Stretch"><StackPanel x:Name="NetworkAdvancedSettingsEditor" Spacing="8" AutomationProperties.AutomationId="NetworkAdvancedSettingsEditor" /></ContentControl>
               <TextBlock x:Name="SettingsLabel42" x:Uid="/VirtualMachineSettingsPage/NetworkAdvancedNote" Text="Add individual network properties and select their value types. The network name and identifier are assigned automatically." TextWrapping="Wrap" Opacity="0.75" />
             </StackPanel>
-            <Button x:Name="CreateNetworkControl" x:Uid="/VirtualMachineSettingsPage/CreateNetwork" Content="Create managed network" Click="CreateNetworkButtonClick" AutomationProperties.AutomationId="CreateNetwork" />
+            <Button x:Name="CreateNetworkControl" x:Uid="/VirtualMachineSettingsPage/CreateNetwork" Content="Create managed network" Click="CreateNetworkButtonClick" AutomationProperties.AutomationId="CreateNetwork"  Style="{StaticResource AccentButtonStyle}"/>
             <TextBlock x:Name="SettingsLabel43" x:Uid="/VirtualMachineSettingsPage/NetworkManagerNote" Text="Refresh after creating a network. Add a NIC and choose the network to attach it." TextWrapping="Wrap" Opacity="0.75" />
-            <TextBlock x:Name="SettingsLabel114" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTitle" Text="Hyper-V virtual switches" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
-            <TextBlock x:Name="SettingsLabel115" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchNote" Text="Create and remove NanaBox-managed switches. Connect a VM through the HCN network picker when the switch is exposed by HCN." TextWrapping="Wrap" Opacity="0.75" />
-            <ComboBox x:Name="ManagedSwitchesComboBox" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchesComboBox" Header="Switches" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ManagedSwitchesComboBox"></ComboBox>
-            <Grid ColumnSpacing="8" RowSpacing="8">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-              <Button x:Name="SettingsLabel116" x:Uid="/VirtualMachineSettingsPage/SwitchListButton" Content="Refresh switches" Tag="SwitchList" Click="HostManagementButtonClick" AutomationProperties.AutomationId="SwitchListButton"  Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-              <Button x:Name="SettingsLabel117" x:Uid="/VirtualMachineSettingsPage/SwitchDeleteButton" Content="Delete selected switch" Tag="SwitchDelete" Click="HostManagementButtonClick" AutomationProperties.AutomationId="SwitchDeleteButton"  Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-            </Grid>
-            <TextBox x:Name="ManagedSwitchNameTextBox" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchNameTextBox" Header="New switch name" AutomationProperties.AutomationId="ManagedSwitchNameTextBox" />
-            <ComboBox x:Name="ManagedSwitchTypeComboBox" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTypeComboBox" Header="Switch type" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ManagedSwitchTypeComboBox" SelectedIndex="0"><ComboBoxItem x:Name="SettingsLabel118" Tag="Internal" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTypeComboBoxInternal" Content="Internal" AutomationProperties.AutomationId="ManagedSwitchTypeComboBoxInternal" /><ComboBoxItem x:Name="SettingsLabel119" Tag="Private" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTypeComboBoxPrivate" Content="Private" AutomationProperties.AutomationId="ManagedSwitchTypeComboBoxPrivate" /><ComboBoxItem x:Name="SettingsLabel120" Tag="External" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTypeComboBoxExternal" Content="External" AutomationProperties.AutomationId="ManagedSwitchTypeComboBoxExternal" /></ComboBox>
-            <ComboBox x:Name="PhysicalAdaptersComboBox" x:Uid="/VirtualMachineSettingsPage/PhysicalAdaptersComboBox" Header="Physical adapter (external switch)" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="PhysicalAdaptersComboBox"></ComboBox>
-            <Grid ColumnSpacing="8" RowSpacing="8">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-              <Button x:Name="SettingsLabel121" x:Uid="/VirtualMachineSettingsPage/AdapterListButton" Content="Refresh adapters" Tag="AdapterList" Click="HostManagementButtonClick" AutomationProperties.AutomationId="AdapterListButton"  Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-              <Button x:Name="SettingsLabel122" x:Uid="/VirtualMachineSettingsPage/SwitchCreateButton" Content="Create switch" Tag="SwitchCreate" Click="HostManagementButtonClick" AutomationProperties.AutomationId="SwitchCreateButton"  Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-            </Grid>
-            <TextBlock x:Name="SettingsLabel123" x:Uid="/VirtualMachineSettingsPage/FirewallManagerTitle" Text="Hyper-V firewall" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
+
+</StackPanel>
+<TextBlock x:Name="SettingsLabel114" Visibility="Collapsed" /><TextBlock x:Name="SettingsLabel115" Visibility="Collapsed" />
+<StackPanel x:Name="HostSwitchOverviewPanel" Spacing="16">
+<TextBlock x:Name="HostSwitchOverviewNote" x:Uid="/VirtualMachineSettingsPage/HostSwitchOverviewNote" Text="Select a switch on the left" TextWrapping="Wrap" />
+<Button x:Name="SettingsLabel116" x:Uid="/VirtualMachineSettingsPage/SwitchListButton" Content="Refresh switches" Tag="SwitchList" Click="HostManagementButtonClick" AutomationProperties.AutomationId="SwitchListButton" />
+</StackPanel>
+<StackPanel x:Name="HostSwitchToolsPanel" Spacing="16">
+<ComboBox x:Name="ManagedSwitchesComboBox" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchesComboBox" Visibility="Collapsed" AutomationProperties.AutomationId="ManagedSwitchesComboBox" />
+<Border Style="{StaticResource HostSettingsGroupStyle}"><StackPanel Spacing="10"><TextBlock x:Name="HostSwitchIdentityTitle" x:Uid="/VirtualMachineSettingsPage/HostSwitchIdentityTitle" Text="Switch identity" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><TextBox x:Name="ManagedSwitchNameTextBox" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchNameTextBox" Header="Switch name" MaxLength="100" AutomationProperties.AutomationId="ManagedSwitchNameTextBox" /><Button x:Name="HostSwitchRename" x:Uid="/VirtualMachineSettingsPage/HostSwitchRename" Content="Apply" Tag="HostSwitchRename" Click="HostManagementButtonClick" AutomationProperties.AutomationId="HostSwitchRename" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" /></StackPanel></Border>
+<Border Style="{StaticResource HostSettingsGroupStyle}"><StackPanel Spacing="10"><TextBlock x:Name="HostSwitchConnectionTitle" x:Uid="/VirtualMachineSettingsPage/HostSwitchConnectionTitle" Text="Connection type and physical uplinks" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><ComboBox x:Name="ManagedSwitchTypeComboBox" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTypeComboBox" Header="Switch type" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ManagedSwitchTypeComboBox" SelectedIndex="0"><ComboBoxItem x:Name="SettingsLabel118" Tag="Internal" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTypeComboBoxInternal" AutomationProperties.AutomationId="ManagedSwitchTypeComboBoxInternal" Content="Internal" /><ComboBoxItem x:Name="SettingsLabel119" Tag="Private" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTypeComboBoxPrivate" AutomationProperties.AutomationId="ManagedSwitchTypeComboBoxPrivate" Content="Private" /><ComboBoxItem x:Name="SettingsLabel120" Tag="External" x:Uid="/VirtualMachineSettingsPage/ManagedSwitchTypeComboBoxExternal" AutomationProperties.AutomationId="ManagedSwitchTypeComboBoxExternal" Content="External" /></ComboBox>
+<StackPanel x:Name="HostSwitchUplinkPanel" Spacing="8"><Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="HostSwitchUplinkLabel" x:Uid="/VirtualMachineSettingsPage/HostSwitchUplinkLabel" Text="Physical uplinks" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" /><Button x:Name="SettingsLabel121" Grid.Column="1" Tag="AdapterList" Click="HostManagementButtonClick" Width="36" Height="36" MinWidth="0" MinHeight="0" Padding="8" AutomationProperties.AutomationId="AdapterListButton" AutomationProperties.Name="Refresh physical adapters" ToolTipService.ToolTip="Refresh physical adapters"><FontIcon FontFamily="Segoe MDL2 Assets" Glyph="&#xE72C;" FontSize="16" /></Button></Grid><TextBlock x:Name="HostSwitchUplinkNote" x:Uid="/VirtualMachineSettingsPage/HostSwitchUplinkNote" Text="Select one Ethernet adapter for a standard external switch, or multiple compatible adapters for Switch Embedded Teaming (SET)." TextWrapping="Wrap" FontWeight="Normal" FontSize="13" Opacity="0.75" /><ListView x:Name="PhysicalAdaptersListView" SelectionMode="Multiple" IsMultiSelectCheckBoxEnabled="True" MaxHeight="200" AutomationProperties.AutomationId="PhysicalAdaptersListView" />
+<ComboBox x:Name="PhysicalAdaptersComboBox" x:Uid="/VirtualMachineSettingsPage/PhysicalAdaptersComboBox" Visibility="Collapsed" AutomationProperties.AutomationId="PhysicalAdaptersComboBox" />
+<TextBlock x:Name="HostSwitchUplinkStatus" TextWrapping="Wrap" Opacity="0.75" />
+<Button x:Name="HostSwitchUplinksApply" x:Uid="/VirtualMachineSettingsPage/HostSwitchUplinksApply" Content="Apply uplink members" Tag="HostSwitchUplinks" Click="HostManagementButtonClick" AutomationProperties.AutomationId="HostSwitchUplinksApply" HorizontalAlignment="Right" /></StackPanel></StackPanel></Border>
+<Border x:Name="HostSwitchHostGroup" Style="{StaticResource HostSettingsGroupStyle}"><StackPanel Spacing="10"><TextBlock x:Name="HostSwitchHostTitle" x:Uid="/VirtualMachineSettingsPage/HostSwitchHostTitle" Text="Host virtual adapters" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><TextBlock x:Name="HostSwitchHostNote" x:Uid="/VirtualMachineSettingsPage/HostSwitchHostNote" Text="Add and manage host virtual adapters under this switch in the navigation tree." TextWrapping="Wrap" FontWeight="Normal" FontSize="13" Opacity="0.75" /><Button x:Name="HostSwitchAddNic" x:Uid="/VirtualMachineSettingsPage/HostSwitchAddNic" Content="Add host adapter" Tag="HostNicBeginCreate" Click="HostManagementButtonClick" AutomationProperties.AutomationId="HostSwitchAddNic" HorizontalAlignment="Right" /></StackPanel></Border>
+<Button x:Name="SettingsLabel122" x:Uid="/VirtualMachineSettingsPage/SwitchCreateButton" Content="Apply" Tag="SwitchCreate" Click="HostManagementButtonClick" AutomationProperties.AutomationId="SwitchCreateButton" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" />
+<Border x:Name="HostSwitchRemoveGroup" Style="{StaticResource HostSettingsGroupStyle}"><StackPanel Spacing="10"><TextBlock x:Name="HostSwitchRemoveTitle" x:Uid="/VirtualMachineSettingsPage/HostSwitchRemoveTitle" Text="Remove switch" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><TextBlock x:Name="HostSwitchRemoveNote" x:Uid="/VirtualMachineSettingsPage/HostSwitchRemoveNote" Text="Only switches created by NanaBox can be removed here. Connected workloads and host management routes are protected." TextWrapping="Wrap" FontWeight="Normal" FontSize="13" Opacity="0.75" /><Button x:Name="SettingsLabel117" x:Uid="/VirtualMachineSettingsPage/SwitchDeleteButton" Content="Apply" Tag="SwitchDelete" Click="HostManagementButtonClick" AutomationProperties.AutomationId="SwitchDeleteButton" HorizontalAlignment="Right" Style="{StaticResource NanaBoxDangerButtonStyle}" /></StackPanel></Border></StackPanel>
+<StackPanel x:Name="HostNicToolsPanel" Spacing="16">
+<StackPanel x:Name="HostNicSelectorPanel" Spacing="8"><ComboBox x:Name="HostNicsComboBox" x:Uid="/VirtualMachineSettingsPage/HostNicsComboBox" Header="Host virtual adapter" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="HostNicsComboBox" /><Button x:Name="HostNicList" x:Uid="/VirtualMachineSettingsPage/HostNicList" Content="Apply" Tag="HostNicList" Click="HostManagementButtonClick" AutomationProperties.AutomationId="HostNicList" HorizontalAlignment="Right" /></StackPanel>
+<Border Style="{StaticResource HostSettingsGroupStyle}"><StackPanel Spacing="10"><TextBlock x:Name="HostNicIdentityTitle" x:Uid="/VirtualMachineSettingsPage/HostNicIdentityTitle" Text="Name and identity" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><TextBox x:Name="HostNicNameTextBox" x:Uid="/VirtualMachineSettingsPage/HostNicNameTextBox" Header="Adapter name" MaxLength="128" AutomationProperties.AutomationId="HostNicNameTextBox" /><Button x:Name="HostNicRename" x:Uid="/VirtualMachineSettingsPage/HostNicRename" Content="Apply" Tag="HostNicRename" Click="HostManagementButtonClick" AutomationProperties.AutomationId="HostNicRename" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" /></StackPanel></Border>
+<Border Style="{StaticResource HostSettingsGroupStyle}"><StackPanel Spacing="10"><TextBlock x:Name="HostNicConnectionTitle" x:Uid="/VirtualMachineSettingsPage/HostNicConnectionTitle" Text="Connection and status" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><ComboBox x:Name="HostNicSwitchComboBox" x:Uid="/VirtualMachineSettingsPage/HostNicSwitchComboBox" Header="Connect to switch" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="HostNicSwitchComboBox" />
+<TextBlock x:Name="HostNicSelectedDetails" TextWrapping="Wrap" Opacity="0.75" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="HostNicSelectedDetails" />
+<Grid x:Name="HostNicEnabledPanel" ColumnSpacing="20"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="HostNicEnabledLabel" x:Uid="/VirtualMachineSettingsPage/HostNicEnabledLabel" Text="Enable this host adapter" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><ToggleSwitch x:Name="HostNicEnabledToggle" x:Uid="/VirtualMachineSettingsPage/HostNicEnabledToggle" Grid.Column="1" OnContent="" OffContent="" AutomationProperties.AutomationId="HostNicEnabledToggle" /></Grid>
+</StackPanel></Border>
+<Border x:Name="HostNicVlanGroup" Style="{StaticResource HostSettingsGroupStyle}"><StackPanel Spacing="10"><TextBlock x:Name="HostNicVlanTitle" x:Uid="/VirtualMachineSettingsPage/HostNicVlanTitle" Text="VLAN" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><TextBox x:Name="HostNicVlanTextBox" x:Uid="/VirtualMachineSettingsPage/HostNicVlanTextBox" Header="Access VLAN ID" Text="0" MaxLength="4" Width="240" HorizontalAlignment="Left" AutomationProperties.AutomationId="HostNicVlanTextBox" /><Button x:Name="HostNicVlan" x:Uid="/VirtualMachineSettingsPage/HostNicVlan" Content="Apply" Tag="HostNicVlan" Click="HostManagementButtonClick" AutomationProperties.AutomationId="HostNicVlan" HorizontalAlignment="Right" /></StackPanel></Border>
+<Button x:Name="HostNicCreate" x:Uid="/VirtualMachineSettingsPage/HostNicCreate" Content="Apply" Tag="HostNicCreate" Click="HostManagementButtonClick" AutomationProperties.AutomationId="HostNicCreate" HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" />
+<Border x:Name="HostNicRemoveGroup" Style="{StaticResource HostSettingsGroupStyle}"><StackPanel Spacing="10"><TextBlock x:Name="HostNicRemoveTitle" x:Uid="/VirtualMachineSettingsPage/HostNicRemoveTitle" Text="Remove adapter" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" /><TextBlock x:Name="HostNicNote" x:Uid="/VirtualMachineSettingsPage/HostNicNote" Text="Management connections are protected" TextWrapping="Wrap" Opacity="0.75" /><Button x:Name="HostNicDelete" x:Uid="/VirtualMachineSettingsPage/HostNicDelete" Content="Apply" Tag="HostNicDelete" Click="HostManagementButtonClick" AutomationProperties.AutomationId="HostNicDelete" HorizontalAlignment="Right" Style="{StaticResource NanaBoxDangerButtonStyle}" /></StackPanel></Border></StackPanel>
+<StackPanel x:Name="HostFirewallToolsPanel" Spacing="8">
+<TextBlock x:Name="SettingsLabel123" x:Uid="/VirtualMachineSettingsPage/FirewallManagerTitle" Text="Hyper-V firewall" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsLabel124" x:Uid="/VirtualMachineSettingsPage/FirewallManagerNote" Text="Create a dedicated firewall creator for NanaBox. Changes apply to every endpoint using that creator. External creators are read-only." TextWrapping="Wrap" Opacity="0.75" />
             <ComboBox x:Name="FirewallCreatorsComboBox" x:Uid="/VirtualMachineSettingsPage/FirewallCreatorsComboBox" Header="Firewall creators" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="FirewallCreatorsComboBox"></ComboBox>
             <Grid ColumnSpacing="8" RowSpacing="8">
@@ -1467,27 +1394,29 @@
               <Button x:Name="SettingsLabel127" x:Uid="/VirtualMachineSettingsPage/UseCreatorButton" Content="Use for mirrored networking" Tag="UseCreator" Click="HostManagementButtonClick" AutomationProperties.AutomationId="UseCreatorButton"  Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
             </Grid>
             <TextBox x:Name="FirewallCreatorNameTextBox" x:Uid="/VirtualMachineSettingsPage/FirewallCreatorNameTextBox" Header="New creator name" AutomationProperties.AutomationId="FirewallCreatorNameTextBox" />
-            <Button x:Name="SettingsLabel128" x:Uid="/VirtualMachineSettingsPage/CreatorRegisterButton" Content="Register creator" Tag="CreatorRegister" Click="HostManagementButtonClick" AutomationProperties.AutomationId="CreatorRegisterButton" />
+            <Button x:Name="SettingsLabel128" x:Uid="/VirtualMachineSettingsPage/CreatorRegisterButton" Content="Register creator" Tag="CreatorRegister" Click="HostManagementButtonClick" AutomationProperties.AutomationId="CreatorRegisterButton"  Style="{StaticResource AccentButtonStyle}"/>
             <ComboBox x:Name="FirewallInboundComboBox" x:Uid="/VirtualMachineSettingsPage/FirewallInboundComboBox" Header="Default inbound" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="FirewallInboundComboBox" SelectedIndex="1"><ComboBoxItem x:Name="SettingsLabel129" Tag="Allow" x:Uid="/VirtualMachineSettingsPage/FirewallInboundComboBoxAllow" Content="Allow" AutomationProperties.AutomationId="FirewallInboundComboBoxAllow" /><ComboBoxItem x:Name="SettingsLabel130" Tag="Block" x:Uid="/VirtualMachineSettingsPage/FirewallInboundComboBoxBlock" Content="Block" AutomationProperties.AutomationId="FirewallInboundComboBoxBlock" /></ComboBox>
             <ComboBox x:Name="FirewallOutboundComboBox" x:Uid="/VirtualMachineSettingsPage/FirewallOutboundComboBox" Header="Default outbound" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="FirewallOutboundComboBox" SelectedIndex="0"><ComboBoxItem x:Name="SettingsLabel131" Tag="Allow" x:Uid="/VirtualMachineSettingsPage/FirewallOutboundComboBoxAllow" Content="Allow" AutomationProperties.AutomationId="FirewallOutboundComboBoxAllow" /><ComboBoxItem x:Name="SettingsLabel132" Tag="Block" x:Uid="/VirtualMachineSettingsPage/FirewallOutboundComboBoxBlock" Content="Block" AutomationProperties.AutomationId="FirewallOutboundComboBoxBlock" /></ComboBox>
             <CheckBox x:Name="FirewallLoopbackCheckBox" x:Uid="/VirtualMachineSettingsPage/FirewallLoopbackCheckBox" Content="Allow host/guest loopback" IsChecked="True" AutomationProperties.AutomationId="FirewallLoopbackCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
             <CheckBox x:Name="FirewallMergeCheckBox" x:Uid="/VirtualMachineSettingsPage/FirewallMergeCheckBox" Content="Merge host firewall policy" IsChecked="True" AutomationProperties.AutomationId="FirewallMergeCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-            <Button x:Name="SettingsLabel133" x:Uid="/VirtualMachineSettingsPage/FirewallConfigureButton" Content="Apply firewall settings" Tag="FirewallConfigure" Click="HostManagementButtonClick" AutomationProperties.AutomationId="FirewallConfigureButton" />
+            <Button x:Name="SettingsLabel133" x:Uid="/VirtualMachineSettingsPage/FirewallConfigureButton" Content="Apply firewall settings" Tag="FirewallConfigure" Click="HostManagementButtonClick" AutomationProperties.AutomationId="FirewallConfigureButton"  Style="{StaticResource AccentButtonStyle}"/>
             <ComboBox x:Name="FirewallRulesComboBox" x:Uid="/VirtualMachineSettingsPage/FirewallRulesComboBox" Header="Existing firewall rules" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="FirewallRulesComboBox"></ComboBox>
             <Grid ColumnSpacing="8" RowSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
               <Button x:Name="SettingsLabel134" x:Uid="/VirtualMachineSettingsPage/RuleEnableButton" Content="Enable" Tag="RuleEnable" Click="HostManagementButtonClick" AutomationProperties.AutomationId="RuleEnableButton"  Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
               <Button x:Name="SettingsLabel135" x:Uid="/VirtualMachineSettingsPage/RuleDisableButton" Content="Disable" Tag="RuleDisable" Click="HostManagementButtonClick" AutomationProperties.AutomationId="RuleDisableButton"  Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-              <Button x:Name="SettingsLabel136" x:Uid="/VirtualMachineSettingsPage/RuleDeleteButton" Content="Delete" Tag="RuleDelete" Click="HostManagementButtonClick" AutomationProperties.AutomationId="RuleDeleteButton"  Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+              <Button x:Name="SettingsLabel136" x:Uid="/VirtualMachineSettingsPage/RuleDeleteButton" Content="Delete" Tag="RuleDelete" Click="HostManagementButtonClick" AutomationProperties.AutomationId="RuleDeleteButton"  Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}"  Style="{StaticResource NanaBoxDangerButtonStyle}"/>
             </Grid>
             <TextBox x:Name="FirewallRuleNameTextBox" x:Uid="/VirtualMachineSettingsPage/FirewallRuleNameTextBox" Header="New rule name" AutomationProperties.AutomationId="FirewallRuleNameTextBox" />
             <ComboBox x:Name="FirewallDirectionComboBox" x:Uid="/VirtualMachineSettingsPage/FirewallDirectionComboBox" Header="Direction" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="FirewallDirectionComboBox" SelectedIndex="0"><ComboBoxItem x:Name="SettingsLabel137" Tag="Inbound" x:Uid="/VirtualMachineSettingsPage/FirewallDirectionComboBoxInbound" Content="Inbound" AutomationProperties.AutomationId="FirewallDirectionComboBoxInbound" /><ComboBoxItem x:Name="SettingsLabel138" Tag="Outbound" x:Uid="/VirtualMachineSettingsPage/FirewallDirectionComboBoxOutbound" Content="Outbound" AutomationProperties.AutomationId="FirewallDirectionComboBoxOutbound" /></ComboBox>
             <ComboBox x:Name="FirewallActionComboBox" x:Uid="/VirtualMachineSettingsPage/FirewallActionComboBox" Header="Rule action" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="FirewallActionComboBox" SelectedIndex="0"><ComboBoxItem x:Name="SettingsLabel139" Tag="Allow" x:Uid="/VirtualMachineSettingsPage/FirewallActionComboBoxAllow" Content="Allow" AutomationProperties.AutomationId="FirewallActionComboBoxAllow" /><ComboBoxItem x:Name="SettingsLabel140" Tag="Block" x:Uid="/VirtualMachineSettingsPage/FirewallActionComboBoxBlock" Content="Block" AutomationProperties.AutomationId="FirewallActionComboBoxBlock" /></ComboBox>
             <ComboBox x:Name="FirewallProtocolComboBox" x:Uid="/VirtualMachineSettingsPage/FirewallProtocolComboBox" Header="Protocol" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="FirewallProtocolComboBox" SelectedIndex="0"><ComboBoxItem x:Name="SettingsLabel141" Tag="TCP" x:Uid="/VirtualMachineSettingsPage/FirewallProtocolComboBoxTCP" Content="TCP" AutomationProperties.AutomationId="FirewallProtocolComboBoxTCP" /><ComboBoxItem x:Name="SettingsLabel142" Tag="UDP" x:Uid="/VirtualMachineSettingsPage/FirewallProtocolComboBoxUDP" Content="UDP" AutomationProperties.AutomationId="FirewallProtocolComboBoxUDP" /></ComboBox>
             <TextBox x:Name="FirewallPortsTextBox" x:Uid="/VirtualMachineSettingsPage/FirewallPortsTextBox" Header="Ports (comma-separated, 1–65535)" AutomationProperties.AutomationId="FirewallPortsTextBox" />
-            <Button x:Name="SettingsLabel143" x:Uid="/VirtualMachineSettingsPage/RuleCreateButton" Content="Create rule" Tag="RuleCreate" Click="HostManagementButtonClick" AutomationProperties.AutomationId="RuleCreateButton" />
-            <TextBlock x:Name="SummaryHostManagementResult" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryHostManagementResult" />
+            <Button x:Name="SettingsLabel143" x:Uid="/VirtualMachineSettingsPage/RuleCreateButton" Content="Create rule" Tag="RuleCreate" Click="HostManagementButtonClick" AutomationProperties.AutomationId="RuleCreateButton"  Style="{StaticResource AccentButtonStyle}"/>
+
+</StackPanel>
+<TextBlock x:Name="SummaryHostManagementResult" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryHostManagementResult" />
             <CheckBox x:Name="DetailsHostManagementResult" x:Uid="/VirtualMachineSettingsPage/DetailsHostManagementResult" Content="Show technical details" AutomationProperties.AutomationId="DetailsHostManagementResult"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
             <TreeView x:Name="HostManagementResultTree" Visibility="Collapsed" MaxHeight="320" SelectionMode="None" CanDragItems="False" AllowDrop="False" AutomationProperties.AutomationId="HostManagementResultTree"  ItemTemplate="{StaticResource OperationPropertyTemplate}" />
           </StackPanel>
@@ -1563,6 +1492,7 @@
                 <ComboBoxItem x:Name="SettingsLabel187" x:Uid="/VirtualMachineSettingsPage/VmmsDvdRemove" Tag="VmmsDvdRemove" Content="Remove selected DVD drive" AutomationProperties.AutomationId="VmmsDvdRemove" />
                 <ComboBoxItem x:Name="SettingsLabel188" x:Uid="/VirtualMachineSettingsPage/VmmsNicAdd" Tag="VmmsNicAdd" Content="Add network adapter" AutomationProperties.AutomationId="VmmsNicAdd" />
                 <ComboBoxItem x:Name="SettingsLabel189" x:Uid="/VirtualMachineSettingsPage/VmmsNicRemove" Tag="VmmsNicRemove" Content="Remove selected network adapter" AutomationProperties.AutomationId="VmmsNicRemove" />
+                <ComboBoxItem x:Name="VmmsNicRenameAction" x:Uid="/VirtualMachineSettingsPage/VmmsNicRename" Tag="VmmsNicRename" Content="Rename network adapter" AutomationProperties.AutomationId="VmmsNicRename" />
                 <ComboBoxItem x:Name="SettingsLabel190" x:Uid="/VirtualMachineSettingsPage/VmmsNicConnect" Tag="VmmsNicConnect" Content="Connect selected adapter to switch" AutomationProperties.AutomationId="VmmsNicConnect" />
                 <ComboBoxItem x:Name="SettingsLabel191" x:Uid="/VirtualMachineSettingsPage/VmmsNicDisconnect" Tag="VmmsNicDisconnect" Content="Disconnect selected adapter" AutomationProperties.AutomationId="VmmsNicDisconnect" />
                 <ComboBoxItem x:Name="SettingsLabel192" x:Uid="/VirtualMachineSettingsPage/VmmsNicMac" Tag="VmmsNicMac" Content="Set selected adapter MAC address" AutomationProperties.AutomationId="VmmsNicMac" />
@@ -1770,7 +1700,7 @@
                 <TextBox x:Name="VmmsAutomaticDelayTextBox" x:Uid="/VirtualMachineSettingsPage/VmmsAutomaticDelayTextBox" Header="Automatic start delay (seconds)" AutomationProperties.AutomationId="VmmsAutomaticDelayTextBox" Text="0" InputScope="Number" />
                 <ComboBox x:Name="VmmsCheckpointTypeComboBox" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointTypeComboBox" Header="Checkpoint type" AutomationProperties.AutomationId="VmmsCheckpointTypeComboBox" SelectedIndex="2" HorizontalAlignment="Stretch"><ComboBoxItem x:Name="SettingsLabel219" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointTypeComboBoxDisabled" Tag="Disabled" Content="Disabled" AutomationProperties.AutomationId="VmmsCheckpointTypeComboBoxDisabled" /><ComboBoxItem x:Name="SettingsLabel220" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointTypeComboBoxStandard" Tag="Standard" Content="Standard" AutomationProperties.AutomationId="VmmsCheckpointTypeComboBoxStandard" /><ComboBoxItem x:Name="SettingsLabel221" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointTypeComboBoxProduction" Tag="Production" Content="Production" AutomationProperties.AutomationId="VmmsCheckpointTypeComboBoxProduction" /><ComboBoxItem x:Name="SettingsLabel222" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointTypeComboBoxProductionOnly" Tag="ProductionOnly" Content="Production only" AutomationProperties.AutomationId="VmmsCheckpointTypeComboBoxProductionOnly" /></ComboBox>
                 <CheckBox x:Name="VmmsAutomaticCheckpointsCheckBox" x:Uid="/VirtualMachineSettingsPage/VmmsAutomaticCheckpointsCheckBox" Content="Enable automatic checkpoints" AutomationProperties.AutomationId="VmmsAutomaticCheckpointsCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-                <Button x:Name="SettingsLabel223" x:Uid="/VirtualMachineSettingsPage/VmmsExecuteButton" Content="Execute selected operation" Tag="Execute" Click="VmmsButtonClick" AutomationProperties.AutomationId="VmmsExecuteButton" />
+                <Button x:Name="SettingsLabel223" x:Uid="/VirtualMachineSettingsPage/VmmsExecuteButton" Content="Execute selected operation" Tag="Execute" Click="VmmsButtonClick" AutomationProperties.AutomationId="VmmsExecuteButton"  Style="{StaticResource AccentButtonStyle}"/>
               </StackPanel>
             </ContentControl>
             <TextBlock x:Name="SummaryVmmsResultTextBox" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryVmmsResultTextBox" />
@@ -1840,27 +1770,75 @@
             <Grid ColumnSpacing="8" RowSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-              <Button x:Name="SettingsLabel233" x:Uid="/VirtualMachineSettingsPage/HcnCreate" Content="Create" Tag="HcnCreate" Click="HcnResourceButtonClick" AutomationProperties.AutomationId="HcnCreate"  Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+              <Button x:Name="SettingsLabel233" x:Uid="/VirtualMachineSettingsPage/HcnCreate" Content="Create" Tag="HcnCreate" Click="HcnResourceButtonClick" AutomationProperties.AutomationId="HcnCreate"  Grid.Row="0" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}"  Style="{StaticResource AccentButtonStyle}"/>
               <Button x:Name="HcnModifyButton" x:Uid="/VirtualMachineSettingsPage/HcnModify" Content="Modify" Tag="HcnModify" Click="HcnResourceButtonClick" AutomationProperties.AutomationId="HcnModify"  Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-              <Button x:Name="SettingsLabel234" x:Uid="/VirtualMachineSettingsPage/HcnDelete" Content="Delete" Tag="HcnDelete" Click="HcnResourceButtonClick" AutomationProperties.AutomationId="HcnDelete"  Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+              <Button x:Name="SettingsLabel234" x:Uid="/VirtualMachineSettingsPage/HcnDelete" Content="Delete" Tag="HcnDelete" Click="HcnResourceButtonClick" AutomationProperties.AutomationId="HcnDelete"  Grid.Row="1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="32" ContentTemplate="{StaticResource SettingsActionTextTemplate}"  Style="{StaticResource NanaBoxDangerButtonStyle}"/>
             </Grid>
             <TextBlock x:Name="SummaryHcnResultTextBox" TextWrapping="Wrap" AutomationProperties.AutomationId="SummaryHcnResultTextBox" />
             <CheckBox x:Name="DetailsHcnResultTextBox" x:Uid="/VirtualMachineSettingsPage/DetailsHcnResultTextBox" Content="Show technical details" AutomationProperties.AutomationId="DetailsHcnResultTextBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
             <TreeView x:Name="HcnResultTextBoxTree" Visibility="Collapsed" MaxHeight="320" SelectionMode="None" CanDragItems="False" AllowDrop="False" AutomationProperties.AutomationId="HcnResultTextBoxTree"  ItemTemplate="{StaticResource OperationPropertyTemplate}" />
           </StackPanel>
         </ScrollViewer>
-        <ScrollViewer Grid.Row="1" x:Name="SectionAdvanced" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Grid.Row="1" x:Name="SectionSecurity" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
-            <StackPanel x:Name="HcsExtensionsSection" Spacing="8">
-              <TextBlock x:Name="SettingsLabel235" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsTitle" Text="Advanced HCS creation settings" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
-              <TextBox x:Name="HcsSchemaMinorTextBox" x:Uid="/VirtualMachineSettingsPage/HcsSchemaMinor" Header="HCS schema minor version (major 2)" Text="1" AutomationProperties.AutomationId="HcsSchemaMinorTextBox" />
-              <CheckBox x:Name="HcsExtensionsExpertCheckBox" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsExpert" Content="Additional system settings (expert)" AutomationProperties.AutomationId="HcsExtensionsExpertCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-              <StackPanel x:Name="HcsExtensionsExpertCheckBoxPanel" Visibility="Collapsed" Spacing="8">
-                <TextBlock x:Name="SettingsLabel236" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsNote" Text="Add optional system properties using the property editor. The host checks feature support when creating the virtual machine." TextWrapping="Wrap" Opacity="0.75" />
-                <TextBlock x:Name="AdditionalHcsSettingsEditorLabel" x:Uid="/VirtualMachineSettingsPage/SystemProperties" Text="Additional system properties" TextWrapping="Wrap" />
-              <ContentControl x:Name="AdditionalHcsSettingsEditorContainer" HorizontalContentAlignment="Stretch"><StackPanel x:Name="AdditionalHcsSettingsEditor" Spacing="8" AutomationProperties.AutomationId="AdditionalHcsSettingsEditor" /></ContentControl>
-              </StackPanel>
+            <StackPanel x:Name="SecureBootRow" Spacing="4">
+              <CheckBox
+                  x:Name="SecureBootCheckBox"
+                  x:Uid="/VirtualMachineSettingsPage/SecureBootCheckBox"
+                  HorizontalAlignment="Stretch"
+                  AutomationProperties.HelpText="Check the boot loader signature during startup."
+                  AutomationProperties.Name="Secure Boot"
+                  ToolTipService.ToolTip="Check the boot loader signature during startup." AutomationProperties.AutomationId="SecureBootCheckBox">
+                <TextBlock x:Name="SettingsLabel12"
+                  x:Uid="/VirtualMachineSettingsPage/SecureBootLabel"
+                  MinWidth="0"
+                  VerticalAlignment="Center"
+                  Text="Secure Boot"
+                  TextWrapping="Wrap" />
+              </CheckBox>
             </StackPanel>
+            <StackPanel x:Name="TpmRow" Spacing="4">
+              <CheckBox
+                  x:Name="TpmCheckBox"
+                  x:Uid="/VirtualMachineSettingsPage/TpmCheckBox"
+                  HorizontalAlignment="Stretch"
+                  AutomationProperties.HelpText="Enable a virtual security chip for features such as Windows 11 and BitLocker."
+                  AutomationProperties.Name="Trusted Platform Module (TPM)"
+                  ToolTipService.ToolTip="Enable a virtual security chip for features such as Windows 11 and BitLocker." AutomationProperties.AutomationId="TpmCheckBox">
+                <TextBlock x:Name="SettingsLabel13"
+                  x:Uid="/VirtualMachineSettingsPage/TpmLabel"
+                  MinWidth="0"
+                  VerticalAlignment="Center"
+                  Text="Virtual TPM (Trusted Platform Module)"
+                  TextWrapping="Wrap" />
+              </CheckBox>
+              <TextBlock x:Name="SettingsLabel14"
+                x:Uid="/VirtualMachineSettingsPage/TpmNote"
+                FontSize="12"
+                Opacity="0.75"
+                Text="Note: You need Windows 11 Version 24H2 or later Host OS."
+                TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel x:Name="VirtualizationExtensionsRow" Spacing="4">
+              <CheckBox
+                  x:Name="VirtualizationExtensionsCheckBox"
+                  x:Uid="/VirtualMachineSettingsPage/VirtualizationExtensionsCheckBox"
+                  HorizontalAlignment="Stretch"
+                  AutomationProperties.HelpText="Enable this when running Hyper-V, WSL 2 or another hypervisor inside the guest."
+                  AutomationProperties.Name="Expose Virtualization Extensions"
+                  ToolTipService.ToolTip="Enable this when running Hyper-V, WSL 2 or another hypervisor inside the guest." AutomationProperties.AutomationId="VirtualizationExtensionsCheckBox">
+                <TextBlock x:Name="SettingsLabel15"
+                  x:Uid="/VirtualMachineSettingsPage/VirtualizationExtensionsLabel"
+                  MinWidth="0"
+                  VerticalAlignment="Center"
+                  Text="Nested virtualization"
+                  TextWrapping="Wrap" />
+              </CheckBox>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Grid.Row="1" x:Name="SectionFirmware" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
             <StackPanel x:Name="ChipsetInformationSection" Spacing="4">
               <TextBlock x:Name="SettingsLabel237"
                 x:Uid="/VirtualMachineSettingsPage/ChipsetInformationTitle"
@@ -1870,7 +1848,7 @@
                 Text="Chipset Information" TextWrapping="Wrap" />
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -1892,7 +1870,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -1914,7 +1892,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -1936,7 +1914,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -1958,7 +1936,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -1980,7 +1958,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -2002,7 +1980,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -2024,7 +2002,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -2046,7 +2024,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -2068,7 +2046,7 @@
               </Grid>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -2095,98 +2073,13 @@
                 Text="Note: You need Windows Server 2022 or later Host OS."
                 TextWrapping="Wrap" />
             </StackPanel>
-            <TextBlock x:Name="SettingsLabel249"
-              x:Uid="/VirtualMachineSettingsPage/VideoMonitorTitle"
-              Margin="0,8,0,0"
-              FontSize="16"
-              FontWeight="SemiBold"
-              Text="Display" TextWrapping="Wrap" />
-            <StackPanel x:Name="HorizontalResolutionRow" Spacing="4">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="12" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="SettingsLabel250"
-                  x:Uid="/VirtualMachineSettingsPage/HorizontalResolutionLabel"
-                  MinWidth="0"
-                  VerticalAlignment="Center"
-                  Text="Horizontal Resolution"
-                  TextWrapping="Wrap" />
-                <TextBox
-                  x:Name="HorizontalResolutionTextBox"
-                  x:Uid="/VirtualMachineSettingsPage/HorizontalResolutionTextBox"
-                  Grid.Column="2"
-                  MinWidth="96"
-                  HorizontalAlignment="Stretch"
-                  InputScope="Number" AutomationProperties.HelpText="(Optional) The horizontal resolution of the video monitor of virtual machine."
-                  AutomationProperties.Name="Horizontal Resolution"
-                  ToolTipService.ToolTip="(Optional) The horizontal resolution of the video monitor of virtual machine." AutomationProperties.AutomationId="HorizontalResolutionTextBox" />
-              </Grid>
-            </StackPanel>
-            <StackPanel x:Name="VerticalResolutionRow" Spacing="4">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="12" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="SettingsLabel251"
-                  x:Uid="/VirtualMachineSettingsPage/VerticalResolutionLabel"
-                  MinWidth="0"
-                  VerticalAlignment="Center"
-                  Text="Vertical Resolution"
-                  TextWrapping="Wrap" />
-                <TextBox
-                  x:Name="VerticalResolutionTextBox"
-                  x:Uid="/VirtualMachineSettingsPage/VerticalResolutionTextBox"
-                  Grid.Column="2"
-                  MinWidth="96"
-                  HorizontalAlignment="Stretch"
-                  InputScope="Number" AutomationProperties.HelpText="(Optional) The vertical resolution of the video monitor of virtual machine."
-                  AutomationProperties.Name="Vertical Resolution"
-                  ToolTipService.ToolTip="(Optional) The vertical resolution of the video monitor of virtual machine." AutomationProperties.AutomationId="VerticalResolutionTextBox" />
-              </Grid>
-              <TextBlock x:Name="SettingsLabel252"
-                x:Uid="/VirtualMachineSettingsPage/ResolutionNote"
-                FontSize="12"
-                Opacity="0.75"
-                Text="Note: Only the Basic Session Mode is constrainted with this setting."
-                TextWrapping="Wrap" />
-            </StackPanel>
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
-              <TextBlock x:Name="SettingsLabel253"
-                x:Uid="/VirtualMachineSettingsPage/DisableDpiScalingLabel"
-                MinWidth="0"
-                VerticalAlignment="Center"
-                Text="Disable Basic Session DPI Scaling"
-                TextWrapping="Wrap" />
-              <CheckBox
-                x:Name="DisableDpiScalingCheckBox"
-                x:Uid="/VirtualMachineSettingsPage/DisableDpiScalingCheckBox"
-                Grid.Column="2"
-                HorizontalAlignment="Left"
-                AutomationProperties.HelpText="(Optional) Disable the DPI scaling for the Basic Session Mode of virtual machine if set it true."
-                AutomationProperties.Name="Disable Basic Session DPI Scaling"
-                ToolTipService.ToolTip="(Optional) Disable the DPI scaling for the Basic Session Mode of virtual machine if set it true." AutomationProperties.AutomationId="DisableDpiScalingCheckBox" />
-            </Grid>
-            <CheckBox x:Name="DpiOverrideCheckBox" x:Uid="/VirtualMachineSettingsPage/DpiOverride" Content="Override display scaling" AutomationProperties.AutomationId="DpiOverrideCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-            <StackPanel x:Name="DpiScaleRangePanel" Spacing="4">
-                <TextBlock x:Name="DpiScaleRangeLabel" Text="Display scaling (100–500%)" TextWrapping="Wrap" />
-                <Grid ColumnSpacing="8">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                  <Slider x:Name="DpiScaleSlider" Minimum="100" Maximum="500" StepFrequency="1" SmallChange="25" LargeChange="50" HorizontalAlignment="Stretch" VerticalAlignment="Center" AutomationProperties.AutomationId="DpiScaleSlider" />
-                  <TextBox x:Name="DpiScaleTextBox" AutomationProperties.AutomationId="DpiScaleTextBox" AutomationProperties.Name="Display scaling" InputScope="Number"  Grid.Column="1" Width="100" VerticalAlignment="Center" />
-                </Grid>
-              </StackPanel>
-            <CheckBox x:Name="ContentResizingCheckBox" x:Uid="/VirtualMachineSettingsPage/ContentResizing" Content="Resize the enhanced-session desktop with the window" AutomationProperties.AutomationId="ContentResizingCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
-            <CheckBox x:Name="ConnectionBarCheckBox" x:Uid="/VirtualMachineSettingsPage/ConnectionBar" Content="Show connection bar in full screen" AutomationProperties.AutomationId="ConnectionBarCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Grid.Row="1" x:Name="SectionAdvanced" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Padding="24,12,24,20" Spacing="8" MaxWidth="920" HorizontalAlignment="Stretch">
+
+
+
             <StackPanel x:Name="PoliciesSection" Spacing="4">
               <TextBlock x:Name="SettingsLabel254"
                 x:Uid="/VirtualMachineSettingsPage/PoliciesTitle"
@@ -2196,7 +2089,7 @@
                 Text="Policies" TextWrapping="Wrap" />
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="172" />
                   <ColumnDefinition Width="12" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -2231,18 +2124,28 @@
                 Opacity="0.75"
                 Text="Note: These policies need Windows 11 Version 24H2 or later Host OS."
                 TextWrapping="Wrap" />
-              <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Auto"
-                VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
                 <TextBlock x:Name="SettingsLabel258" x:Uid="/VirtualMachineSettingsPage/PolicyExamplesTextBox"
                   AutomationProperties.Name="Policy identifier examples (read-only)"
                   IsTextSelectionEnabled="True"
                   Text="LegacyPcrMeasurement DisableSha384Pcr LegacyRteWidth LegacyTrustedLaunchMemoryMap LegacyApicSelectionLogic LegacyApicManganeseOverride LegacyGpaLayout ForceLegacyHcl ForceCurrentHcl UseExtendedMaxVpPerSocketLimit"
-                  TextWrapping="NoWrap" AutomationProperties.AutomationId="PolicyExamplesTextBox" />
-              </ScrollViewer>
+                  FontSize="12" Opacity="0.75" TextWrapping="Wrap" AutomationProperties.AutomationId="PolicyExamplesTextBox" />
             </StackPanel>
+            <StackPanel x:Name="HcsExtensionsSection" Spacing="8">
+              <TextBlock x:Name="SettingsLabel235" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsTitle" Text="Advanced HCS creation settings" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBox x:Name="HcsSchemaMinorTextBox" x:Uid="/VirtualMachineSettingsPage/HcsSchemaMinor" Header="HCS schema minor version (major 2)" Text="1" AutomationProperties.AutomationId="HcsSchemaMinorTextBox" />
+              <CheckBox x:Name="HcsExtensionsExpertCheckBox" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsExpert" Content="Additional system settings (expert)" AutomationProperties.AutomationId="HcsExtensionsExpertCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+              <StackPanel x:Name="HcsExtensionsExpertCheckBoxPanel" Visibility="Collapsed" Spacing="8">
+                <TextBlock x:Name="SettingsLabel236" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsNote" Text="Add optional system properties using the property editor. The host checks feature support when creating the virtual machine." TextWrapping="Wrap" Opacity="0.75" />
+                <TextBlock x:Name="AdditionalHcsSettingsEditorLabel" x:Uid="/VirtualMachineSettingsPage/SystemProperties" Text="Additional system properties" TextWrapping="Wrap" />
+              <ContentControl x:Name="AdditionalHcsSettingsEditorContainer" HorizontalContentAlignment="Stretch"><StackPanel x:Name="AdditionalHcsSettingsEditor" Spacing="8" AutomationProperties.AutomationId="AdditionalHcsSettingsEditor" /></ContentControl>
+              </StackPanel>
+            </StackPanel>
+
+
           </StackPanel>
         </ScrollViewer>
       </Grid>
+      </Border>
     </Grid>
     <Grid Grid.Row="2" Padding="16,8,16,12" ColumnSpacing="8">
       <Grid.ColumnDefinitions>
@@ -2261,7 +2164,7 @@
         VerticalAlignment="Top"
         HorizontalContentAlignment="Center"
         AutomationProperties.Name="Save changes"
-        Click="ApplyButtonClick" AutomationProperties.AutomationId="ApplyButton">
+        Click="ApplyButtonClick" AutomationProperties.AutomationId="ApplyButton" Style="{StaticResource AccentButtonStyle}">
         <TextBlock x:Name="SettingsLabel259"
           x:Uid="/VirtualMachineSettingsPage/ApplyButtonTextBlock"
           Text="Save changes"

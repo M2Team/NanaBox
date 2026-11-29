@@ -12,20 +12,20 @@
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-    <StackPanel Grid.Row="0" Padding="24,0">
+    <StackPanel Grid.Row="0" Padding="24,20,24,24">
       <TextBlock
         x:Uid="/ExitConfirmationPage/GridTitleTextBlock"
         Margin="0,0,0,12"
-        FontSize="24"
+        FontSize="22"
         FontWeight="SemiBold"
         Text="[The virtual machine is still powered on]"
         TextWrapping="Wrap" />
       <TextBlock
         x:Uid="/ExitConfirmationPage/ContentTextBlock"
-        Text="[You can suspend it for later use, or power it off now]"
+        Text="Suspend it to continue later, or force the virtual machine to power off."
         TextWrapping="Wrap" />
     </StackPanel>
-    <Grid Grid.Row="1" Padding="24">
+    <Grid Grid.Row="1" Padding="24,16">
       <Grid.Background>
         <SolidColorBrush Opacity="0.2" Color="{ThemeResource SystemChromeHighColor}" />
       </Grid.Background>
@@ -41,13 +41,13 @@
         Grid.Column="0"
         HorizontalAlignment="Stretch"
         Click="SuspendButtonClick"
-        Content="[Suspend]" />
+        Content="[Suspend]"  Style="{StaticResource AccentButtonStyle}"/>
       <Button
         x:Uid="/ExitConfirmationPage/PowerOffButton" AutomationProperties.AutomationId="ExitPowerOffButton"
         Grid.Column="2"
         HorizontalAlignment="Stretch"
         Click="PowerOffButtonClick"
-        Content="[Power Off]" />
+        Content="Force power off"  Style="{StaticResource NanaBoxDangerButtonStyle}"/>
       <Button
         x:Uid="/ExitConfirmationPage/CancelButton" AutomationProperties.AutomationId="ExitCancelButton"
         Grid.Column="4"

@@ -1,0 +1,695 @@
+﻿#include "pch.h"
+#include "RuntimeService.h"
+#include "RuntimeControl.h"
+#include "ConfigurationManager.h"
+#include "Utils.h"
+#include <Mile.Helpers.h>
+#include <ShlObj.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <atomic>
+#include <filesystem>
+#include <future>
+#include <map>
+#include <mutex>
+#include <chrono>
+#include <algorithm>
+#include <vector>
+#include <string_view>
+#pragma comment(lib, "advapi32.lib")
+
+namespace
+{
+    using Json = nlohmann::json;
+    namespace Fs = std::filesystem;
+    struct ServiceHandleTraits
+    {
+        using type = SC_HANDLE;
+        static void close(type Value) noexcept { ::CloseServiceHandle(Value); }
+        static constexpr type invalid() noexcept { return nullptr; }
+    };
+    using ServiceHandle = winrt::handle_type<ServiceHandleTraits>;
+    constexpr wchar_t ServiceSecurity[] = L"O:BAG:BAD:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)";
+    constexpr DWORD WakeControl = 128;
+
+    struct Descriptor
+    {
+        PSECURITY_DESCRIPTOR Value = nullptr;
+        Descriptor() { winrt::check_bool(::ConvertStringSecurityDescriptorToSecurityDescriptorW(ServiceSecurity, SDDL_REVISION_1, &Value, nullptr)); }
+        ~Descriptor() { ::LocalFree(Value); }
+        SECURITY_ATTRIBUTES Attributes() const { return {sizeof(SECURITY_ATTRIBUTES), Value, FALSE}; }
+    };
+    void CheckNoReparse(Fs::path const& Path)
+    {
+        for (auto Current = Path; !Current.empty();)
+        {
+            auto Attributes = ::GetFileAttributesW(Current.c_str());
+            if (Attributes != INVALID_FILE_ATTRIBUTES && (Attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                throw winrt::hresult_access_denied(L"The runtime service directory cannot traverse reparse points.");
+            auto Parent = Current.parent_path();
+            if (Parent == Current) break;
+            Current = std::move(Parent);
+        }
+    }
+    void Protect(Fs::path const& Path)
+    {
+        Descriptor Security;
+        PSID Owner = nullptr; PACL Acl = nullptr; BOOL Present = FALSE, Defaulted = FALSE;
+        winrt::check_bool(::GetSecurityDescriptorOwner(Security.Value, &Owner, &Defaulted));
+        winrt::check_bool(::GetSecurityDescriptorDacl(Security.Value, &Present, &Acl, &Defaulted));
+        winrt::check_hresult(HRESULT_FROM_WIN32(::SetNamedSecurityInfoW(const_cast<LPWSTR>(Path.c_str()), SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            Owner, nullptr, Acl, nullptr)));
+    }
+    void CreateProtectedDirectory(Fs::path const& Path)
+    {
+        CheckNoReparse(Path);
+        Descriptor Security;
+        auto Attributes = Security.Attributes();
+        if (!::CreateDirectoryW(Path.c_str(), &Attributes) && ::GetLastError() != ERROR_ALREADY_EXISTS) winrt::throw_last_error();
+        Protect(Path);
+    }
+    std::wstring DefaultRoot()
+    {
+        PWSTR Data = nullptr;
+        winrt::check_hresult(::SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &Data));
+        auto Free = Mile::ScopeExitTaskHandler([&]() { ::CoTaskMemFree(Data); });
+        return (Fs::path(Data) / L"NanaBox" / L"Runtime").wstring();
+    }
+    void ValidateName(std::wstring const& Name)
+    {
+        if (Name != L"NanaBox.Runtime" && Name.rfind(L"NanaBox.Runtime.Test-", 0) != 0)
+            throw winrt::hresult_invalid_argument(L"Invalid runtime service name.");
+        if (Name.size() > 128 || std::any_of(Name.begin(), Name.end(), [](wchar_t C)
+            { return !((C >= L'a' && C <= L'z') || (C >= L'A' && C <= L'Z') || (C >= L'0' && C <= L'9') || C == L'.' || C == L'-'); }))
+            throw winrt::hresult_invalid_argument(L"Invalid runtime service name.");
+    }
+    void ValidatePolicy(Json const& Policy)
+    {
+        auto Start = Policy.value("StartAction", std::string("Nothing"));
+        auto Stop = Policy.value("StopAction", std::string("Shutdown"));
+        if ((Start != "Nothing" && Start != "Start" && Start != "StartIfRunning") ||
+            (Stop != "Shutdown" && Stop != "Save" && Stop != "TurnOff"))
+            throw winrt::hresult_invalid_argument(L"Invalid virtual machine lifecycle action.");
+        for (auto [Key, Maximum] : {std::pair{"StartDelaySeconds", 86400ULL}, {"StopTimeoutSeconds", 600ULL}})
+            if (Policy.contains(Key) && (!Policy.at(Key).is_number_integer() ||
+                Policy.at(Key).get<std::int64_t>() < 0 || Policy.at(Key).get<std::uint64_t>() > Maximum ||
+                (std::string_view(Key) == "StopTimeoutSeconds" && Policy.at(Key).get<std::uint64_t>() < 1)))
+                throw winrt::hresult_invalid_argument(L"Invalid lifecycle timeout or delay.");
+        if (Policy.contains("ForceOnTimeout") && !Policy.at("ForceOnTimeout").is_boolean())
+            throw winrt::hresult_invalid_argument(L"ForceOnTimeout must be Boolean.");
+    }
+    Json NormalizePolicy(Json const& Policy)
+    {
+        ValidatePolicy(Policy);
+        return {{"StartAction", Policy.value("StartAction", "Nothing")}, {"StopAction", Policy.value("StopAction", "Shutdown")},
+            {"StartDelaySeconds", Policy.value("StartDelaySeconds", 0u)}, {"StopTimeoutSeconds", Policy.value("StopTimeoutSeconds", 120u)},
+            {"ForceOnTimeout", Policy.value("ForceOnTimeout", false)}};
+    }
+    struct Catalog
+    {
+        Fs::path Root;
+        std::wstring Name;
+        Catalog(std::wstring const& Directory, std::wstring const& ServiceName) : Root(::GetAbsolutePath(Directory)), Name(ServiceName)
+        {
+            ValidateName(Name);
+            if (Root == Root.root_path()) throw winrt::hresult_invalid_argument(L"A service data directory is required.");
+            if (Name == L"NanaBox.Runtime" && ::_wcsicmp(Root.c_str(), DefaultRoot().c_str()) != 0)
+                throw winrt::hresult_invalid_argument(L"The production service uses its protected machine data directory.");
+            CheckNoReparse(Root);
+        }
+        void Initialize() const
+        {
+            if (Root.wstring() == DefaultRoot() && !Fs::exists(Root.parent_path())) CreateProtectedDirectory(Root.parent_path());
+            if (!Fs::exists(Root.parent_path())) throw winrt::hresult_invalid_argument(L"The service directory parent does not exist.");
+            if (Fs::exists(Root) && !Fs::is_empty(Root) && !Fs::exists(Root / L"service.json"))
+                throw winrt::hresult_invalid_argument(L"The directory contains unrelated files.");
+            auto Marker = Root / L"service.json";
+            if (Fs::exists(Marker)) Check();
+            CreateProtectedDirectory(Root);
+            if (!Fs::exists(Marker)) { ::WriteAllTextToUtf8TextFile(Marker.wstring(), Json{{"Version", 1}, {"ServiceName", winrt::to_string(Name)}}.dump(2)); Protect(Marker); }
+            Edit([](Json&) {});
+        }
+        void Check() const
+        {
+            CheckNoReparse(Root);
+            auto Marker = Json::parse(::ReadAllTextFromUtf8TextFile((Root / L"service.json").wstring()));
+            if (Marker.value("Version", 0) != 1 || Marker.value("ServiceName", "") != winrt::to_string(Name))
+                throw winrt::hresult_access_denied(L"Runtime service data belongs to another instance.");
+        }
+        Json Edit(std::function<void(Json&)> const& Change) const
+        {
+            Check();
+            Descriptor Security; auto Attributes = Security.Attributes();
+            auto Pipe = NanaBox::RuntimeControlPipe(Root.wstring());
+            auto LockName = L"Global\\NanaBox.Runtime.Catalog." + Pipe.substr(Pipe.find_last_of(L'.') + 1);
+            winrt::handle Lock(::CreateMutexW(&Attributes, FALSE, LockName.c_str()));
+            winrt::check_pointer(Lock.get());
+            auto Wait = ::WaitForSingleObject(Lock.get(), 30000);
+            if (Wait != WAIT_OBJECT_0 && Wait != WAIT_ABANDONED) winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+            auto Unlock = Mile::ScopeExitTaskHandler([&]() { ::ReleaseMutex(Lock.get()); });
+            auto File = Root / L"catalog.json";
+            std::string Expected;
+            Json Data = {{"Version", 1}, {"Machines", Json::array()}};
+            bool Exists = Fs::exists(File);
+            if (Exists) { Expected = ::ReadAllTextFromUtf8TextFile(File.wstring()); Data = Json::parse(Expected); }
+            if (Data.value("Version", 0) != 1 || !Data.at("Machines").is_array()) throw winrt::hresult_invalid_argument(L"Invalid runtime catalog.");
+            auto Before = Data.dump(); Change(Data);
+            if (!Exists || Data.dump() != Before)
+            {
+                ::WriteAllTextToUtf8TextFile(File.wstring(), Data.dump(2), Exists ? &Expected : nullptr);
+                Protect(File);
+            }
+            return Data;
+        }
+        void Patch(std::string const& Id, std::function<void(Json&)> const& Change) const
+        {
+            Edit([&](Json& Data) { for (auto& Vm : Data["Machines"]) if (Vm.at("Id") == Id) { Change(Vm); break; } });
+        }
+    };
+    ServiceHandle OpenManager(DWORD Access)
+    {
+        ServiceHandle Result(::OpenSCManagerW(nullptr, nullptr, Access)); winrt::check_pointer(Result.get()); return Result;
+    }
+    ServiceHandle OpenService(std::wstring const& Name, DWORD Access)
+    {
+        auto Manager = OpenManager(SC_MANAGER_CONNECT);
+        ServiceHandle Result(::OpenServiceW(Manager.get(), Name.c_str(), Access)); winrt::check_pointer(Result.get()); return Result;
+    }
+    void Wake(std::wstring const& Name)
+    {
+        auto Service = OpenService(Name, SERVICE_START | SERVICE_USER_DEFINED_CONTROL | SERVICE_QUERY_STATUS);
+        SERVICE_STATUS Status{};
+        if (!::ControlService(Service.get(), WakeControl, &Status))
+        {
+            auto Error = ::GetLastError();
+            if (Error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL) return;
+            if (Error != ERROR_SERVICE_NOT_ACTIVE) winrt::throw_hresult(HRESULT_FROM_WIN32(Error));
+            if (!::StartServiceW(Service.get(), 0, nullptr) && ::GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) winrt::throw_last_error();
+        }
+    }
+    void Install(Catalog const& Store)
+    {
+        Store.Initialize();
+        GUID Id{}; winrt::check_hresult(::CoCreateGuid(&Id));
+        auto Host = Store.Root / (L"Host-" + std::wstring(::FromGuid(Id).c_str()));
+        CreateProtectedDirectory(Host);
+        Fs::path Source(::GetCurrentProcessModulePath());
+        for (auto Filename : {L"NanaBox.exe", L"resources.pri", L"Mile.Xaml.Styles.SunValley.xbf"})
+        {
+            auto Input = Source.parent_path() / Filename;
+            if (Fs::exists(Input)) { auto Output = Host / Filename; winrt::check_bool(::CopyFileW(Input.c_str(), Output.c_str(), TRUE)); Protect(Output); }
+            else if (std::wstring_view(Filename) == L"NanaBox.exe") throw winrt::hresult_invalid_argument(L"NanaBox.exe is required to install the service.");
+        }
+        auto Command = ::QuoteCommandLineArgument((Host / L"NanaBox.exe").wstring()) + L" --runtime-service " +
+            ::QuoteCommandLineArgument(Store.Root.wstring()) + L" " + ::QuoteCommandLineArgument(Store.Name);
+        auto Manager = OpenManager(SC_MANAGER_CREATE_SERVICE | SC_MANAGER_CONNECT);
+        auto DisplayName = L"NanaBox Virtual Machine Runtime (" + Store.Name + L")";
+        ServiceHandle Service(::CreateServiceW(Manager.get(), Store.Name.c_str(), DisplayName.c_str(),
+            SERVICE_CHANGE_CONFIG | SERVICE_START, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+            Command.c_str(), nullptr, nullptr, L"vmcompute\0", nullptr, nullptr));
+        if (!Service)
+        {
+            auto Error = ::GetLastError();
+            if (Error != ERROR_SERVICE_EXISTS) winrt::throw_hresult(HRESULT_FROM_WIN32(Error));
+            Service.attach(::OpenServiceW(Manager.get(), Store.Name.c_str(), SERVICE_CHANGE_CONFIG | SERVICE_START));
+            winrt::check_pointer(Service.get());
+            winrt::check_bool(::ChangeServiceConfigW(Service.get(), SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE,
+                Command.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr));
+        }
+        SC_ACTION RecoveryActions[]{{SC_ACTION_RESTART, 5000}, {SC_ACTION_RESTART, 10000}, {SC_ACTION_RESTART, 30000}};
+        SERVICE_FAILURE_ACTIONSW Recovery{};
+        Recovery.dwResetPeriod = 86400; Recovery.cActions = ARRAYSIZE(RecoveryActions); Recovery.lpsaActions = RecoveryActions;
+        winrt::check_bool(::ChangeServiceConfig2W(Service.get(), SERVICE_CONFIG_FAILURE_ACTIONS, &Recovery));
+        SERVICE_FAILURE_ACTIONS_FLAG FailureFlag{TRUE};
+        winrt::check_bool(::ChangeServiceConfig2W(Service.get(), SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, &FailureFlag));
+        SERVICE_PRESHUTDOWN_INFO Shutdown{660000};
+        winrt::check_bool(::ChangeServiceConfig2W(Service.get(), SERVICE_CONFIG_PRESHUTDOWN_INFO, &Shutdown));
+        if (!::StartServiceW(Service.get(), 0, nullptr) && ::GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) winrt::throw_last_error();
+    }
+
+    struct Context
+    {
+        Catalog Store;
+        SERVICE_STATUS_HANDLE Handle = nullptr;
+        SERVICE_STATUS Status{};
+        std::mutex StatusMutex;
+        winrt::handle Changed{::CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+        winrt::handle Stopping{::CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+        std::atomic<DWORD> StopReason{0};
+        explicit Context(std::wstring const& Root, std::wstring const& Name) : Store(Root, Name)
+        { if (!Changed || !Stopping) winrt::throw_last_error(); }
+        void Report(DWORD State, DWORD Error = 0)
+        {
+            std::lock_guard Lock(StatusMutex);
+            Status.dwServiceType = SERVICE_WIN32_OWN_PROCESS; Status.dwCurrentState = State;
+            Status.dwControlsAccepted = State == SERVICE_RUNNING ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_PRESHUTDOWN : 0;
+            Status.dwWin32ExitCode = Error;
+            Status.dwWaitHint = State == SERVICE_START_PENDING || State == SERVICE_STOP_PENDING ? 30000 : 0;
+            Status.dwCheckPoint = Status.dwWaitHint ? Status.dwCheckPoint + 1 : 0;
+            ::SetServiceStatus(Handle, &Status);
+        }
+    };
+    Context* Active = nullptr;
+    struct Worker
+    {
+        Json Profile;
+        winrt::handle Process, Ready;
+        bool ReadyReported = false;
+    };
+    bool Alive(Worker const& Vm) { return Vm.Process && ::WaitForSingleObject(Vm.Process.get(), 0) == WAIT_TIMEOUT; }
+    Json Control(Worker const& Vm, std::string const& Command, DWORD Timeout)
+    {
+        auto Reply = NanaBox::RequestRuntimeControl(winrt::to_hstring(Vm.Profile.at("SnapshotPath").get<std::string>()).c_str(),
+            {{"Version", 1}, {"Command", Command}}, Timeout);
+        if (!Reply.at("Success").get<bool>()) throw winrt::hresult_error(
+            winrt::hresult(Reply.value("HResult", static_cast<std::uint32_t>(E_FAIL))), winrt::to_hstring(Reply.value("Message", "Runtime operation failed")));
+        return Reply;
+    }
+    Worker Launch(Catalog const& Store, Json const& Profile)
+    {
+        Worker Vm; Vm.Profile = Profile;
+        GUID Id{}; winrt::check_hresult(::CoCreateGuid(&Id));
+        auto ReadyName = L"Global\\NanaBox.Runtime.Ready." + std::wstring(::FromGuid(Id).c_str());
+        Descriptor Security; auto Attributes = Security.Attributes();
+        Vm.Ready.attach(::CreateEventW(&Attributes, TRUE, FALSE, ReadyName.c_str())); winrt::check_pointer(Vm.Ready.get());
+        auto Image = ::GetCurrentProcessModulePath();
+        auto Directory = winrt::to_hstring(Profile.at("WorkingDirectory").get<std::string>());
+        auto Command = ::QuoteCommandLineArgument(Image) + L" --runtime-worker " +
+            ::QuoteCommandLineArgument(winrt::to_hstring(Profile.at("SnapshotPath").get<std::string>()).c_str()) + L" " +
+            ::QuoteCommandLineArgument(Directory.c_str()) + L" " + ::QuoteCommandLineArgument(ReadyName);
+        // Persist the unique readiness identity before spawning. A supervisor
+        // crash between CreateProcess and PID publication is still recoverable.
+        Store.Patch(Profile.at("Id").get<std::string>(), [&](Json& Entry)
+        { Entry["ReadyEvent"] = winrt::to_string(ReadyName); Entry["Phase"] = "Starting"; Entry["ProcessId"] = 0; });
+        SECURITY_ATTRIBUTES Inheritable{sizeof(Inheritable), nullptr, TRUE};
+        auto LogPath = Store.Root / (L"worker-" + std::wstring(winrt::to_hstring(Profile.at("Id").get<std::string>())) + L".log");
+        CheckNoReparse(LogPath);
+        winrt::handle Log(::CreateFileW(LogPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &Inheritable, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+        winrt::handle Input(::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &Inheritable, OPEN_EXISTING, 0, nullptr));
+        if (Log.get() == INVALID_HANDLE_VALUE || Input.get() == INVALID_HANDLE_VALUE) winrt::throw_last_error();
+        SIZE_T Bytes = 0; ::InitializeProcThreadAttributeList(nullptr, 1, 0, &Bytes);
+        std::vector<unsigned char> Storage(Bytes);
+        auto AttributesList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(Storage.data());
+        winrt::check_bool(::InitializeProcThreadAttributeList(AttributesList, 1, 0, &Bytes));
+        auto DeleteAttributes = Mile::ScopeExitTaskHandler([&]() { ::DeleteProcThreadAttributeList(AttributesList); });
+        HANDLE Handles[]{Log.get(), Input.get()};
+        winrt::check_bool(::UpdateProcThreadAttribute(AttributesList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, Handles, sizeof(Handles), nullptr, nullptr));
+        STARTUPINFOEXW Startup{}; Startup.StartupInfo.cb = sizeof(Startup);
+        Startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        Startup.StartupInfo.hStdInput = Input.get(); Startup.StartupInfo.hStdOutput = Log.get(); Startup.StartupInfo.hStdError = Log.get();
+        Startup.lpAttributeList = AttributesList;
+        PROCESS_INFORMATION Child{};
+        winrt::check_bool(::CreateProcessW(Image.c_str(), Command.data(), nullptr, nullptr, TRUE,
+            CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, Fs::path(Image).parent_path().c_str(), &Startup.StartupInfo, &Child));
+        Vm.Process.attach(Child.hProcess); ::CloseHandle(Child.hThread);
+        FILETIME Created{}, Exited{}, Kernel{}, User{};
+        winrt::check_bool(::GetProcessTimes(Vm.Process.get(), &Created, &Exited, &Kernel, &User));
+        Vm.Profile["CreationTime"] = (static_cast<std::uint64_t>(Created.dwHighDateTime) << 32) | Created.dwLowDateTime;
+        Vm.Profile["ProcessId"] = Child.dwProcessId; Vm.Profile["ReadyEvent"] = winrt::to_string(ReadyName);
+        Vm.Profile["ImagePath"] = winrt::to_string(Image);
+        return Vm;
+    }
+    bool Adopt(Catalog const& Store, Json const& Profile, Worker& Vm)
+    {
+        try
+        {
+            auto Snapshot = winrt::to_hstring(Profile.at("SnapshotPath").get<std::string>());
+            auto Pid = NanaBox::QueryRuntimeControlProcessId(Snapshot.c_str(), 250);
+            winrt::handle Process(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE | PROCESS_TERMINATE, FALSE, Pid));
+            if (!Process) return false;
+            std::wstring Image(32768, L'\0'); DWORD Length = static_cast<DWORD>(Image.size());
+            winrt::check_bool(::QueryFullProcessImageNameW(Process.get(), 0, Image.data(), &Length)); Image.resize(Length);
+            auto Parent = Fs::path(Image).parent_path();
+            if (::_wcsicmp(Parent.parent_path().c_str(), Store.Root.c_str()) != 0 || Parent.filename().wstring().rfind(L"Host-", 0) != 0 ||
+                ::_wcsicmp(Fs::path(Image).filename().c_str(), L"NanaBox.exe") != 0) throw winrt::hresult_access_denied();
+            CheckNoReparse(Image);
+            Vm.Profile = Profile; Vm.Profile["ProcessId"] = Pid; Vm.Profile["ImagePath"] = winrt::to_string(Image);
+            Vm.Process = std::move(Process);
+            auto Event = winrt::to_hstring(Profile.value("ReadyEvent", ""));
+            if (!Event.empty()) Vm.Ready.attach(::OpenEventW(SYNCHRONIZE, FALSE, Event.c_str()));
+            if (!Vm.Ready)
+            {
+                Vm.Ready.attach(::CreateEventW(nullptr, TRUE, FALSE, nullptr));
+                winrt::check_pointer(Vm.Ready.get());
+                auto Status = Control(Vm, "Status", 1000);
+                if (Status.at("ProcessId").get<DWORD>() != Pid) throw winrt::hresult_access_denied();
+                winrt::check_bool(::SetEvent(Vm.Ready.get()));
+            }
+            return true;
+        }
+        catch (...) { return false; }
+    }
+
+    bool PossibleOwnedWorker(Json const& Profile)
+    {
+        auto Pid = Profile.value("ProcessId", 0UL);
+        auto Created = Profile.value("CreationTime", 0ULL);
+        if (Pid && Created)
+        {
+            winrt::handle Process(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, Pid));
+            if (Process && ::WaitForSingleObject(Process.get(), 0) == WAIT_TIMEOUT)
+            {
+                FILETIME Start{}, End{}, Kernel{}, User{};
+                if (::GetProcessTimes(Process.get(), &Start, &End, &Kernel, &User) &&
+                    ((static_cast<std::uint64_t>(Start.dwHighDateTime) << 32) | Start.dwLowDateTime) == Created) return true;
+            }
+        }
+        auto EventName = winrt::to_hstring(Profile.value("ReadyEvent", ""));
+        if (!EventName.empty())
+        {
+            winrt::handle Event(::OpenEventW(SYNCHRONIZE, FALSE, EventName.c_str()));
+            if (Event) return true;
+        }
+        return false;
+    }
+    bool OwnedByAnotherFrontend(Json const& Profile)
+    {
+        auto Config = NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(
+            winrt::to_hstring(Profile.at("SnapshotPath").get<std::string>()).c_str()));
+        auto Name = NanaBox::RuntimeVmMutexName(Config.Name);
+        winrt::handle Mutex(::CreateMutexW(nullptr, FALSE, Name.c_str()));
+        if (!Mutex) winrt::throw_last_error();
+        auto Wait = ::WaitForSingleObject(Mutex.get(), 0);
+        if (Wait == WAIT_TIMEOUT) return true;
+        if (Wait != WAIT_OBJECT_0 && Wait != WAIT_ABANDONED) winrt::throw_last_error();
+        ::ReleaseMutex(Mutex.get()); return false;
+    }
+
+    bool Stop(Worker const& Vm, ULONGLONG ServiceDeadline = 0)
+    {
+        if (!Alive(Vm)) return true;
+        auto const& Policy = Vm.Profile.at("Policy");
+        auto Deadline = ::GetTickCount64() + Policy.at("StopTimeoutSeconds").get<ULONGLONG>() * 1000;
+        if (ServiceDeadline) Deadline = (std::min)(Deadline, ServiceDeadline);
+        auto Action = Policy.at("StopAction").get<std::string>();
+        auto Command = Action == "TurnOff" ? "ForcePowerOff" : Action == "Save" ? "Save" : "Shutdown";
+        auto Before = ::GetTickCount64();
+        DWORD Remaining = Before >= Deadline ? 0 : static_cast<DWORD>(Deadline - Before);
+        try { if (Remaining) Control(Vm, Command, Action == "Save" ? Remaining : (std::min)(10000UL, Remaining)); }
+        catch (...) {}
+        if (!Alive(Vm)) return true;
+        auto Now = ::GetTickCount64();
+        if (::WaitForSingleObject(Vm.Process.get(), Now >= Deadline ? 0 : static_cast<DWORD>(Deadline - Now)) == WAIT_OBJECT_0) return true;
+        if (Action == "TurnOff" || Policy.at("ForceOnTimeout").get<bool>())
+        {
+            // The guest stop budget has elapsed. A separate bounded confirmation
+            // grace keeps the process handle pinned until forced exit is observed.
+            winrt::check_bool(::TerminateProcess(Vm.Process.get(), ERROR_TIMEOUT));
+            return ::WaitForSingleObject(Vm.Process.get(), 30000) == WAIT_OBJECT_0;
+        }
+        return false;
+    }
+    DWORD WINAPI Handler(DWORD ControlCode, DWORD, void*, void* Data)
+    {
+        auto& State = *static_cast<Context*>(Data);
+        if (ControlCode == SERVICE_CONTROL_STOP || ControlCode == SERVICE_CONTROL_SHUTDOWN || ControlCode == SERVICE_CONTROL_PRESHUTDOWN)
+        { State.StopReason.store(ControlCode); State.Report(SERVICE_STOP_PENDING); ::SetEvent(State.Stopping.get()); }
+        else if (ControlCode == WakeControl) ::SetEvent(State.Changed.get());
+        else if (ControlCode != SERVICE_CONTROL_INTERROGATE) return ERROR_CALL_NOT_IMPLEMENTED;
+        return NO_ERROR;
+    }
+    void Supervise(Context& State)
+    {
+        std::map<std::string, Worker> Workers;
+        std::map<std::string, ULONGLONG> Delayed;
+        std::map<std::string, Json> Reconnecting;
+        auto Initial = State.Store.Edit([](Json&) {});
+        for (auto const& Vm : Initial["Machines"])
+        {
+            auto Id = Vm.at("Id").get<std::string>();
+            Worker Existing;
+            if (Adopt(State.Store, Vm, Existing))
+            {
+                auto Pid = Existing.Profile.at("ProcessId");
+                Workers.emplace(Id, std::move(Existing));
+                State.Store.Patch(Id, [&](Json& Entry) { Entry["ProcessId"] = Pid; Entry["Phase"] = "Reconnecting"; });
+                continue;
+            }
+            if (PossibleOwnedWorker(Vm))
+            {
+                Reconnecting[Id] = Vm;
+                State.Store.Patch(Id, [](Json& Entry) { Entry["Phase"] = "Reconnecting"; });
+                continue;
+            }
+            auto Start = Vm.at("Policy").value("StartAction", "Nothing");
+            if (Start == "Start" || (Start == "StartIfRunning" && Vm.value("WasRunning", false)))
+                Delayed[Vm.at("Id").get<std::string>()] = ::GetTickCount64() + Vm.at("Policy").value("StartDelaySeconds", 0u) * 1000ULL;
+        }
+        auto RecoverOwners = [&](bool ApplyStartupPolicy)
+        {
+            for (auto Pending = Reconnecting.begin(); Pending != Reconnecting.end();)
+            {
+                auto const& Id = Pending->first;
+                auto const& Profile = Pending->second;
+                Worker Existing;
+                if (Adopt(State.Store, Profile, Existing))
+                {
+                    Workers.emplace(Id, std::move(Existing));
+                    Pending = Reconnecting.erase(Pending);
+                }
+                else if (!PossibleOwnedWorker(Profile))
+                {
+                    auto Start = Profile.at("Policy").value("StartAction", "Nothing");
+                    if (ApplyStartupPolicy && (Start == "Start" || (Start == "StartIfRunning" && Profile.value("WasRunning", false))))
+                        Delayed[Id] = ::GetTickCount64() + Profile.at("Policy").value("StartDelaySeconds", 0u) * 1000ULL;
+                    Pending = Reconnecting.erase(Pending);
+                }
+                else ++Pending;
+            }
+        };
+        State.Report(SERVICE_RUNNING);
+        for (;;)
+        {
+            if (::WaitForSingleObject(State.Stopping.get(), 0) == WAIT_OBJECT_0)
+            {
+                State.Report(SERVICE_STOP_PENDING);
+                auto Latest = State.Store.Edit([](Json&) {});
+                for (auto& [Id, Vm] : Workers)
+                    for (auto const& Entry : Latest["Machines"]) if (Entry.at("Id") == Id) Vm.Profile["Policy"] = Entry.at("Policy");
+                for (auto& [Id, Profile] : Reconnecting)
+                    for (auto const& Entry : Latest["Machines"]) if (Entry.at("Id") == Id) Profile = Entry;
+                ULONGLONG Budget = 1000;
+                for (auto const& Entry : Latest["Machines"])
+                    Budget = (std::max)(Budget, Entry.at("Policy").at("StopTimeoutSeconds").get<ULONGLONG>() * 1000);
+                auto Deadline = ::GetTickCount64() + Budget;
+                std::map<std::string, std::future<bool>> Stops;
+                auto ScheduleStops = [&]()
+                {
+                    RecoverOwners(false);
+                    for (auto const& [Id, Vm] : Workers) if (Stops.find(Id) == Stops.end())
+                    {
+                        State.Store.Patch(Id, [&](Json& Data) { Data["WasRunning"] = Alive(Vm); });
+                        Stops.emplace(Id, std::async(std::launch::async, [&Vm, Deadline]() { return Stop(Vm, Deadline); }));
+                    }
+                };
+                for (;;)
+                {
+                    ScheduleStops();
+                    bool Done = std::all_of(Stops.begin(), Stops.end(), [](auto& Entry)
+                    { return Entry.second.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+                    if (Done && (Reconnecting.empty() || ::GetTickCount64() >= Deadline)) break;
+                    State.Report(SERVICE_STOP_PENDING); ::Sleep(1000);
+                }
+                bool Stopped = Reconnecting.empty();
+                for (auto& [Id, Result] : Stops) try { Stopped = Result.get() && Stopped; } catch (...) { Stopped = false; }
+                for (auto const& [Id, Vm] : Workers) if (!Alive(Vm)) State.Store.Patch(Id, [](Json& Entry)
+                { Entry["ProcessId"] = 0; Entry["Phase"] = "Stopped"; });
+                if (Stopped) return;
+                // A failed ordinary stop must not drop the HCS owners. The OS
+                // owns the final preshutdown deadline; keep reporting pending.
+                for (auto const& [Id, Vm] : Workers) if (Alive(Vm)) State.Store.Patch(Id, [](Json& Entry)
+                { Entry["LastError"] = "The configured stop action did not complete; the runtime was retained."; });
+                if (State.StopReason.load() != SERVICE_CONTROL_STOP)
+                {
+                    for (;;)
+                    {
+                        // A pipe may become available after the initial stop budget.
+                        // Continue adopting it so late recovery still receives the stop.
+                        if (::GetTickCount64() >= Deadline) Deadline = ::GetTickCount64() + Budget;
+                        ScheduleStops();
+                        bool Any = !Reconnecting.empty() || std::any_of(Workers.begin(), Workers.end(), [](auto const& Entry) { return Alive(Entry.second); });
+                        if (!Any) return;
+                        State.Report(SERVICE_STOP_PENDING); ::Sleep(1000);
+                    }
+                }
+                for (auto const& [Id, Profile] : Reconnecting) State.Store.Patch(Id, [](Json& Entry)
+                { Entry["PendingAction"] = "Stop"; Entry["RequestSequence"] = Entry.value("RequestSequence", 0ULL) + 1; });
+                ::ResetEvent(State.Stopping.get()); State.Report(SERVICE_RUNNING);
+            }
+            auto Data = State.Store.Edit([](Json&) {});
+            for (auto const& Profile : Data["Machines"])
+            {
+                auto Id = Profile.at("Id").get<std::string>();
+                auto Found = Workers.find(Id);
+                if (auto Pending = Reconnecting.find(Id); Pending != Reconnecting.end())
+                {
+                    Pending->second = Profile;
+                    RecoverOwners(true);
+                    Found = Workers.find(Id);
+                    if (Reconnecting.find(Id) != Reconnecting.end()) continue;
+                }
+                if (Found != Workers.end() && !Alive(Found->second))
+                {
+                    DWORD Exit = 0; ::GetExitCodeProcess(Found->second.Process.get(), &Exit);
+                    State.Store.Patch(Id, [&](Json& Vm) { Vm["ProcessId"] = 0; Vm["Phase"] = "Stopped"; Vm["ExitCode"] = Exit; Vm["WasRunning"] = false; });
+                    Workers.erase(Found); Found = Workers.end();
+                }
+                if (Found != Workers.end()) Found->second.Profile["Policy"] = Profile.at("Policy");
+                if (Found != Workers.end() && !Found->second.ReadyReported && ::WaitForSingleObject(Found->second.Ready.get(), 0) == WAIT_OBJECT_0)
+                {
+                    // Readiness alone does not identify the HCS instance. Publish the
+                    // runtime identity only after a reply from the pinned worker.
+                    try
+                    {
+                        auto Status = Control(Found->second, "Status", 1000);
+                        if (Status.at("ProcessId") != Found->second.Profile.at("ProcessId"))
+                            throw winrt::hresult_access_denied();
+                        auto RuntimeId = Status.at("RuntimeId");
+                        State.Store.Patch(Id, [&](Json& Vm)
+                        { Vm["Phase"] = "Running"; Vm["WasRunning"] = true; Vm["RuntimeId"] = RuntimeId; });
+                        Found->second.ReadyReported = true;
+                    }
+                    catch (...) {} // A busy owner must be retried, never replaced.
+                }
+                auto Action = Profile.value("PendingAction", "");
+                auto Sequence = Profile.value("RequestSequence", 0ULL);
+                bool Current = true;
+                State.Store.Edit([&](Json& Latest) { for (auto const& Entry : Latest["Machines"]) if (Entry.at("Id") == Id)
+                    Current = Entry.value("RequestSequence", 0ULL) == Sequence; });
+                if (!Current) continue;
+                if (Action == "Start") Delayed[Id] = ::GetTickCount64();
+                if (Action == "Stop")
+                {
+                    Delayed.erase(Id);
+                    State.Store.Patch(Id, [](Json& Vm) { Vm["WasRunning"] = false; });
+                    if (Found != Workers.end() && !Stop(Found->second))
+                        State.Store.Patch(Id, [](Json& Vm) { Vm["LastError"] = "The virtual machine did not stop within its configured timeout."; });
+                }
+                auto Scheduled = Delayed.find(Id);
+                if (Scheduled != Delayed.end() && Scheduled->second <= ::GetTickCount64())
+                {
+                    try
+                    {
+                        if (Found == Workers.end())
+                        {
+                            if (OwnedByAnotherFrontend(Profile)) throw winrt::hresult_error(HCS_E_SYSTEM_ALREADY_EXISTS);
+                            auto Vm = Launch(State.Store, Profile);
+                            auto Pid = Vm.Profile.at("ProcessId"); auto Ready = Vm.Profile.at("ReadyEvent"); auto Image = Vm.Profile.at("ImagePath");
+                            auto Created = Vm.Profile.at("CreationTime");
+                            Workers.emplace(Id, std::move(Vm));
+                            State.Store.Patch(Id, [&](Json& Entry) { Entry["ProcessId"] = Pid; Entry["CreationTime"] = Created; Entry["ReadyEvent"] = Ready; Entry["ImagePath"] = Image; Entry["Phase"] = "Starting"; Entry["LastError"] = ""; });
+                        }
+                    }
+                    catch (...) { auto Error = winrt::to_string(Mile::WinRT::ToHResultError().message()); State.Store.Patch(Id, [&](Json& Entry) { Entry["LastError"] = Error; Entry["Phase"] = "Stopped"; }); }
+                    Delayed.erase(Scheduled);
+                }
+                if (!Action.empty()) State.Store.Patch(Id, [&](Json& Vm)
+                { if (Vm.value("RequestSequence", 0ULL) == Sequence) Vm["PendingAction"] = ""; });
+            }
+            HANDLE Events[]{State.Stopping.get(), State.Changed.get()};
+            ::WaitForMultipleObjects(2, Events, FALSE, 1000);
+        }
+    }
+    void WINAPI ServiceMain(DWORD, LPWSTR*)
+    {
+        auto& State = *Active;
+        State.Handle = ::RegisterServiceCtrlHandlerExW(State.Store.Name.c_str(), Handler, &State);
+        if (!State.Handle) return;
+        State.Report(SERVICE_START_PENDING);
+        try
+        {
+            winrt::init_apartment(winrt::apartment_type::multi_threaded);
+            auto Uninitialize = Mile::ScopeExitTaskHandler([]() { winrt::uninit_apartment(); });
+            State.Store.Check(); Supervise(State); State.Report(SERVICE_STOPPED);
+        }
+        catch (...) { State.Report(SERVICE_STOPPED, static_cast<DWORD>(Mile::WinRT::ToHResultError().code())); }
+    }
+}
+
+int NanaBox::RunRuntimeService(std::wstring const& Root, std::wstring const& Name) noexcept
+{
+    try
+    {
+        Context State(Root, Name); Active = &State;
+        auto Reset = Mile::ScopeExitTaskHandler([]() { Active = nullptr; });
+        SERVICE_TABLE_ENTRYW Table[]{{const_cast<LPWSTR>(Name.c_str()), ServiceMain}, {nullptr, nullptr}};
+        winrt::check_bool(::StartServiceCtrlDispatcherW(Table)); return 0;
+    }
+    catch (...) { return static_cast<int>(Mile::WinRT::ToHResultError().code()); }
+}
+
+nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
+{
+    if (!::IsUserAnAdmin()) throw winrt::hresult_access_denied();
+    auto Name = winrt::to_hstring(Request.value("ServiceName", "NanaBox.Runtime"));
+    auto Root = Request.contains("Root") ? winrt::to_hstring(Request.at("Root").get<std::string>()) : winrt::hstring(DefaultRoot());
+    Catalog Store(Root.c_str(), Name.c_str());
+    auto Action = Request.at("Action").get<std::string>();
+    if (Action == "Install") { Install(Store); return {{"Success", true}}; }
+    if (Action == "RemoveService")
+    {
+        auto Service = OpenService(Store.Name, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
+        SERVICE_STATUS Status{}; ::ControlService(Service.get(), SERVICE_CONTROL_STOP, &Status);
+        auto Deadline = ::GetTickCount64() + 670000;
+        do { winrt::check_bool(::QueryServiceStatus(Service.get(), &Status)); if (Status.dwCurrentState == SERVICE_STOPPED) break; ::Sleep(500); } while (::GetTickCount64() < Deadline);
+        if (Status.dwCurrentState != SERVICE_STOPPED) winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+        winrt::check_bool(::DeleteService(Service.get())); return {{"Success", true}};
+    }
+    Store.Check();
+    if (Action == "List") { auto Data = Store.Edit([](Json&) {}); Data["Success"] = true; return Data; }
+    if (Action == "Register")
+    {
+        auto Source = ::GetAbsolutePath(winrt::to_hstring(Request.at("ConfigurationPath").get<std::string>()).c_str());
+        auto Policy = NormalizePolicy(Request.value("Policy", Json::object()));
+        auto Content = ::ReadAllTextFromUtf8TextFile(Source);
+        auto Configuration = NanaBox::DeserializeConfiguration(Content);
+        std::string Id;
+        Store.Edit([&](Json& Data)
+        {
+            for (auto& Entry : Data["Machines"])
+                if (::_wcsicmp(winrt::to_hstring(Entry.at("SourcePath").get<std::string>()).c_str(), Source.c_str()) == 0)
+                { Id = Entry.at("Id"); Entry["Policy"] = Policy; return; }
+            for (auto const& Entry : Data["Machines"])
+                if (NanaBox::RuntimeVmMutexName(Entry.value("Name", "")) == NanaBox::RuntimeVmMutexName(Configuration.Name))
+                    throw winrt::hresult_invalid_argument(L"A virtual machine with this name is already registered.");
+            GUID Guid{}; winrt::check_hresult(::CoCreateGuid(&Guid)); Id = winrt::to_string(::FromGuid(Guid));
+            auto Snapshot = Store.Root / (winrt::to_hstring(Id).c_str() + std::wstring(L".7b"));
+            ::WriteAllTextToUtf8TextFile(Snapshot.wstring(), Content.substr(3)); Protect(Snapshot);
+            Data["Machines"].push_back({{"Id", Id}, {"Name", Configuration.Name}, {"SourcePath", winrt::to_string(Source)}, {"SnapshotPath", winrt::to_string(Snapshot.wstring())},
+                {"WorkingDirectory", winrt::to_string(Fs::path(Source).parent_path().wstring())}, {"Policy", Policy},
+                {"PendingAction", ""}, {"RequestSequence", 0}, {"WasRunning", false}, {"Phase", "Stopped"}, {"ProcessId", 0}});
+        });
+        return {{"Success", true}, {"Id", Id}};
+    }
+    if (Action == "Start" || Action == "Stop" || Action == "Policy")
+    {
+        auto Id = Request.at("Id").get<std::string>(); bool Found = false;
+        Store.Edit([&](Json& Data) { for (auto& Entry : Data["Machines"]) if (Entry.at("Id") == Id)
+        {
+            Found = true;
+            if (Action == "Policy") Entry["Policy"] = NormalizePolicy(Request.at("Policy"));
+            else { Entry["PendingAction"] = Action; Entry["RequestSequence"] = Entry.value("RequestSequence", 0ULL) + 1; }
+            break;
+        }});
+        if (!Found) throw winrt::hresult_invalid_argument(L"Managed virtual machine was not found.");
+        Wake(Store.Name); return {{"Success", true}};
+    }
+    throw winrt::hresult_invalid_argument(L"Unknown runtime service operation.");
+}
+
+bool NanaBox::RuntimeServiceSelfTest()
+{
+    try
+    {
+        for (auto Policy : {Json{{"StartAction", "invalid"}}, Json{{"StopAction", "invalid"}}, Json{{"StartDelaySeconds", -1}},
+            Json{{"StopTimeoutSeconds", 0}}, Json{{"StopTimeoutSeconds", 601}}, Json{{"ForceOnTimeout", "true"}}})
+        { bool Rejected = false; try { ValidatePolicy(Policy); } catch (...) { Rejected = true; } if (!Rejected) return false; }
+        if (NanaBox::RuntimeVmMutexName("CaseSensitiveDisplay") != NanaBox::RuntimeVmMutexName("casesensitivedisplay")) return false;
+        auto Policy = NormalizePolicy(Json::object());
+        return Policy.at("StartAction") == "Nothing" && Policy.at("StopAction") == "Shutdown" && Policy.at("ForceOnTimeout") == false;
+    }
+    catch (...) { return false; }
+}

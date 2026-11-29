@@ -122,7 +122,7 @@
     <comment>Cancel</comment>
   </data>
   <data name="ContentTextBlock.Text" xml:space="preserve">
-    <value>You can suspend it for later use, or power it off now</value>
+    <value>Suspend it to continue later, or force the virtual machine to power off.</value>
     <comment>You can suspend it for later use, or power it off now</comment>
   </data>
   <data name="GridTitleTextBlock.Text" xml:space="preserve">
@@ -130,7 +130,7 @@
     <comment>The virtual machine is still powered on</comment>
   </data>
   <data name="PowerOffButton.Content" xml:space="preserve">
-    <value>Power Off</value>
+    <value>Force power off</value>
     <comment>Power Off</comment>
   </data>
   <data name="SuspendButton.Content" xml:space="preserve">
