@@ -362,11 +362,36 @@ namespace
     bool Alive(Worker const& Vm) { return Vm.Process && ::WaitForSingleObject(Vm.Process.get(), 0) == WAIT_TIMEOUT; }
     Json Control(Worker const& Vm, std::string const& Command, DWORD Timeout)
     {
-        auto Reply = NanaBox::RequestRuntimeControl(winrt::to_hstring(Vm.Profile.at("SnapshotPath").get<std::string>()).c_str(),
-            {{"Version", 1}, {"Command", Command}}, Timeout);
-        if (!Reply.at("Success").get<bool>()) throw winrt::hresult_error(
-            winrt::hresult(Reply.value("HResult", static_cast<std::uint32_t>(E_FAIL))), winrt::to_hstring(Reply.value("Message", "Runtime operation failed")));
-        return Reply;
+        if (!Alive(Vm)) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_PROCESS_ABORTED));
+        auto Deadline = ::GetTickCount64() + Timeout;
+        FILETIME Created{}, Exited{}, Kernel{}, User{};
+        winrt::check_bool(::GetProcessTimes(Vm.Process.get(), &Created, &Exited, &Kernel, &User));
+        auto Time = (static_cast<std::uint64_t>(Created.dwHighDateTime) << 32) | Created.dwLowDateTime;
+        NanaBox::RuntimeControlOwner Owner{::GetProcessId(Vm.Process.get()), Time};
+        auto Remaining = [&]() -> DWORD
+        {
+            auto Now = ::GetTickCount64();
+            if (Now >= Deadline) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+            return static_cast<DWORD>(Deadline - Now);
+        };
+        auto Path = winrt::to_hstring(Vm.Profile.at("SnapshotPath").get<std::string>());
+        auto Call = [&](Json const& Request, DWORD Budget)
+        {
+            auto Reply = NanaBox::RequestRuntimeControlFromOwner(Path.c_str(), Request, Owner, Budget);
+            if (!Reply.at("Success").get<bool>()) throw winrt::hresult_error(
+                winrt::hresult(Reply.value("HResult", static_cast<std::uint32_t>(E_FAIL))), winrt::to_hstring(Reply.value("Message", "Runtime operation failed")));
+            return Reply;
+        };
+        // Discover the current generation without authorizing a mutation. Pin
+        // it to the worker process we launched or adopted before sending work.
+        auto Status = Call({{"Version", 1}, {"Command", "Status"}},
+            Command == "Status" ? Remaining() : (std::min)(1000UL, Remaining()));
+        auto Identity = NanaBox::RuntimeInstanceFromStatus(Status);
+        if (Identity.at("ProcessId").get<DWORD>() != ::GetProcessId(Vm.Process.get()) ||
+            Identity.at("ProcessCreationTime").get<std::uint64_t>() != Time)
+            throw winrt::hresult_access_denied();
+        if (Command == "Status") return Status;
+        return Call({{"Version", 1}, {"Command", Command}, {"ExpectedInstance", Identity}}, Remaining());
     }
     Worker Launch(Catalog const& Store, Json const& Profile)
     {
