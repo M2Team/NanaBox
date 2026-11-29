@@ -1,4 +1,7 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
+# Match the Windows PowerShell host used by the production VMMS bridge,
+# regardless of which PowerShell edition launches this test.
+$windowsPowerShell = Join-Path ([Environment]::GetFolderPath('System')) 'WindowsPowerShell\v1.0\powershell.exe'
 $root = Split-Path -Parent $PSScriptRoot
 $source = [IO.File]::ReadAllText((Join-Path $root 'NanaBox\HostCompute.cpp'))
 $match = [regex]::Match($source, 'constexpr wchar_t VmmsManagementScript\[\] = LR"PS\(([\s\S]*?)\)PS"')
@@ -135,7 +138,7 @@ try {
         $stderr = Join-Path $temp "err-$script:count.txt"
         $request = @{Action=$Action;Id=$vm} + $Arguments
         [IO.File]::WriteAllText($inputFile,(ConvertTo-Json -InputObject $request -Depth 8 -Compress),[Text.UTF8Encoding]::new($true))
-        $process = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $child + '"'),('"' + $inputFile + '"'),('"' + $callFile + '"')) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+        $process = Start-Process -FilePath $windowsPowerShell -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $child + '"'),('"' + $inputFile + '"'),('"' + $callFile + '"')) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
         $output = [IO.File]::ReadAllText($stdout)
         $errorText = [IO.File]::ReadAllText($stderr)
         if (($process.ExitCode -ne 0) -ne $Fails) { throw "$Action unexpected exit $($process.ExitCode): $errorText $output" }

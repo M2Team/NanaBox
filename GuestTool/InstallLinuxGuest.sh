@@ -53,6 +53,24 @@ if [ "$plan9" -eq 1 ] && [ ! -x "$native_plan9" ]; then
     native_plan9="$build_dir/nanabox-plan9"
     g++ -std=c++17 -O2 -pthread "$source_dir/Plan9.cpp" -o "$native_plan9"
 fi
+# Compile optional components before replacing files or stopping working services.
+if [ "$bind" -eq 1 ]; then
+    temporary_library="$build_dir/libnanabox-bind.so"
+    cc -std=gnu11 -O2 -Wall -Wextra -Werror -shared -fPIC "$source_dir/bind_coord.c" -o "$temporary_library"
+    chmod 0755 "$temporary_library"
+    chown root:root "$temporary_library"
+fi
+# Validate resolver ownership and optional features before stopping working services.
+resolver_dir=/etc/systemd/resolved.conf.d
+resolver_file=$resolver_dir/90-nanabox-dns-tunnel.conf
+marker='# Managed by NanaBox DNS Tunnel'
+if [ -L "$resolver_dir" ] || [ -L "$resolver_file" ]; then echo 'Unsafe resolver configuration path.' >&2; exit 1; fi
+if [ -e "$resolver_file" ] && ! grep -Fxq "$marker" "$resolver_file"; then
+    echo "Resolver configuration is owned by another application: $resolver_file" >&2; exit 1
+fi
+if [ "$dns" -eq 1 ]; then
+    if ! systemctl is-active --quiet systemd-resolved.service; then echo 'DNS tunneling requires active systemd-resolved.' >&2; exit 1; fi
+fi
 if systemctl is-active --quiet nanabox-guest-tool.service; then
     systemctl stop nanabox-guest-tool.service
 fi
@@ -82,15 +100,7 @@ if [ "$clock" -eq 1 ]; then
 fi
 printf '[Service]\nExecStart=\nExecStart=/opt/nanabox-gns/nanabox-guest-tool --serve%s\nCapabilityBoundingSet=\nCapabilityBoundingSet=%s\n' "$tool_options" "$tool_caps" > "$build_dir/tool-options.conf"
 install -o root -g root -m 0644 "$build_dir/tool-options.conf" /etc/systemd/system/nanabox-guest-tool.service.d/50-options.conf
-resolver_dir=/etc/systemd/resolved.conf.d
-resolver_file=$resolver_dir/90-nanabox-dns-tunnel.conf
-marker='# Managed by NanaBox DNS Tunnel'
-if [ -L "$resolver_dir" ] || [ -L "$resolver_file" ]; then echo 'Unsafe resolver configuration path.' >&2; exit 1; fi
-if [ -e "$resolver_file" ] && ! grep -Fxq "$marker" "$resolver_file"; then
-    echo "Resolver configuration is owned by another application: $resolver_file" >&2; exit 1
-fi
 if [ "$dns" -eq 1 ]; then
-    if ! systemctl is-active --quiet systemd-resolved.service; then echo 'DNS tunneling requires active systemd-resolved.' >&2; exit 1; fi
     options="$options --dns-tunnel"
     caps="$caps CAP_NET_BIND_SERVICE"
 fi
@@ -101,10 +111,6 @@ runtime_mode=0700
 extra_groups=
 if [ "$bind" -eq 1 ]; then
     getent group nanabox-bind >/dev/null || groupadd --system nanabox-bind
-    temporary_library="$build_dir/libnanabox-bind.so"
-    cc -std=gnu11 -O2 -Wall -Wextra -Werror -shared -fPIC "$source_dir/bind_coord.c" -o "$temporary_library"
-    chmod 0755 "$temporary_library"
-    chown root:root "$temporary_library"
     mv -f "$temporary_library" /opt/nanabox-gns/libnanabox-bind.so
     rm -f "$temporary_library"
     install -o root -g root -m 0755 "$source_dir/nanabox-bind.sh" /opt/nanabox-gns/nanabox-bind
