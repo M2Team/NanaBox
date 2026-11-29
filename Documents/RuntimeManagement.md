@@ -49,6 +49,10 @@ Install uses this request:
 
 The production service is `NanaBox.Runtime`. Its executable, approved configuration snapshots, catalog and worker logs are stored under the protected `%ProgramData%\NanaBox\Runtime` directory. The service runs as SYSTEM and starts automatically with Windows. Installation registers and starts the service. A later `Start` request also starts a stopped service when needed. Only administrators should register trusted VM configurations and storage. Registering a VM authorizes its configured host resources for use by the service.
 
+Existing service storage is validated before use. Directories must have protected ACLs and an Administrators/SYSTEM owner; metadata and existing worker logs must also be owned by these principals and grant access only to them. Reparse points and hard-linked metadata are refused. Installation does not take ownership of an untrusted existing directory or repair its ACL to make its contents appear trusted. Use a new service directory or investigate the unexpected contents separately. Directory and metadata handles are held without delete sharing while they are validated and read. This storage gate does not replace runtime-pipe caller authorization or approved-configuration validation.
+
+An existing SCM registration is checked before installation changes machine data. It must be an own-process LocalSystem service whose exact runtime command, service name, protected catalog and protected `Host-<GUID>` executable belong to this installation. A different service using the same name is refused, including during an installation race; the installer does not silently replace its binary path or account. Waking, removing, or queuing lifecycle and policy changes also verifies this identity before affecting the service or recording a pending operation.
+
 Register a configuration with explicit lifecycle policy:
 
 ```json

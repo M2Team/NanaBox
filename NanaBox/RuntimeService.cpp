@@ -7,6 +7,7 @@
 #include <ShlObj.h>
 #include <aclapi.h>
 #include <sddl.h>
+#include <shellapi.h>
 #include <atomic>
 #include <filesystem>
 #include <future>
@@ -17,6 +18,7 @@
 #include <vector>
 #include <string_view>
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "shell32.lib")
 
 namespace
 {
@@ -61,13 +63,55 @@ namespace
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
             Owner, nullptr, Acl, nullptr)));
     }
+    winrt::handle RequireProtectedStorage(Fs::path const& Path)
+    {
+        CheckNoReparse(Path);
+        winrt::handle File(::CreateFileW(Path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+        if (File.get() == INVALID_HANDLE_VALUE) winrt::throw_last_error();
+        FILE_ATTRIBUTE_TAG_INFO Attributes{};
+        winrt::check_bool(::GetFileInformationByHandleEx(File.get(), FileAttributeTagInfo, &Attributes, sizeof(Attributes)));
+        if (Attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            throw winrt::hresult_access_denied(L"Runtime service storage cannot be a reparse point.");
+        FILE_STANDARD_INFO Information{};
+        winrt::check_bool(::GetFileInformationByHandleEx(File.get(), FileStandardInfo, &Information, sizeof(Information)));
+        if (!Information.Directory && Information.NumberOfLinks != 1)
+            throw winrt::hresult_access_denied(L"Runtime service storage cannot use hard links.");
+        PSID Owner = nullptr; PACL Acl = nullptr; PSECURITY_DESCRIPTOR Security = nullptr;
+        winrt::check_win32(::GetSecurityInfo(File.get(), SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &Owner, nullptr, &Acl, nullptr, &Security));
+        auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Security); });
+        auto Trusted = [](PSID Sid)
+        { return Sid && (::IsWellKnownSid(Sid, WinLocalSystemSid) || ::IsWellKnownSid(Sid, WinBuiltinAdministratorsSid)); };
+        SECURITY_DESCRIPTOR_CONTROL Control{}; DWORD Revision = 0;
+        winrt::check_bool(::GetSecurityDescriptorControl(Security, &Control, &Revision));
+        if (!Trusted(Owner) || !Acl || (Information.Directory && !(Control & SE_DACL_PROTECTED)))
+            throw winrt::hresult_access_denied(L"Runtime service storage requires a protected Administrators/SYSTEM owner and ACL.");
+        for (DWORD Index = 0; Index != Acl->AceCount; ++Index)
+        {
+            void* Value = nullptr; winrt::check_bool(::GetAce(Acl, Index, &Value));
+            auto Header = static_cast<ACE_HEADER*>(Value);
+            if (Header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
+            if (Header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
+                !Trusted(&static_cast<ACCESS_ALLOWED_ACE*>(Value)->SidStart))
+                throw winrt::hresult_access_denied(L"Runtime service storage grants access outside Administrators/SYSTEM.");
+        }
+        // Keep this handle alive while accessing children. Omitting DELETE
+        // sharing prevents the validated entry from being renamed or replaced.
+        return File;
+    }
     void CreateProtectedDirectory(Fs::path const& Path)
     {
         CheckNoReparse(Path);
         Descriptor Security;
         auto Attributes = Security.Attributes();
         if (!::CreateDirectoryW(Path.c_str(), &Attributes) && ::GetLastError() != ERROR_ALREADY_EXISTS) winrt::throw_last_error();
-        Protect(Path);
+        auto Guard = RequireProtectedStorage(Path);
+        FILE_ATTRIBUTE_TAG_INFO Information{};
+        winrt::check_bool(::GetFileInformationByHandleEx(Guard.get(), FileAttributeTagInfo, &Information, sizeof(Information)));
+        if (!(Information.FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            throw winrt::hresult_access_denied(L"A runtime service directory is required.");
     }
     std::wstring DefaultRoot()
     {
@@ -120,26 +164,35 @@ namespace
         }
         void Initialize() const
         {
-            if (Root.wstring() == DefaultRoot() && !Fs::exists(Root.parent_path())) CreateProtectedDirectory(Root.parent_path());
+            if (::_wcsicmp(Root.c_str(), DefaultRoot().c_str()) == 0 && !Fs::exists(Root.parent_path())) CreateProtectedDirectory(Root.parent_path());
             if (!Fs::exists(Root.parent_path())) throw winrt::hresult_invalid_argument(L"The service directory parent does not exist.");
+            winrt::handle ParentGuard;
+            if (::_wcsicmp(Root.c_str(), DefaultRoot().c_str()) == 0) ParentGuard = RequireProtectedStorage(Root.parent_path());
+            winrt::handle RootGuard;
+            if (Fs::exists(Root)) RootGuard = RequireProtectedStorage(Root);
             if (Fs::exists(Root) && !Fs::is_empty(Root) && !Fs::exists(Root / L"service.json"))
                 throw winrt::hresult_invalid_argument(L"The directory contains unrelated files.");
             auto Marker = Root / L"service.json";
             if (Fs::exists(Marker)) Check();
             CreateProtectedDirectory(Root);
+            if (!RootGuard) RootGuard = RequireProtectedStorage(Root);
             if (!Fs::exists(Marker)) { ::WriteAllTextToUtf8TextFile(Marker.wstring(), Json{{"Version", 1}, {"ServiceName", winrt::to_string(Name)}}.dump(2)); Protect(Marker); }
             Edit([](Json&) {});
         }
-        void Check() const
+        winrt::handle Check() const
         {
-            CheckNoReparse(Root);
+            winrt::handle ParentGuard;
+            if (::_wcsicmp(Root.c_str(), DefaultRoot().c_str()) == 0) ParentGuard = RequireProtectedStorage(Root.parent_path());
+            auto Guard = RequireProtectedStorage(Root);
+            auto MarkerGuard = RequireProtectedStorage(Root / L"service.json");
             auto Marker = Json::parse(::ReadAllTextFromUtf8TextFile((Root / L"service.json").wstring()));
             if (Marker.value("Version", 0) != 1 || Marker.value("ServiceName", "") != winrt::to_string(Name))
                 throw winrt::hresult_access_denied(L"Runtime service data belongs to another instance.");
+            return Guard;
         }
         Json Edit(std::function<void(Json&)> const& Change) const
         {
-            Check();
+            auto DirectoryGuard = Check();
             Descriptor Security; auto Attributes = Security.Attributes();
             auto Pipe = NanaBox::RuntimeControlPipe(Root.wstring());
             auto LockName = L"Global\\NanaBox.Runtime.Catalog." + Pipe.substr(Pipe.find_last_of(L'.') + 1);
@@ -152,7 +205,7 @@ namespace
             std::string Expected;
             Json Data = {{"Version", 1}, {"Machines", Json::array()}};
             bool Exists = Fs::exists(File);
-            if (Exists) { Expected = ::ReadAllTextFromUtf8TextFile(File.wstring()); Data = Json::parse(Expected); }
+            if (Exists) { auto FileGuard = RequireProtectedStorage(File); Expected = ::ReadAllTextFromUtf8TextFile(File.wstring()); Data = Json::parse(Expected); }
             if (Data.value("Version", 0) != 1 || !Data.at("Machines").is_array()) throw winrt::hresult_invalid_argument(L"Invalid runtime catalog.");
             auto Before = Data.dump(); Change(Data);
             if (!Exists || Data.dump() != Before)
@@ -171,14 +224,18 @@ namespace
     {
         ServiceHandle Result(::OpenSCManagerW(nullptr, nullptr, Access)); winrt::check_pointer(Result.get()); return Result;
     }
-    ServiceHandle OpenService(std::wstring const& Name, DWORD Access)
+    void ValidateServiceRegistration(Catalog const& Store, SC_HANDLE Service);
+    ServiceHandle OpenService(Catalog const& Store, DWORD Access)
     {
         auto Manager = OpenManager(SC_MANAGER_CONNECT);
-        ServiceHandle Result(::OpenServiceW(Manager.get(), Name.c_str(), Access)); winrt::check_pointer(Result.get()); return Result;
+        ServiceHandle Result(::OpenServiceW(Manager.get(), Store.Name.c_str(), Access | SERVICE_QUERY_CONFIG));
+        winrt::check_pointer(Result.get());
+        ValidateServiceRegistration(Store, Result.get());
+        return Result;
     }
-    void Wake(std::wstring const& Name)
+    void Wake(Catalog const& Store)
     {
-        auto Service = OpenService(Name, SERVICE_START | SERVICE_USER_DEFINED_CONTROL | SERVICE_QUERY_STATUS);
+        auto Service = OpenService(Store, SERVICE_START | SERVICE_USER_DEFINED_CONTROL | SERVICE_QUERY_STATUS);
         SERVICE_STATUS Status{};
         if (!::ControlService(Service.get(), WakeControl, &Status))
         {
@@ -188,8 +245,52 @@ namespace
             if (!::StartServiceW(Service.get(), 0, nullptr) && ::GetLastError() != ERROR_SERVICE_ALREADY_RUNNING) winrt::throw_last_error();
         }
     }
+    void ValidateServiceRegistration(Catalog const& Store, SC_HANDLE Service)
+    {
+        DWORD Bytes = 0;
+        if (::QueryServiceConfigW(Service, nullptr, 0, &Bytes) || ::GetLastError() != ERROR_INSUFFICIENT_BUFFER ||
+            Bytes < sizeof(QUERY_SERVICE_CONFIGW) || Bytes > 65536)
+            throw winrt::hresult_access_denied(L"Cannot verify the existing runtime service registration.");
+        std::vector<BYTE> Buffer(Bytes);
+        auto Configuration = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(Buffer.data());
+        winrt::check_bool(::QueryServiceConfigW(Service, Configuration, Bytes, &Bytes));
+        if (!Configuration->lpBinaryPathName || !*Configuration->lpBinaryPathName)
+            throw winrt::hresult_access_denied(L"The runtime service executable is missing.");
+        if (Configuration->dwServiceType != SERVICE_WIN32_OWN_PROCESS || !Configuration->lpServiceStartName ||
+            (::_wcsicmp(Configuration->lpServiceStartName, L"LocalSystem") &&
+             ::_wcsicmp(Configuration->lpServiceStartName, L"NT AUTHORITY\\SYSTEM")))
+            throw winrt::hresult_access_denied(L"The runtime service name belongs to a different service registration.");
+        int Count = 0;
+        auto Arguments = ::CommandLineToArgvW(Configuration->lpBinaryPathName, &Count);
+        winrt::check_pointer(Arguments);
+        auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Arguments); });
+        if (Count != 4 || ::wcscmp(Arguments[1], L"--runtime-service") ||
+            !Fs::path(Arguments[0]).is_absolute() || !Fs::path(Arguments[2]).is_absolute() ||
+            ::_wcsicmp(::GetAbsolutePath(Arguments[2]).c_str(), Store.Root.c_str()) ||
+            ::_wcsicmp(Arguments[3], Store.Name.c_str()))
+            throw winrt::hresult_access_denied(L"The existing runtime service does not belong to this installation.");
+        Fs::path Image(::GetAbsolutePath(Arguments[0]));
+        auto HostName = Image.parent_path().filename().wstring();
+        if (::_wcsicmp(Image.filename().c_str(), L"NanaBox.exe") ||
+            ::_wcsicmp(Image.parent_path().parent_path().c_str(), Store.Root.c_str()) ||
+            HostName.rfind(L"Host-", 0) != 0)
+            throw winrt::hresult_access_denied(L"The existing runtime service executable is outside this installation.");
+        try { if (winrt::guid(std::wstring_view(HostName).substr(5)) == winrt::guid{}) throw winrt::hresult_invalid_argument(); }
+        catch (...) { throw winrt::hresult_access_denied(L"The existing runtime service host identity is invalid."); }
+        auto DirectoryGuard = Store.Check();
+        auto HostGuard = RequireProtectedStorage(Image.parent_path());
+        auto ImageGuard = RequireProtectedStorage(Image);
+    }
     void Install(Catalog const& Store)
     {
+        // Inspect an existing registration before creating machine data or
+        // copying executable files. Never reconfigure a foreign same-name service.
+        {
+            auto Manager = OpenManager(SC_MANAGER_CONNECT);
+            ServiceHandle Existing(::OpenServiceW(Manager.get(), Store.Name.c_str(), SERVICE_QUERY_CONFIG));
+            if (Existing) ValidateServiceRegistration(Store, Existing.get());
+            else if (::GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) winrt::throw_last_error();
+        }
         Store.Initialize();
         GUID Id{}; winrt::check_hresult(::CoCreateGuid(&Id));
         auto Host = Store.Root / (L"Host-" + std::wstring(::FromGuid(Id).c_str()));
@@ -212,8 +313,9 @@ namespace
         {
             auto Error = ::GetLastError();
             if (Error != ERROR_SERVICE_EXISTS) winrt::throw_hresult(HRESULT_FROM_WIN32(Error));
-            Service.attach(::OpenServiceW(Manager.get(), Store.Name.c_str(), SERVICE_CHANGE_CONFIG | SERVICE_START));
+            Service.attach(::OpenServiceW(Manager.get(), Store.Name.c_str(), SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_START));
             winrt::check_pointer(Service.get());
+            ValidateServiceRegistration(Store, Service.get());
             winrt::check_bool(::ChangeServiceConfigW(Service.get(), SERVICE_NO_CHANGE, SERVICE_AUTO_START, SERVICE_NO_CHANGE,
                 Command.c_str(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr));
         }
@@ -285,6 +387,8 @@ namespace
         SECURITY_ATTRIBUTES Inheritable{sizeof(Inheritable), nullptr, TRUE};
         auto LogPath = Store.Root / (L"worker-" + std::wstring(winrt::to_hstring(Profile.at("Id").get<std::string>())) + L".log");
         CheckNoReparse(LogPath);
+        winrt::handle ExistingLogGuard;
+        if (Fs::exists(LogPath)) ExistingLogGuard = RequireProtectedStorage(LogPath);
         winrt::handle Log(::CreateFileW(LogPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
             &Inheritable, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
         winrt::handle Input(::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -631,7 +735,7 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
     if (Action == "Install") { Install(Store); return {{"Success", true}}; }
     if (Action == "RemoveService")
     {
-        auto Service = OpenService(Store.Name, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
+        auto Service = OpenService(Store, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE);
         SERVICE_STATUS Status{}; ::ControlService(Service.get(), SERVICE_CONTROL_STOP, &Status);
         auto Deadline = ::GetTickCount64() + 670000;
         do { winrt::check_bool(::QueryServiceStatus(Service.get(), &Status)); if (Status.dwCurrentState == SERVICE_STOPPED) break; ::Sleep(500); } while (::GetTickCount64() < Deadline);
@@ -666,6 +770,9 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
     }
     if (Action == "Start" || Action == "Stop" || Action == "Policy")
     {
+        // Verify SCM ownership before recording an operation that a later
+        // supervisor could execute, not only when waking the service afterward.
+        auto RegistrationGuard = OpenService(Store, SERVICE_QUERY_CONFIG);
         auto Id = Request.at("Id").get<std::string>(); bool Found = false;
         Store.Edit([&](Json& Data) { for (auto& Entry : Data["Machines"]) if (Entry.at("Id") == Id)
         {
@@ -675,7 +782,7 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
             break;
         }});
         if (!Found) throw winrt::hresult_invalid_argument(L"Managed virtual machine was not found.");
-        Wake(Store.Name); return {{"Success", true}};
+        Wake(Store); return {{"Success", true}};
     }
     throw winrt::hresult_invalid_argument(L"Unknown runtime service operation.");
 }

@@ -141,7 +141,7 @@ function Assert-TestResourcesClean([bool]$ServicePresent,[bool]$WorkerAlive) {
     if ($problems.Count) { throw ('Cleanup verification failed: ' + ($problems -join '; ')) }
 }
 
-New-Item -ItemType Directory -Path $sourceDirectory,$protectedRoot,$requestDirectory,$resultDirectory -Force | Out-Null
+New-Item -ItemType Directory -Path $sourceDirectory,$requestDirectory,$resultDirectory -Force | Out-Null
 $configPath = Join-Path $sourceDirectory 'SyntheticRuntime.7b'
 $configName = 'NanaBox.RuntimeIntegration.Test-' + [guid]::NewGuid().ToString('N')
 $configData = @{NanaBox=@{
