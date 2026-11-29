@@ -77,6 +77,14 @@ The supervisor accepts SCM stop and preshutdown notifications. Each worker owns 
 
 `RemoveService` stops and unregisters the SCM service. It preserves the runtime directory and registered VM files. It fails if the configured stop actions have not completed; it does not silently terminate an unverified owner or delete VM disks.
 
+### Guest filesystem approval metadata
+
+The administrative API accepts `ApproveGuestFilesystemAccess` and `RevokeGuestFilesystemAccess` for a registered machine `Id`. Both require `ExpectedRevision`; use zero when `List` shows no `GuestFilesystemApproval`, otherwise use that record's `Revision`. Approval additionally takes an `Access` object with the same shape as the saved `GuestFilesystemAccess` preferences. Its `Enabled` value must be true. The account picker supplies user SIDs; the service resolves each selected SID again and requires an existing individual Windows user.
+
+Both operations verify ownership of the SCM registration before editing the protected catalog. Approval also validates the existing protected configuration snapshot belonging to that registered machine. It does not replace disks, paths or other VM settings from request data, and it never promotes a user-writable source configuration implicitly. Each successful approval or revocation increments the protected revision; stale requests fail with `ERROR_REVISION_MISMATCH` without changing the record. Revision overflow is rejected. Revocation clears the approved access settings without resolving old accounts or reading the configuration snapshot, so missing or damaged configuration files do not prevent access revocation. A damaged old access payload can be replaced by a disabled record when its revision is still valid.
+
+These operations currently persist approval metadata and return `Applied: false`. The authenticated socket broker, revocation of live connections and automatic mount lifecycle are not connected yet. An approval record is not proof that a user can browse or mount a guest filesystem. VM configuration preferences and the Windows guest service installation remain separate requirements.
+
 Connection windows have not yet been migrated to this ownership model. Do not start the same machine through the connection window while its service worker is running. Service settings UI, frontend attachment, guest shutdown/save validation and host reboot validation remain separate integration work.
 
 ## Validation

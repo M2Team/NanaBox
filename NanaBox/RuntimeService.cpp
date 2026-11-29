@@ -3,6 +3,8 @@
 #include "RuntimeControl.h"
 #include "ConfigurationManager.h"
 #include "Utils.h"
+#include "GuestFilesystemApproval.h"
+#include "GuestFilesystemUsers.h"
 #include <Mile.Helpers.h>
 #include <ShlObj.h>
 #include <aclapi.h>
@@ -792,6 +794,52 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
                 {"PendingAction", ""}, {"RequestSequence", 0}, {"WasRunning", false}, {"Phase", "Stopped"}, {"ProcessId", 0}});
         });
         return {{"Success", true}, {"Id", Id}};
+    }
+    if (Action == "ApproveGuestFilesystemAccess" || Action == "RevokeGuestFilesystemAccess")
+    {
+        for (auto Item = Request.begin(); Item != Request.end(); ++Item)
+            if (Item.key() != "Action" && Item.key() != "ServiceName" && Item.key() != "Root" && Item.key() != "Id" &&
+                Item.key() != "ExpectedRevision" && !(Action == "ApproveGuestFilesystemAccess" && Item.key() == "Access"))
+                throw winrt::hresult_invalid_argument(L"Unexpected guest filesystem approval argument.");
+        auto RegistrationGuard = OpenService(Store, SERVICE_QUERY_CONFIG);
+        // Never promote preferences in a user-writable .7b file implicitly.
+        // This explicit administrative operation updates protected metadata.
+        auto Id = Request.at("Id").get<std::string>();
+        if ((Id.size() != 36 && Id.size() != 38) || winrt::guid(Id) == winrt::guid{})
+            throw winrt::hresult_invalid_argument(L"Invalid managed virtual machine identifier.");
+        GuestFilesystemAccessConfiguration Access;
+        if (Action == "ApproveGuestFilesystemAccess")
+        {
+            Access = ToGuestFilesystemAccess(Request.at("Access"));
+            if (!Access.Enabled) throw winrt::hresult_invalid_argument(L"Use the revoke operation to disable guest file access.");
+            for (auto const& Sid : Access.AuthorizedUserSids) (void)ResolveGuestFilesystemUserSid(Sid);
+        }
+        auto Expected = Request.at("ExpectedRevision");
+        (void)GuestFilesystemApprovalRevision(Expected);
+        bool Found = false; Json Approval;
+        Store.Edit([&](Json& Data)
+        {
+            for (auto& Entry : Data["Machines"]) if (Entry.at("Id") == Id)
+            {
+                if (Access.Enabled)
+                {
+                    auto Snapshot = Fs::path(winrt::to_hstring(Entry.at("SnapshotPath").get<std::string>()).c_str());
+                    auto ExpectedPath = Store.Root / (winrt::to_hstring(Id).c_str() + std::wstring(L".7b"));
+                    if (::_wcsicmp(Snapshot.c_str(), ExpectedPath.c_str()))
+                        throw winrt::hresult_access_denied(L"The approved configuration does not belong to this runtime service.");
+                    auto SnapshotGuard = RequireProtectedStorage(Snapshot);
+                    // Validate the approved snapshot without substituting other
+                    // VM settings. Revocation never depends on this file's health.
+                    (void)DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(Snapshot.wstring()));
+                }
+                try { Approval = UpdateGuestFilesystemApproval(Entry.value("GuestFilesystemApproval", Json()), Expected, Access); }
+                catch (GuestFilesystemApprovalConflict const&)
+                { throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH), L"Guest file access approval changed; reload it before applying changes."); }
+                Entry["GuestFilesystemApproval"] = Approval; Found = true; break;
+            }
+        });
+        if (!Found) throw winrt::hresult_invalid_argument(L"Managed virtual machine was not found.");
+        return {{"Success", true}, {"Id", Id}, {"GuestFilesystemApproval", Approval}, {"Applied", false}};
     }
     if (Action == "Start" || Action == "Stop" || Action == "Policy")
     {

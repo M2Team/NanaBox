@@ -12,14 +12,19 @@ on:
       - 'NanaBox/GuestFilesystem*.h'
       - 'NanaBox/NanaBox.Configuration.Parser.*'
       - 'NanaBox/NanaBox.Configuration.Specification.h'
+      - 'NanaBox/RuntimeService.cpp'
+      - 'NanaBox/RuntimeService.h'
       - 'NanaBox/NanaBox.vcxproj'
       - 'Documents/ConfigurationSchema.json'
       - 'Documents/GuestFilesystem.md'
+      - 'Documents/RuntimeManagement.md'
       - 'Tests/ConfigurationSchemaTests.py'
       - 'Tests/GuestFilesystemAccess*.cpp'
       - 'Tests/GuestFilesystemAccess*.ps1'
       - 'Tests/GuestFilesystemUsersTests.cpp'
       - 'Tests/GuestFilesystemUsersTests.ps1'
+      - 'Tests/GuestFilesystemApprovalTests.cpp'
+      - 'Tests/GuestFilesystemApproval.Tests.ps1'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
@@ -35,14 +40,19 @@ on:
       - 'NanaBox/GuestFilesystem*.h'
       - 'NanaBox/NanaBox.Configuration.Parser.*'
       - 'NanaBox/NanaBox.Configuration.Specification.h'
+      - 'NanaBox/RuntimeService.cpp'
+      - 'NanaBox/RuntimeService.h'
       - 'NanaBox/NanaBox.vcxproj'
       - 'Documents/ConfigurationSchema.json'
       - 'Documents/GuestFilesystem.md'
+      - 'Documents/RuntimeManagement.md'
       - 'Tests/ConfigurationSchemaTests.py'
       - 'Tests/GuestFilesystemAccess*.cpp'
       - 'Tests/GuestFilesystemAccess*.ps1'
       - 'Tests/GuestFilesystemUsersTests.cpp'
       - 'Tests/GuestFilesystemUsersTests.ps1'
+      - 'Tests/GuestFilesystemApprovalTests.cpp'
+      - 'Tests/GuestFilesystemApproval.Tests.ps1'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
@@ -88,13 +98,15 @@ jobs:
         run: |
           msbuild NanaBox\NanaBox.vcxproj /t:Restore /p:Configuration=Release /p:Platform=x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Test guest filesystem settings and native parser
+      - name: Test guest filesystem settings, parser and approval
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           ./Tests/GuestFilesystemAccessParser.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemAccessTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./Tests/GuestFilesystemUsersTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemUsersTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemApproval.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemApprovalTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check code and rooted-filesystem behavior
         working-directory: GuestTool/FilesystemServer
