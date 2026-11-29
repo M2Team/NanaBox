@@ -9,6 +9,17 @@ on:
       - 'GuestTool/*WindowsGuest.ps1'
       - 'GuestTool/*LinuxGuest.sh'
       - 'GuestTool/RegisterHost.ps1'
+      - 'NanaBox/GuestFilesystem*.h'
+      - 'NanaBox/NanaBox.Configuration.Parser.*'
+      - 'NanaBox/NanaBox.Configuration.Specification.h'
+      - 'NanaBox/NanaBox.vcxproj'
+      - 'Documents/ConfigurationSchema.json'
+      - 'Documents/GuestFilesystem.md'
+      - 'Tests/ConfigurationSchemaTests.py'
+      - 'Tests/GuestFilesystemAccess*.cpp'
+      - 'Tests/GuestFilesystemAccess*.ps1'
+      - 'Tests/GuestFilesystemUsersTests.cpp'
+      - 'Tests/GuestFilesystemUsersTests.ps1'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
@@ -21,6 +32,17 @@ on:
       - 'GuestTool/*WindowsGuest.ps1'
       - 'GuestTool/*LinuxGuest.sh'
       - 'GuestTool/RegisterHost.ps1'
+      - 'NanaBox/GuestFilesystem*.h'
+      - 'NanaBox/NanaBox.Configuration.Parser.*'
+      - 'NanaBox/NanaBox.Configuration.Specification.h'
+      - 'NanaBox/NanaBox.vcxproj'
+      - 'Documents/ConfigurationSchema.json'
+      - 'Documents/GuestFilesystem.md'
+      - 'Tests/ConfigurationSchemaTests.py'
+      - 'Tests/GuestFilesystemAccess*.cpp'
+      - 'Tests/GuestFilesystemAccess*.ps1'
+      - 'Tests/GuestFilesystemUsersTests.cpp'
+      - 'Tests/GuestFilesystemUsersTests.ps1'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
@@ -49,12 +71,31 @@ jobs:
         shell: pwsh
         run: ./Tests/InstallWindowsGuestFilesystem.Tests.ps1
       - uses: actions/setup-python@v6
-        if: runner.os == 'Linux'
         with:
           python-version: '3.13'
+      - name: Install configuration schema validator
+        run: python -m pip install 'jsonschema>=4.17,<5'
+      - name: Validate VM configuration schema
+        run: python Tests/ConfigurationSchemaTests.py
       - name: Verify Linux guest installers without changing services
         if: runner.os == 'Linux'
         run: python Tests/InstallLinuxGuestTests.py
+      - uses: microsoft/setup-msbuild@v3
+        if: runner.os == 'Windows'
+      - name: Restore native parser test dependency
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          msbuild NanaBox\NanaBox.vcxproj /t:Restore /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test guest filesystem settings and native parser
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./Tests/GuestFilesystemAccessParser.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemAccessTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemUsersTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemUsersTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check code and rooted-filesystem behavior
         working-directory: GuestTool/FilesystemServer
         run: |

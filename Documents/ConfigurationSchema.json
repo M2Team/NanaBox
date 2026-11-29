@@ -526,6 +526,27 @@
             "examples": [ "LegacyApicSelectionLogic" ]
           }
         },
+        "GuestFilesystemAccess": {
+          "type": "object",
+          "description": "Opt-in guest filesystem access preferences. Host broker approval and guest service installation are separate requirements; this configuration alone grants no access.",
+          "additionalProperties": false,
+          "properties": {
+            "Enabled": {"type": "boolean", "default": false},
+            "ReadOnly": {"type": "boolean", "default": true},
+            "Alias": {"type": "string", "maxLength": 200},
+            "AuthorizedUserSids": {
+              "type": "array", "maxItems": 64,
+              "items": {"type": "string", "pattern": "^S-1-(5-21|12-1)-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})$"}
+            }
+          },
+          "allOf": [{
+            "if": {"required": ["Enabled"], "properties": {"Enabled": {"const": true}}},
+            "then": {
+              "required": ["Alias", "AuthorizedUserSids"],
+              "properties": {"Alias": {"minLength": 1}, "AuthorizedUserSids": {"minItems": 1}}
+            }
+          }]
+        },
         "Plan9Shares": {
           "type": "array",
           "description": "The Plan 9 shares setting object array of virtual machine. You cannot suspend the virtual machine properly if this option is enabled. All these shares are transported with Hyper-V Socket. Available starting with NanaBox 1.5 Update 2.",

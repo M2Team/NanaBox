@@ -10,6 +10,14 @@ Per-share UNC alias access has been tested with both a private in-memory 9P serv
 
 Existing GuestTool file exchange and guest-side mounts of host shares remain separate features. Installing GuestTool alone must not enable root filesystem export.
 
+## Saved access preferences
+
+The VM configuration can contain `GuestFilesystemAccess` with `Enabled`, `ReadOnly`, `Alias`, and `AuthorizedUserSids`. Existing configurations default to disabled and read-only. These are saved preferences, not a host authorization grant: settings UI and protected service approval still require integration. Merely adding this object to a `.7b` file does not register a WinFsp profile, start a decoder, install the guest server, or expose `\\vm$\`.
+
+Flags require actual JSON booleans; unknown keys, invalid types, malformed account identifiers and unsafe aliases are rejected. Enabling the preference requires an alias and at least one explicit account SID. Aliases must fit within 200 UTF-8 bytes, matching the native mount client. Account choices are deduplicated and sorted on round-trip. Saving a disabled preference retains the selected alias and access mode without opening a connection.
+
+Offline configuration validation accepts canonical Windows account-domain and Entra SID syntax. It does not prove that the account exists or is a user. Trusted profile provisioning separately resolves each SID and requires `SidTypeUser`, so a group SID with account-domain syntax cannot become an authorization grant. The Windows account selector backend uses `NetUserEnum` and account lookup APIs to supply friendly local account names plus the current user; users do not need to enter SIDs. Account enumeration and lookup do not modify accounts, services, VMs or host networking.
+
 ## Foreground development interface
 
 Build the guest server with Go 1.25 or later, using the pinned module versions and checksums:

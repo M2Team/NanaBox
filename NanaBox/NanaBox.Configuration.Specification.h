@@ -23,6 +23,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "GuestFilesystemAccess.h"
 
 namespace NanaBox
 {
@@ -257,6 +258,7 @@ namespace NanaBox
         std::string AdditionalHcsSettings;
         std::vector<Plan9ShareConfiguration> Plan9Shares;
         std::vector<VirtualSmbShareConfiguration> VirtualSmbShares;
+        GuestFilesystemAccessConfiguration GuestFilesystemAccess;
         std::vector<ScsiControllerConfiguration> ScsiControllers = {{DefaultScsiControllerId, ""}};
     };
 }

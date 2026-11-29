@@ -10,6 +10,7 @@
 
 #include "NanaBox.Configuration.Parser.h"
 #include "NetworkPortSettings.h"
+#include "GuestFilesystemAccessSettings.h"
 #include <stdexcept>
 
 nlohmann::json NanaBox::FromGuestType(
@@ -1217,6 +1218,10 @@ nlohmann::json NanaBox::FromVirtualMachineConfiguration(
         Result["Policies"] = Policies;
     }
 
+    if (Value.GuestFilesystemAccess.Enabled || !Value.GuestFilesystemAccess.ReadOnly ||
+        !Value.GuestFilesystemAccess.Alias.empty() || !Value.GuestFilesystemAccess.AuthorizedUserSids.empty())
+        Result["GuestFilesystemAccess"] = NanaBox::FromGuestFilesystemAccess(Value.GuestFilesystemAccess);
+
     if (!Value.Plan9Shares.empty())
     {
         nlohmann::json Plan9Shares;
@@ -1416,6 +1421,9 @@ NanaBox::VirtualMachineConfiguration NanaBox::ToVirtualMachineConfiguration(
             Result.Policies.push_back(PolicyString);
         }
     }
+
+    if (Value.contains("GuestFilesystemAccess"))
+        Result.GuestFilesystemAccess = NanaBox::ToGuestFilesystemAccess(Value.at("GuestFilesystemAccess"));
 
     for (nlohmann::json const& Plan9Share : Mile::Json::ToArray(
         Mile::Json::GetSubKey(Value, "Plan9Shares")))

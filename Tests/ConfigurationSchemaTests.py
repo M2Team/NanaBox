@@ -113,6 +113,78 @@ class ConfigurationSchemaTests(unittest.TestCase):
     def test_gpu_list_requires_selected_devices(self):
         self.assert_invalid(vm_config(1, Gpu={"AssignmentMode": "List"}))
 
+    def test_guest_filesystem_access_defaults_and_disabled_preferences_are_valid(self):
+        self.assert_valid(vm_config(4, GuestFilesystemAccess={}))
+        self.assert_valid(vm_config(4, GuestFilesystemAccess={"Enabled": False}))
+        self.assert_valid(vm_config(4, GuestFilesystemAccess={"Enabled": False, "ReadOnly": False}))
+
+    def test_guest_filesystem_access_enabled_requires_alias_and_explicit_sid(self):
+        valid = {
+            "Enabled": True,
+            "ReadOnly": True,
+            "Alias": "GuestFiles",
+            "AuthorizedUserSids": ["S-1-5-21-111-222-333-1001"],
+        }
+        self.assert_valid(vm_config(4, GuestFilesystemAccess=valid))
+        for access in (
+            {"Enabled": True, "AuthorizedUserSids": valid["AuthorizedUserSids"]},
+            {"Enabled": True, "Alias": "GuestFiles"},
+            {"Enabled": True, "Alias": "", "AuthorizedUserSids": valid["AuthorizedUserSids"]},
+            {"Enabled": True, "Alias": "GuestFiles", "AuthorizedUserSids": []},
+        ):
+            with self.subTest(access=access):
+                self.assert_invalid(vm_config(4, GuestFilesystemAccess=access))
+
+    def test_guest_filesystem_access_rejects_unknown_keys_and_wrong_types(self):
+        for access in (
+            None,
+            [],
+            {"Enabled": "false"},
+            {"ReadOnly": 1},
+            {"Alias": 7},
+            {"AuthorizedUserSids": "S-1-5-21-1-2-3-4"},
+            {"AuthorizedUserSids": [7]},
+            {"Unknown": True},
+        ):
+            with self.subTest(access=access):
+                self.assert_invalid(vm_config(4, GuestFilesystemAccess=access))
+
+    def test_guest_filesystem_access_accepts_canonical_windows_and_entra_sids(self):
+        for sid in (
+            "S-1-5-21-111-222-333-1001",
+            "S-1-12-1-321-654-987-123",
+            "S-1-5-21-4294967295-0-0-4294967295",
+        ):
+            with self.subTest(sid=sid):
+                self.assert_valid(vm_config(4, GuestFilesystemAccess={
+                    "Enabled": True, "Alias": "GuestFiles", "AuthorizedUserSids": [sid],
+                }))
+
+    def test_guest_filesystem_access_rejects_noncanonical_sid_shapes(self):
+        for sid in (
+            "S-1-5-21-01-2-3-4",
+            "S-1-5-21-1-2-3",
+            "S-1-5-21-1-2-3-4-5",
+            "S-1-5-22-1-2-3-4",
+            "S-1-5-32-544",
+        ):
+            with self.subTest(sid=sid):
+                self.assert_invalid(vm_config(4, GuestFilesystemAccess={
+                    "Enabled": True, "Alias": "GuestFiles", "AuthorizedUserSids": [sid],
+                }))
+
+    def test_guest_filesystem_access_enforces_collection_and_alias_lengths(self):
+        sids = [f"S-1-5-21-111-222-333-{index}" for index in range(64)]
+        self.assert_valid(vm_config(4, GuestFilesystemAccess={
+            "Enabled": True, "Alias": "a" * 200, "AuthorizedUserSids": sids,
+        }))
+        self.assert_invalid(vm_config(4, GuestFilesystemAccess={
+            "Enabled": True, "Alias": "a" * 201, "AuthorizedUserSids": sids[:1],
+        }))
+        self.assert_invalid(vm_config(4, GuestFilesystemAccess={
+            "Enabled": True, "Alias": "GuestFiles", "AuthorizedUserSids": sids + ["S-1-5-21-111-222-333-999"],
+        }))
+
 
 if __name__ == "__main__":
     unittest.main()

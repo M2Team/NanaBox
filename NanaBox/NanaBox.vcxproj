@@ -220,6 +220,9 @@
     <ClInclude Include="CheckpointCatalog.h" />
     <ClInclude Include="ScsiReconciliation.h" />
     <ClInclude Include="RuntimeControl.h" />
+    <ClInclude Include="GuestFilesystemAccess.h" />
+    <ClInclude Include="GuestFilesystemAccessSettings.h" />
+    <ClInclude Include="GuestFilesystemUsers.h" />
     <ClInclude Include="RuntimeService.h" />
     <ClInclude Include="ExitConfirmationPage.h">
       <DependentUpon>ExitConfirmationPage.xaml</DependentUpon>
