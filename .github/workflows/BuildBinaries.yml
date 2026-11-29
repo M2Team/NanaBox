@@ -10,6 +10,20 @@ on:
       - '*.md'
 
 jobs:
+  configuration-schema:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.13'
+    - name: Install configuration schema validator
+      run: python -m pip install 'jsonschema>=4.17,<5'
+    - name: Test configuration schema constraints
+      run: python Tests/ConfigurationSchemaTests.py
+
   build:
     runs-on: windows-latest
     env:

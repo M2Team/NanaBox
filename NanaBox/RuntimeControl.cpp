@@ -2,6 +2,7 @@
 #include "RuntimeControl.h"
 #include "VirtualMachineRuntime.h"
 #include "Utils.h"
+#include "NetworkPortSettings.h"
 #include <Mile.Helpers.h>
 #include <ShlObj.h>
 #include <sddl.h>
@@ -355,9 +356,16 @@ int NanaBox::RunRuntimeWorker(std::wstring const& ConfigurationPath, std::wstrin
             auto Controllers = Json::array();
             for (auto const& Controller : Runtime.Configuration().ScsiControllers)
                 Controllers.push_back({{"Id", Controller.Id}, {"Name", Controller.Name}});
+            auto Adapters = Json::array();
+            for (auto const& Adapter : Runtime.Configuration().NetworkAdapters)
+                Adapters.push_back({{"Index", Adapters.size()}, {"EndpointId", Adapter.EndpointId},
+                    {"Name", Adapter.Name}, {"NetworkId", Adapter.NetworkId}, {"Connected", Adapter.Connected},
+                    {"MacAddress", Adapter.MacAddress},
+                    {"MacAddressMode", NanaBox::UsesDynamicMacAddress(Adapter) ? "Dynamic" : "Static"},
+                    {"ExplicitMacAddressMode", !Adapter.MacAddressMode.empty()}});
             return Json{{"State", Runtime.IsPowerTransitionPending() ? "Stopping" : Runtime.IsPaused() ? "Paused" : "Running"},
                 {"Name", Runtime.Configuration().Name}, {"RuntimeId", Runtime.RuntimeId()}, {"ProcessId", ::GetCurrentProcessId()},
-                {"ScsiControllers", Controllers}, {"RestartPending", Restarting}};
+                {"ScsiControllers", Controllers}, {"NetworkAdapters", Adapters}, {"RestartPending", Restarting}};
         };
         unsigned Retries = 0;
         for (;;)

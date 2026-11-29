@@ -1,4 +1,4 @@
-{
+﻿{
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "NanaBox configuration file",
   "description": "Schema for NanaBox configuration files (*.7b)",
@@ -8,6 +8,19 @@
       "type": "object",
       "description": "The parent object for all types of NanaBox Configuration File.",
       "required": ["Type", "Version", "GuestType", "Name"],
+      "allOf": [{
+        "if": {
+          "required": ["NetworkAdapters"],
+          "properties": {"NetworkAdapters": {"contains": {"required": ["MacAddressMode"]}}}
+        },
+        "then": {"properties": {"Version": {"minimum": 4}}}
+      }, {
+        "if": {
+          "required": ["NetworkAdapters"],
+          "properties": {"NetworkAdapters": {"contains": {"required": ["PortSettings"]}}}
+        },
+        "then": {"properties": {"Version": {"minimum": 3}}}
+      }],
       "properties": {
         "Type": {
           "type": "string",
@@ -16,8 +29,8 @@
         },
         "Version": {
           "type": "number",
-          "description": "The version of virtual machine configuration. Only 1 is available.",
-          "enum": [1]
+          "description": "Configuration version: 1 legacy; 2 explicit SCSI topology; 3 explicit network port policies; 4 explicit MAC address assignment mode.",
+          "enum": [1, 2, 3, 4]
         },
         "GuestType": {
           "type": "string",
@@ -161,359 +174,434 @@
                 }
               }
             }
-          },
-          "MirroredNetworking": { "type": "boolean" },
-          "MirroredAutoReservePorts": { "type": "boolean", "default": true },
-          "HcsSchemaMinor": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 1 },
-          "AdditionalHcsSettings": { "type": "object", "description": "Additional HCS VirtualMachine creation properties; managed settings cannot be overridden." },
-          "MirroredBindCoordination": { "type": "boolean", "default": false, "description": "Coordinate selected Linux applications with host port reservations before binding." },
-          "MirroredLoopback": { "type": "boolean", "default": false, "description": "Linux IPv4 TCP/UDP loopback through the HCN guest-exclusive loopback NIC." },
-          "MirroredHostAddressLoopback": { "type": "boolean", "default": false, "description": "Route mirrored host IPv4 addresses through HCN for local TCP/UDP communication." },
-          "MirroredDnsTunneling": { "type": "boolean", "default": false, "description": "Resolve DNS through the Windows host using Hyper-V sockets. Requires mirrored networking and an enabled guest DNS service." },
-          "MirroredFirewallCreatorId": { "type": "string" },
-          "MirroredTcpPorts": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]{1,5}$" } },
-          "MirroredUdpPorts": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]{1,5}$" } },
-          "MirroredIgnoredPorts": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]{1,5}$" } },
-          "NetworkAdapters": {
-            "type": "array",
-            "description": "The network adapters setting object array of virtual machine.",
-            "items": {
-              "type": "object",
-              "required": [ "Connected" ],
-              "properties": {
-                "Connected": {
-                  "type": "boolean",
-                  "description": "Make the current network adapter connected if set it true."
-                },
-                "MacAddress": {
-                  "type": "string",
-                  "description": "The MAC address of the current network adapter. If value not set, NanaBox will generate a new one for it.",
-                  "pattern": "^(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}$",
-                  "examples": [ "00-15-5D-64-2F-AB" ]
-                },
-                "EndpointId": {
-                  "type": "string",
-                  "description": "The Endpoint GUID of the current network adapter. If value not set, NanaBox will generate a new one for it. This option is used for internal implementation.",
-                  "pattern": "^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$",
-                  "examples": [ "f2288275-6c30-47d4-bc24-293fa9c9cb12" ]
-                },
-                "NetworkId": {
-                  "type": "string",
-                  "description": "Explicit existing HCN network GUID; overrides legacy switch hints."
-                },
-                "FirewallCreatorId": {
-                  "type": "string",
-                  "description": "Registered Hyper-V firewall VM creator GUID for a firewall-enabled HCN network."
-                },
-                "SuggestedSwitchId": {
-                  "type": "string",
-                  "description": "The switch GUID suggested for the current network adapter. Available starting with NanaBox 1.6 Update 1. This value will not be used if this value is empty, invalid or have the same GUID as the default switch created by NanaBox itself. Default behavior is use the default switch.",
-                  "pattern": "^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$",
-                  "examples": [ "85c8668e-36fe-447f-aae0-ba159a0142a7" ]
-                },
-                "SuggestedSwitchName": {
-                  "type": "string",
-                  "description": "The switch name suggested for the current network adapter. Available starting with NanaBox 1.6 Update 1. This value will not be used if this value is invalid or SuggestedSwitchId is not be used for the current network adapter. If SuggestedSwitchId is used but this value is empty, NanaBox will use the \"NanaBox_[SuggestedSwitchId]\" as the switch name. Default behavior is use the default switch.",
-                  "examples": [ "Custom Switch" ]
-                },
-                "SuggestedSwitchSubnet": {
-                  "type": "string",
-                  "description": "The switch subnet suggested for the current network adapter. Available starting with NanaBox 1.6 Update 1. This value will not be used if this value is empty, invalid, or the switch used for the current network adapter has been created before. Default behavior is use the default subnet setting of the switch.",
-                  "pattern": "^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}/\\d{1,2}$",
-                  "examples": [ "172.22.78.0/24" ]
-                }
-              }
-            }
-          },
-          "ScsiDevices": {
-            "type": "array",
-            "description": "The SCSI devices setting object array of virtual machine.",
-            "items": {
-              "type": "object",
-              "required": [ "Type" ],
-              "if": {
-                "properties": { "Type": { "const": "VirtualImage" } }
-              },
-              "else": {
-                "required": [ "Path" ]
-              },
-              "properties": {
-                "Type": {
-                  "type": "string",
-                  "description": "The type of the current SCSI device.",
-                  "enum": [ "VirtualDisk", "VirtualImage", "PhysicalDevice" ]
-                },
-                "Path": {
-                  "type": "string",
-                  "description": "The path of the current SCSI device. Note: The relative path is supported.\nWhen type is \"VirtualDisk\", you can use vhdx and vhd files.\nWhen type is \"VirtualImage\", you can use iso files, and you can make it empty or not set if you want to make a ejected virtual optical drive.\nWhen type is \"PhysicalDevice\", you can expose your physical drive to virtual machine. you can set it something like \"\\\\.\\PhysicalDriveX\" where X is an integer that represents the particular enumeration of the physical disk on the caller's system."
-                }
-              }
-            }
-          },
-          "SecureBoot": {
-            "type": "boolean",
-            "description": "The Secure Boot setting of virtual machine. If you want to enable Secure Boot for your virtual machine, please set it true."
-          },
-          "Tpm": {
-            "type": "boolean",
-            "description": "The Trusted Platform Module (TPM) setting of virtual machine. If you want to enable Trusted Platform Module (TPM) for your virtual machine, please set it true.\nAvailable starting with NanaBox 1.2 Update 2.\nNote: Only the Trusted Platform Module (TPM) 2.0 is supported.\nNote: You need Windows 11 Version 24H2 or later Host OS. (Although Windows Server 2022 had introduced the related Host Compute System API interfaces, but it seems doesn't be implemented.)"
-          },
-          "GuestStateFile": {
-            "type": "string",
-            "description": "The path of guest state file for virtual machine. The relative path is supported. If value not set or file not exist, NanaBox will create a new one for it.",
-            "examples": [ "TestVM.vmgs" ]
-          },
-          "RuntimeStateFile": {
-            "type": "string",
-            "description": "The path of runtime state file for virtual machine. The relative path is supported. If value not set or file not exist, NanaBox will create a new one for it.",
-            "examples": [ "TestVM.vmrs" ]
-          },
-          "SaveStateFile": {
-            "type": "string",
-            "description": "The path of save state file for virtual machine. The relative path is supported. This option is used for internal implementation.",
-            "examples": [ "TestVM.SaveState.vmrs" ]
-          },
-          "ExposeVirtualizationExtensions": {
-            "type": "boolean",
-            "description": "Expose the virtualization extensions to the virtual machine if set it true. Some processors don't support exposing the virtualization extensions to the virtual machine."
-          },
-          "Keyboard": {
+          }
+        },
+        "MirroredNetworking": { "type": "boolean" },
+        "MirroredAutoReservePorts": { "type": "boolean", "default": true },
+        "HcsSchemaMinor": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 1 },
+        "AdditionalHcsSettings": { "type": "object", "description": "Additional HCS VirtualMachine creation properties; managed settings cannot be overridden." },
+        "MirroredBindCoordination": { "type": "boolean", "default": false, "description": "Coordinate selected Linux applications with host port reservations before binding." },
+        "MirroredLoopback": { "type": "boolean", "default": false, "description": "Linux IPv4 TCP/UDP loopback through the HCN guest-exclusive loopback NIC." },
+        "MirroredHostAddressLoopback": { "type": "boolean", "default": false, "description": "Route mirrored host IPv4 addresses through HCN for local TCP/UDP communication." },
+        "MirroredDnsTunneling": { "type": "boolean", "default": false, "description": "Resolve DNS through the Windows host using Hyper-V sockets. Requires mirrored networking and an enabled guest DNS service." },
+        "MirroredFirewallCreatorId": { "type": "string" },
+        "MirroredTcpPorts": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]{1,5}$" } },
+        "MirroredUdpPorts": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]{1,5}$" } },
+        "MirroredIgnoredPorts": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]{1,5}$" } },
+        "NetworkAdapters": {
+          "type": "array",
+          "description": "The network adapters setting object array of virtual machine.",
+          "items": {
             "type": "object",
-            "description": "Keyboard setting object of virtual machine. For more information about the default keyboard shortcut behavior, please read https://learn.microsoft.com/en-us/windows/win32/termserv/terminal-services-shortcut-keys.",
+            "required": [ "Connected" ],
+            "allOf": [{
+              "if": {"required": ["MacAddressMode"], "properties": {"MacAddressMode": {"const": "Static"}}},
+              "then": {
+                "required": ["MacAddress"],
+                "properties": {"MacAddress": {
+                  "pattern": "^[0-9A-Fa-f][02468AaCcEe]",
+                  "not": {"enum": ["000000000000", "00-00-00-00-00-00", "00:00:00:00:00:00"]}
+                }}
+              }
+            }],
             "properties": {
-              "ClipboardWindowsUnicode": {
+              "Connected": {
                 "type": "boolean",
-                "default": false,
-                "description": "Use the opt-in Windows GuestTool interactive Unicode input service for the clipboard typing button."
+                "description": "Make the current network adapter connected if set it true."
               },
-              "ClipboardGtkUnicode": {
-                "type": "boolean",
-                "default": false,
-                "description": "Enable hexadecimal Unicode input in compatible GTK Linux applications for clipboard characters not directly representable by the selected keyboard layout."
-              },
-              "ClipboardKeyboardLayout": {
+              "MacAddressMode": {
                 "type": "string",
-                "pattern": "^(Host|[0-9A-Fa-f]{8})$",
-                "default": "00000409",
-                "description": "Keyboard layout identifier used to generate physical scan codes for clipboard text."
+                "enum": ["Dynamic", "Static"],
+                "description": "Requires configuration version 4. Dynamic requests switch allocation at endpoint creation; MacAddress stores the last observed value. Static requests the given nonzero unicast address. Omit this field to preserve legacy behavior."
               },
-              "RedirectKeyCombinations": {
-                "type": "boolean",
-                "description": "Apply key combinations at the virtual machine if set it true, or apply key combinations to the virtual machine only when the host is running in full-screen mode. If you don't want to apply key combinations at the virtual machine, please set it false."
+              "MacAddress": {
+                "type": "string",
+                "description": "The fixed MAC request in Static or legacy mode, or the last observed address in Dynamic mode. Dynamic cold startup ignores this value and lets HCN allocate an address; saved-state restore reuses the recorded identity.",
+                "pattern": "^(?:[0-9A-Fa-f]{12}|(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}|(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})$",
+                "examples": [ "00-15-5D-64-2F-AB" ]
               },
-              "FullScreenHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to CTRL+ALT to determine the hotkey replacement for switching to full-screen mode.\nNote: For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+              "EndpointId": {
+                "type": "string",
+                "description": "The Endpoint GUID of the current network adapter. If value not set, NanaBox will generate a new one for it. This option is used for internal implementation.",
+                "pattern": "^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$",
+                "examples": [ "f2288275-6c30-47d4-bc24-293fa9c9cb12" ]
               },
-              "CtrlEscHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for CTRL+ESC. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+              "NetworkId": {
+                "type": "string",
+                "description": "Explicit existing HCN network GUID; overrides legacy switch hints."
               },
-              "AltEscHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for ALT+ESC. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
-              },
-              "AltTabHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for ALT+TAB. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
-              },
-              "AltShiftTabHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for ALT+SHIFT+TAB. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
-              },
-              "AltSpaceHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for ALT+SPACE. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
-              },
-              "CtrlAltDelHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to CTRL+ALT to determine the hotkey replacement for CTRL+ALT+DELETE, also called the secure attention sequence (SAS). You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
-              },
-              "FocusReleaseLeftHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to Ctrl+Alt to determine the hotkey replacement for Ctrl+Alt+Left Arrow. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
-              },
-              "FocusReleaseRightHotkey": {
-                "type": "number",
-                "description": "Specifies the virtual-key code to add to Ctrl+Alt to determine the hotkey replacement for Ctrl+Alt+Right Arrow. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
-              }
-            }
-          },
-          "EnhancedSession": {
-            "type": "object",
-            "description": "Enhanced session setting object of virtual machine.",
-            "properties": {
-              "RedirectAudio": {
-                "type": "boolean",
-                "description": "Redirect sounds from the virtual machine to the host if set it true."
-              },
-              "RedirectAudioCapture": {
-                "type": "boolean",
-                "description": "Redirect audio capture from the host to the virtual machine if set it true."
-              },
-              "RedirectDrives": {
-                "type": "boolean",
-                "description": "Redirect all disk drives from the host to the virtual machine if set it true."
-              },
-              "RedirectPrinters": {
-                "type": "boolean",
-                "description": "Redirect all printers from the host to the virtual machine if set it true."
-              },
-              "RedirectPorts": {
-                "type": "boolean",
-                "description": "Redirect all local ports (for example, COM and LPT) from the host to the virtual machine if set it true."
-              },
-              "RedirectSmartCards": {
-                "type": "boolean",
-                "description": "Redirect all smart cards from the host to the virtual machine if set it true."
-              },
-              "RedirectClipboard": {
-                "type": "boolean",
-                "description": "Redirect clipboard from the host to the virtual machine if set it true."
-              },
-              "RedirectDevices": {
-                "type": "boolean",
-                "description": "Redirect all devices from the host to the virtual machine if set it true."
-              },
-              "RedirectPOSDevices": {
-                "type": "boolean",
-                "description": "Redirect all Point of Service devices from the host to the virtual machine if set it true."
-              },
-              "RedirectDynamicDrives": {
-                "type": "boolean",
-                "description": "Redirect all dynamically attached Plug and Play (PnP) drives that are enumerated while virtual machine running if set it true."
-              },
-              "RedirectDynamicDevices": {
-                "type": "boolean",
-                "description": "Redirect all dynamically attached Plug and Play (PnP) devices that are enumerated while virtual machine running if set it true."
-              },
-              "Drives": {
-                "type": "array",
-                "description": "The string array of selected disk drives used for redirection from the host to the virtual machine.",
-                "items": {
-                  "type": "string",
-                  "examples": [ "C" ]
-                }
-              },
-              "Devices": {
-                "type": "array",
-                "description": "The string array of selected devices used for redirection from the host to the virtual machine.",
-                "items": {
-                  "type": "string",
-                  "examples": [ "USB\\VID_5986&PID_211C&MI_00\\6&218C4A3&0&0000" ]
-                }
-              }
-            }
-          },
-          "VideoMonitor": {
-            "type": "object",
-            "description": "The video monitor setting object of virtual machine. Available starting with NanaBox 1.5.",
-            "properties": {
-              "HorizontalResolution": {
-                "type": "number",
-                "description": "The horizontal resolution of the video monitor of virtual machine. Only the Basic Session Mode is constrainted with this setting. Available starting with NanaBox 1.5.",
-                "examples": [ 1920 ]
-              },
-              "VerticalResolution": {
-                "type": "number",
-                "description": "The vertical resolution of the video monitor of virtual machine. Only the Basic Session Mode is constrainted with this setting. Available starting with NanaBox 1.5.",
-                "examples": [ 1080 ]
-              },
-              "DisableBasicSessionDpiScaling": {
-                "type": "boolean",
-                "description": "Disable the DPI scaling for the Basic Session Mode of virtual machine if set it true. Available starting with NanaBox 1.5 Update 2."
-              },
-              "EnableDpiScalingValueOverride": {"type": "boolean", "default": false},
-              "OverriddenDpiScalingValue": {"type": "integer", "minimum": 100, "maximum": 500, "default": 100},
-              "EnableContentResizing": {"type": "boolean", "default": true},
-              "ShowFullScreenModeConnectionBar": {"type": "boolean", "default": true}
-            }
-          },
-          "Policies": {
-            "type": "array",
-            "description": "The string array of policies of virtual machine. Read NanaBox Configuration File Reference for more information. Available starting with NanaBox 1.5.",
-            "items": {
-              "type": "string",
-              "examples": [ "LegacyApicSelectionLogic" ]
-            }
-          },
-          "Plan9Shares": {
-            "type": "array",
-            "description": "The Plan 9 shares setting object array of virtual machine. You cannot suspend the virtual machine properly if this option is enabled. All these shares are transported with Hyper-V Socket. Available starting with NanaBox 1.5 Update 2.",
-            "items": {
-              "type": "object",
-              "required": [ "Path", "Name" ],
-              "properties": {
-                "ReadOnly": {
-                  "type": "boolean",
-                  "description": "Set it true if you want to make the current Plan 9 share read-only. Available starting with NanaBox 1.5 Update 2."
-                },
-                "AutoMount": { "type": "boolean", "default": true },
-                "LinuxMetadata": { "type": "boolean", "default": false },
-                "CaseSensitive": { "type": "boolean", "default": false },
-                "UseShareRootIdentity": { "type": "boolean", "default": false },
-                "AllowOptions": { "type": "boolean", "default": false },
-                "AllowSubPaths": { "type": "boolean", "default": false },
-                "UnlimitedConnections": { "type": "boolean", "default": false },
-                "AllowedFiles": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "maxItems": 4096 },
-                "Port": {
-                  "type": "integer", "minimum": 1, "maximum": 4294967294, "default": 50001,
-                  "description": "The Hyper-V Socket port number of the current Plan 9 share. Available starting with NanaBox 1.5 Update 2."
-                },
-                "Path": {
-                  "type": "string",
-                  "description": "The host path of the current Plan 9 share. The relative path is supported. Available starting with NanaBox 1.5 Update 2.",
-                  "examples": [ "D:\\Projects" ]
-                },
-                "Name": {
-                  "type": "string",
-                  "description": "The guest access name of the current Plan 9 share. If you have set the \"EnableHostDriverStore\" true, you should not use the names mentioned in \"EnableHostDriverStore\" related document for the current Plan 9 share. Available starting with NanaBox 1.5 Update 2.",
-                  "examples": [ "HostProjects" ]
-                }
-              }
-            }
-          },
-          "VirtualSmbShares": {
-            "type": "array",
-            "description": "The Virtual SMB shares setting object array of virtual machine. You cannot suspend the virtual machine properly if this option is enabled. Available starting with NanaBox 1.6 Update 1.",
-            "items": {
-              "type": "object",
-              "required": [ "Path", "Name" ],
-              "properties": {
-                "ReadOnly": {
-                  "type": "boolean",
-                  "description": "Set it true if you want to make the current Virtual SMB share read-only. Available starting with NanaBox 1.6 Update 1."
-                },
-                "AutoMount": { "type": "boolean", "default": true },
-                "NoDirectmap": { "type": "boolean", "default": false, "description": "Disable direct mapping of host file pages into the guest." },
-                "Options": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "ShareRead": { "type": "boolean" },
-                    "CacheIo": { "type": "boolean" },
-                    "NonCacheIo": { "type": "boolean" },
-                    "NoOplocks": { "type": "boolean" },
-                    "ForceLevelIIOplocks": { "type": "boolean" },
-                    "PseudoOplocks": { "type": "boolean" },
-                    "NoLocks": { "type": "boolean" },
-                    "NoDirnotify": { "type": "boolean" },
-                    "PseudoDirnotify": { "type": "boolean" },
-                    "UseShareRootIdentity": { "type": "boolean" },
-                    "TakeBackupPrivilege": { "type": "boolean" },
-                    "SupportCloudFiles": { "type": "boolean" }
+              "PortSettings": {
+                "type": "object",
+                "description": "Requires configuration version 3. Explicit owned switch-port policies. Bandwidth is in bits per second; nonzero maximum must be at least minimum (validated by NanaBox).",
+                "additionalProperties": false,
+                "properties": {
+                  "AllowMacSpoofing": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "AllowDhcpServer": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "RouterGuard": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "VlanId": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4094,
+                    "default": 0
+                  },
+                  "MinimumBandwidth": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9223372036854775807,
+                    "default": 0
+                  },
+                  "MaximumBandwidth": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9223372036854775807,
+                    "default": 0
+                  },
+                  "PortMirroring": {
+                    "type": "string",
+                    "enum": [
+                      "None",
+                      "Source",
+                      "Destination"
+                    ],
+                    "default": "None"
+                  },
+                  "AllowTeaming": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "VmqEnabled": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "IpsecOffloadMaximumSecurityAssociation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4096,
+                    "default": 512
                   }
-                },
-                "Path": {
-                  "type": "string",
-                  "description": "The host path of the current Virtual SMB share. The relative path is supported. Available starting with NanaBox 1.6 Update 1.",
-                  "examples": [ "D:\\Projects" ]
-                },
-                "Name": {
-                  "type": "string",
-                  "description": "The guest access name of the current Virtual SMB share. If you have set the \"EnableHostDriverStore\" true, you should not use the names mentioned in \"EnableHostDriverStore\" related document for the current Virtual SMB share. Available starting with NanaBox 1.6 Update 1.",
-                  "examples": [ "HostProjects" ]
                 }
+              },
+              "FirewallCreatorId": {
+                "type": "string",
+                "description": "Registered Hyper-V firewall VM creator GUID for a firewall-enabled HCN network."
+              },
+              "SuggestedSwitchId": {
+                "type": "string",
+                "description": "The switch GUID suggested for the current network adapter. Available starting with NanaBox 1.6 Update 1. This value will not be used if this value is empty, invalid or have the same GUID as the default switch created by NanaBox itself. Default behavior is use the default switch.",
+                "pattern": "^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$",
+                "examples": [ "85c8668e-36fe-447f-aae0-ba159a0142a7" ]
+              },
+              "SuggestedSwitchName": {
+                "type": "string",
+                "description": "The switch name suggested for the current network adapter. Available starting with NanaBox 1.6 Update 1. This value will not be used if this value is invalid or SuggestedSwitchId is not be used for the current network adapter. If SuggestedSwitchId is used but this value is empty, NanaBox will use the \"NanaBox_[SuggestedSwitchId]\" as the switch name. Default behavior is use the default switch.",
+                "examples": [ "Custom Switch" ]
+              },
+              "SuggestedSwitchSubnet": {
+                "type": "string",
+                "description": "The switch subnet suggested for the current network adapter. Available starting with NanaBox 1.6 Update 1. This value will not be used if this value is empty, invalid, or the switch used for the current network adapter has been created before. Default behavior is use the default subnet setting of the switch.",
+                "pattern": "^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}/\\d{1,2}$",
+                "examples": [ "172.22.78.0/24" ]
+              }
+            }
+          }
+        },
+        "ScsiDevices": {
+          "type": "array",
+          "description": "The SCSI devices setting object array of virtual machine.",
+          "items": {
+            "type": "object",
+            "required": [ "Type" ],
+            "if": {
+              "properties": { "Type": { "const": "VirtualImage" } }
+            },
+            "else": {
+              "required": [ "Path" ]
+            },
+            "properties": {
+              "Type": {
+                "type": "string",
+                "description": "The type of the current SCSI device.",
+                "enum": [ "VirtualDisk", "VirtualImage", "PhysicalDevice" ]
+              },
+              "Path": {
+                "type": "string",
+                "description": "The path of the current SCSI device. Note: The relative path is supported.\nWhen type is \"VirtualDisk\", you can use vhdx and vhd files.\nWhen type is \"VirtualImage\", you can use iso files, and you can make it empty or not set if you want to make a ejected virtual optical drive.\nWhen type is \"PhysicalDevice\", you can expose your physical drive to virtual machine. you can set it something like \"\\\\.\\PhysicalDriveX\" where X is an integer that represents the particular enumeration of the physical disk on the caller's system."
+              }
+            }
+          }
+        },
+        "SecureBoot": {
+          "type": "boolean",
+          "description": "The Secure Boot setting of virtual machine. If you want to enable Secure Boot for your virtual machine, please set it true."
+        },
+        "Tpm": {
+          "type": "boolean",
+          "description": "The Trusted Platform Module (TPM) setting of virtual machine. If you want to enable Trusted Platform Module (TPM) for your virtual machine, please set it true.\nAvailable starting with NanaBox 1.2 Update 2.\nNote: Only the Trusted Platform Module (TPM) 2.0 is supported.\nNote: You need Windows 11 Version 24H2 or later Host OS. (Although Windows Server 2022 had introduced the related Host Compute System API interfaces, but it seems doesn't be implemented.)"
+        },
+        "GuestStateFile": {
+          "type": "string",
+          "description": "The path of guest state file for virtual machine. The relative path is supported. If value not set or file not exist, NanaBox will create a new one for it.",
+          "examples": [ "TestVM.vmgs" ]
+        },
+        "RuntimeStateFile": {
+          "type": "string",
+          "description": "The path of runtime state file for virtual machine. The relative path is supported. If value not set or file not exist, NanaBox will create a new one for it.",
+          "examples": [ "TestVM.vmrs" ]
+        },
+        "SaveStateFile": {
+          "type": "string",
+          "description": "The path of save state file for virtual machine. The relative path is supported. This option is used for internal implementation.",
+          "examples": [ "TestVM.SaveState.vmrs" ]
+        },
+        "ExposeVirtualizationExtensions": {
+          "type": "boolean",
+          "description": "Expose the virtualization extensions to the virtual machine if set it true. Some processors don't support exposing the virtualization extensions to the virtual machine."
+        },
+        "Keyboard": {
+          "type": "object",
+          "description": "Keyboard setting object of virtual machine. For more information about the default keyboard shortcut behavior, please read https://learn.microsoft.com/en-us/windows/win32/termserv/terminal-services-shortcut-keys.",
+          "properties": {
+            "ClipboardWindowsUnicode": {
+              "type": "boolean",
+              "default": false,
+              "description": "Use the opt-in Windows GuestTool interactive Unicode input service for the clipboard typing button."
+            },
+            "ClipboardGtkUnicode": {
+              "type": "boolean",
+              "default": false,
+              "description": "Enable hexadecimal Unicode input in compatible GTK Linux applications for clipboard characters not directly representable by the selected keyboard layout."
+            },
+            "ClipboardKeyboardLayout": {
+              "type": "string",
+              "pattern": "^(Host|[0-9A-Fa-f]{8})$",
+              "default": "00000409",
+              "description": "Keyboard layout identifier used to generate physical scan codes for clipboard text."
+            },
+            "RedirectKeyCombinations": {
+              "type": "boolean",
+              "description": "Apply key combinations at the virtual machine if set it true, or apply key combinations to the virtual machine only when the host is running in full-screen mode. If you don't want to apply key combinations at the virtual machine, please set it false."
+            },
+            "FullScreenHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to CTRL+ALT to determine the hotkey replacement for switching to full-screen mode.\nNote: For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            },
+            "CtrlEscHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for CTRL+ESC. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            },
+            "AltEscHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for ALT+ESC. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            },
+            "AltTabHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for ALT+TAB. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            },
+            "AltShiftTabHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for ALT+SHIFT+TAB. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            },
+            "AltSpaceHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to ALT to determine the hotkey replacement for ALT+SPACE. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            },
+            "CtrlAltDelHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to CTRL+ALT to determine the hotkey replacement for CTRL+ALT+DELETE, also called the secure attention sequence (SAS). You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            },
+            "FocusReleaseLeftHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to Ctrl+Alt to determine the hotkey replacement for Ctrl+Alt+Left Arrow. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            },
+            "FocusReleaseRightHotkey": {
+              "type": "number",
+              "description": "Specifies the virtual-key code to add to Ctrl+Alt to determine the hotkey replacement for Ctrl+Alt+Right Arrow. You need to use the decimal value of the virtual-key code. For more information about virtual-key code, please read https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes."
+            }
+          }
+        },
+        "EnhancedSession": {
+          "type": "object",
+          "description": "Enhanced session setting object of virtual machine.",
+          "properties": {
+            "RedirectAudio": {
+              "type": "boolean",
+              "description": "Redirect sounds from the virtual machine to the host if set it true."
+            },
+            "RedirectAudioCapture": {
+              "type": "boolean",
+              "description": "Redirect audio capture from the host to the virtual machine if set it true."
+            },
+            "RedirectDrives": {
+              "type": "boolean",
+              "description": "Redirect all disk drives from the host to the virtual machine if set it true."
+            },
+            "RedirectPrinters": {
+              "type": "boolean",
+              "description": "Redirect all printers from the host to the virtual machine if set it true."
+            },
+            "RedirectPorts": {
+              "type": "boolean",
+              "description": "Redirect all local ports (for example, COM and LPT) from the host to the virtual machine if set it true."
+            },
+            "RedirectSmartCards": {
+              "type": "boolean",
+              "description": "Redirect all smart cards from the host to the virtual machine if set it true."
+            },
+            "RedirectClipboard": {
+              "type": "boolean",
+              "description": "Redirect clipboard from the host to the virtual machine if set it true."
+            },
+            "RedirectDevices": {
+              "type": "boolean",
+              "description": "Redirect all devices from the host to the virtual machine if set it true."
+            },
+            "RedirectPOSDevices": {
+              "type": "boolean",
+              "description": "Redirect all Point of Service devices from the host to the virtual machine if set it true."
+            },
+            "RedirectDynamicDrives": {
+              "type": "boolean",
+              "description": "Redirect all dynamically attached Plug and Play (PnP) drives that are enumerated while virtual machine running if set it true."
+            },
+            "RedirectDynamicDevices": {
+              "type": "boolean",
+              "description": "Redirect all dynamically attached Plug and Play (PnP) devices that are enumerated while virtual machine running if set it true."
+            },
+            "Drives": {
+              "type": "array",
+              "description": "The string array of selected disk drives used for redirection from the host to the virtual machine.",
+              "items": {
+                "type": "string",
+                "examples": [ "C" ]
+              }
+            },
+            "Devices": {
+              "type": "array",
+              "description": "The string array of selected devices used for redirection from the host to the virtual machine.",
+              "items": {
+                "type": "string",
+                "examples": [ "USB\\VID_5986&PID_211C&MI_00\\6&218C4A3&0&0000" ]
+              }
+            }
+          }
+        },
+        "VideoMonitor": {
+          "type": "object",
+          "description": "The video monitor setting object of virtual machine. Available starting with NanaBox 1.5.",
+          "properties": {
+            "HorizontalResolution": {
+              "type": "number",
+              "description": "The horizontal resolution of the video monitor of virtual machine. Only the Basic Session Mode is constrainted with this setting. Available starting with NanaBox 1.5.",
+              "examples": [ 1920 ]
+            },
+            "VerticalResolution": {
+              "type": "number",
+              "description": "The vertical resolution of the video monitor of virtual machine. Only the Basic Session Mode is constrainted with this setting. Available starting with NanaBox 1.5.",
+              "examples": [ 1080 ]
+            },
+            "DisableBasicSessionDpiScaling": {
+              "type": "boolean",
+              "description": "Disable the DPI scaling for the Basic Session Mode of virtual machine if set it true. Available starting with NanaBox 1.5 Update 2."
+            },
+            "EnableDpiScalingValueOverride": {"type": "boolean", "default": false},
+            "OverriddenDpiScalingValue": {"type": "integer", "minimum": 100, "maximum": 500, "default": 100},
+            "EnableContentResizing": {"type": "boolean", "default": true},
+            "ShowFullScreenModeConnectionBar": {"type": "boolean", "default": true}
+          }
+        },
+        "Policies": {
+          "type": "array",
+          "description": "The string array of policies of virtual machine. Read NanaBox Configuration File Reference for more information. Available starting with NanaBox 1.5.",
+          "items": {
+            "type": "string",
+            "examples": [ "LegacyApicSelectionLogic" ]
+          }
+        },
+        "Plan9Shares": {
+          "type": "array",
+          "description": "The Plan 9 shares setting object array of virtual machine. You cannot suspend the virtual machine properly if this option is enabled. All these shares are transported with Hyper-V Socket. Available starting with NanaBox 1.5 Update 2.",
+          "items": {
+            "type": "object",
+            "required": [ "Path", "Name" ],
+            "properties": {
+              "ReadOnly": {
+                "type": "boolean",
+                "description": "Set it true if you want to make the current Plan 9 share read-only. Available starting with NanaBox 1.5 Update 2."
+              },
+              "AutoMount": { "type": "boolean", "default": true },
+              "LinuxMetadata": { "type": "boolean", "default": false },
+              "CaseSensitive": { "type": "boolean", "default": false },
+              "UseShareRootIdentity": { "type": "boolean", "default": false },
+              "AllowOptions": { "type": "boolean", "default": false },
+              "AllowSubPaths": { "type": "boolean", "default": false },
+              "UnlimitedConnections": { "type": "boolean", "default": false },
+              "AllowedFiles": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "maxItems": 4096 },
+              "Port": {
+                "type": "integer", "minimum": 1, "maximum": 4294967294, "default": 50001,
+                "description": "The Hyper-V Socket port number of the current Plan 9 share. Available starting with NanaBox 1.5 Update 2."
+              },
+              "Path": {
+                "type": "string",
+                "description": "The host path of the current Plan 9 share. The relative path is supported. Available starting with NanaBox 1.5 Update 2.",
+                "examples": [ "D:\\Projects" ]
+              },
+              "Name": {
+                "type": "string",
+                "description": "The guest access name of the current Plan 9 share. If you have set the \"EnableHostDriverStore\" true, you should not use the names mentioned in \"EnableHostDriverStore\" related document for the current Plan 9 share. Available starting with NanaBox 1.5 Update 2.",
+                "examples": [ "HostProjects" ]
+              }
+            }
+          }
+        },
+        "VirtualSmbShares": {
+          "type": "array",
+          "description": "The Virtual SMB shares setting object array of virtual machine. You cannot suspend the virtual machine properly if this option is enabled. Available starting with NanaBox 1.6 Update 1.",
+          "items": {
+            "type": "object",
+            "required": [ "Path", "Name" ],
+            "properties": {
+              "ReadOnly": {
+                "type": "boolean",
+                "description": "Set it true if you want to make the current Virtual SMB share read-only. Available starting with NanaBox 1.6 Update 1."
+              },
+              "AutoMount": { "type": "boolean", "default": true },
+              "NoDirectmap": { "type": "boolean", "default": false, "description": "Disable direct mapping of host file pages into the guest." },
+              "Options": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "ShareRead": { "type": "boolean" },
+                  "CacheIo": { "type": "boolean" },
+                  "NonCacheIo": { "type": "boolean" },
+                  "NoOplocks": { "type": "boolean" },
+                  "ForceLevelIIOplocks": { "type": "boolean" },
+                  "PseudoOplocks": { "type": "boolean" },
+                  "NoLocks": { "type": "boolean" },
+                  "NoDirnotify": { "type": "boolean" },
+                  "PseudoDirnotify": { "type": "boolean" },
+                  "UseShareRootIdentity": { "type": "boolean" },
+                  "TakeBackupPrivilege": { "type": "boolean" },
+                  "SupportCloudFiles": { "type": "boolean" }
+                }
+              },
+              "Path": {
+                "type": "string",
+                "description": "The host path of the current Virtual SMB share. The relative path is supported. Available starting with NanaBox 1.6 Update 1.",
+                "examples": [ "D:\\Projects" ]
+              },
+              "Name": {
+                "type": "string",
+                "description": "The guest access name of the current Virtual SMB share. If you have set the \"EnableHostDriverStore\" true, you should not use the names mentioned in \"EnableHostDriverStore\" related document for the current Virtual SMB share. Available starting with NanaBox 1.6 Update 1.",
+                "examples": [ "HostProjects" ]
               }
             }
           }

@@ -8,6 +8,58 @@
 
 namespace NanaBox
 {
+    inline std::string NormalizeNetworkMacAddress(std::string const& Text)
+    {
+        if (Text.size() != 12 && Text.size() != 17)
+            throw std::invalid_argument("Enter a unicast MAC address containing six hexadecimal octets");
+        unsigned Bytes[6]{};
+        auto Hex = [](char C) -> unsigned
+        {
+            if (C >= '0' && C <= '9') return C - '0';
+            if (C >= 'a' && C <= 'f') return C - 'a' + 10;
+            if (C >= 'A' && C <= 'F') return C - 'A' + 10;
+            throw std::invalid_argument("The MAC address contains a non-hexadecimal character");
+        };
+        char Separator = Text.size() == 17 ? Text[2] : 0;
+        if (Separator && Separator != ':' && Separator != '-') throw std::invalid_argument("Invalid MAC address separator");
+        bool Nonzero = false;
+        for (unsigned I = 0; I < 6; ++I)
+        {
+            auto Offset = I * (Separator ? 3 : 2);
+            Bytes[I] = Hex(Text[Offset]) * 16 + Hex(Text[Offset + 1]);
+            Nonzero |= Bytes[I] != 0;
+            if (Separator && I < 5 && Text[Offset + 2] != Separator) throw std::invalid_argument("MAC address separators must match");
+        }
+        if (!Nonzero || (Bytes[0] & 1)) throw std::invalid_argument("A static MAC address must be a nonzero unicast address");
+        constexpr char Digits[] = "0123456789ABCDEF";
+        std::string Result;
+        for (auto Byte : Bytes)
+        {
+            if (!Result.empty()) Result += '-';
+            Result += Digits[Byte >> 4]; Result += Digits[Byte & 15];
+        }
+        return Result;
+    }
+
+    inline void ValidateNetworkMacConfiguration(NetworkAdapterConfiguration const& Adapter)
+    {
+        if (!Adapter.MacAddressMode.empty() && Adapter.MacAddressMode != "Dynamic" && Adapter.MacAddressMode != "Static")
+            throw std::invalid_argument("MAC address mode must be Dynamic or Static");
+        if (Adapter.MacAddressMode == "Static") (void)NormalizeNetworkMacAddress(Adapter.MacAddress);
+    }
+
+    inline bool UsesDynamicMacAddress(NetworkAdapterConfiguration const& Adapter)
+    {
+        return Adapter.MacAddressMode == "Dynamic" || (Adapter.MacAddressMode.empty() && Adapter.MacAddress.empty());
+    }
+
+    inline std::string RequestedEndpointMacAddress(NetworkAdapterConfiguration const& Adapter, bool PreserveAssigned = false)
+    {
+        ValidateNetworkMacConfiguration(Adapter);
+        if (UsesDynamicMacAddress(Adapter))
+            return PreserveAssigned && !Adapter.MacAddress.empty() ? NormalizeNetworkMacAddress(Adapter.MacAddress) : std::string();
+        return Adapter.MacAddressMode.empty() ? Adapter.MacAddress : NormalizeNetworkMacAddress(Adapter.MacAddress);
+    }
     inline void ValidateNetworkPortSettings(NetworkPortConfiguration const& Value)
     {
         if (Value.VlanId > 4094) throw std::invalid_argument("VLAN ID must be between 0 and 4094");

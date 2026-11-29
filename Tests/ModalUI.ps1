@@ -322,3 +322,13 @@ function Save-NanaBoxWindowScreenshot([string]$Executable, [IntPtr]$WindowHandle
         }
     } finally { $capture.Dispose() }
 }
+
+# The test process atomically replaces report files. Permit both concurrent
+# reads/writes and delete-sharing so a polling reader cannot block ReplaceFileW.
+function Read-NanaBoxUITestReport([string]$Path) {
+    $stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $reader = New-Object IO.StreamReader($stream,[Text.Encoding]::UTF8,$true)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}

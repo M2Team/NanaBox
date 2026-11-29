@@ -9,6 +9,9 @@
     [string]$CrashDumpTool,
     [string]$VisualStartAt = 'TabGeneral',
     [switch]$TraceLayout,
+    [switch]$PolicyFocused,
+    [switch]$HostManagementFocused,
+    [switch]$MacAddressFocused,
     [ValidateSet('Windows','Linux')][string]$VisualGuest = 'Linux'
 )
 $ErrorActionPreference = 'Stop'
@@ -20,6 +23,16 @@ $Executable = (Resolve-Path $Executable).Path
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $config = Join-Path $OutputDirectory 'ui-test.7b'
 $initialSettings = @{NanaBox=@{Type='VirtualMachine';Version=1;Name='UI automation';GuestType='Windows';ProcessorCount=2;MemorySize=2048;Gpu=@{AssignmentMode='Disabled'}}}
+if (-not $VisualOnly -and -not $HostIntegration) {
+    # Exercise forward-compatible policy preservation in the mock editor.
+    $initialSettings.NanaBox.Policies = @('UnknownFuturePolicy')
+}
+if ($MacAddressFocused) {
+    if ($VisualOnly -or $HostIntegration) { throw 'MAC editor focus mode uses the mock backend only.' }
+    $initialSettings.NanaBox.NetworkAdapters = @(
+        @{Connected=$false;EndpointId=[guid]::NewGuid().ToString();MacAddress='00-15-5D-20-30-41'},
+        @{Connected=$false;EndpointId=[guid]::NewGuid().ToString();MacAddress=''})
+}
 if ($VisualOnly) {
     if ($HostIntegration) { throw 'Visual review uses the mock backend only.' }
     $shareRoot = Join-Path $OutputDirectory 'Sample projects'
@@ -63,9 +76,14 @@ function Find-Control([string]$Id, [switch]$Optional) {
         if ($process.HasExited) { throw "NanaBox exited: $($process.ExitCode)" }
         $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
         foreach ($handle in [NanaBoxNativeDialogs]::Windows($process.Id,$false)) {
-            $w = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
-            $e = $w.FindFirst($desc,$condition)
-            if ($null -ne $e) { return $e }
+            try {
+                $w = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+                $e = $w.FindFirst($desc,$condition)
+                if ($null -ne $e) { return $e }
+            } catch [System.Windows.Automation.ElementNotAvailableException] {
+                # XAML can replace the content HWND while a navigation refresh is in flight.
+                # Ignore this stale snapshot and let the bounded lookup retry.
+            }
         }
         if ($Optional) { return $null }
         Start-Sleep -Milliseconds 200
@@ -133,6 +151,7 @@ function Select-Tab([string]$id) {
         '^TabGuest(Clock|Files)$' { 'TabGuestTools'; break }
         '^TabSession(Redirection|Display)$' { 'TabSession'; break }
         '^TabHost(Switches|Firewall)$' { 'TabHostManagement'; break }
+        '^(HostSwitchCreate|HostSwitch_)' { 'TabHostSwitches'; break }
         '^Tab(Advanced|Security|Firmware)$' { 'TabGeneral'; break }
     }
     if ($parentId) {
@@ -165,6 +184,47 @@ function Select-Choice([string]$id,[string]$choice) {
     Scroll $item
     (Pattern $item ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     if ($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $expand.Collapse() }
+}
+function Invoke-MenuFlyoutElement($element) {
+    Scroll $element
+    $pattern = $null
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { $pattern.Invoke(); return }
+    $pattern = $null
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)) { $pattern.Select(); return }
+    $pattern = $null
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) {
+        if ($pattern.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { $pattern.Toggle() }
+        return
+    }
+    throw "MenuFlyout item has no supported action pattern: $($element.Current.AutomationId)"
+}
+function Select-MenuFlyoutChoice([string]$buttonId,[string]$itemId) {
+    Invoke-Control $buttonId
+    Invoke-MenuFlyoutElement (Find-Control $itemId)
+}
+function Select-MenuFlyoutItemByName([string]$buttonId,[string]$namePattern) {
+    Invoke-Control $buttonId
+    $until = [DateTime]::UtcNow.AddSeconds(10)
+    $type = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::MenuItem)
+    do {
+        if ($process.HasExited) { throw "NanaBox exited while opening menu $buttonId (exit $($process.ExitCode))" }
+        try {
+            foreach ($window in [NanaBoxNativeDialogs]::Windows($process.Id,$false)) {
+                $rootWindow = [System.Windows.Automation.AutomationElement]::FromHandle($window)
+                foreach ($item in $rootWindow.FindAll($desc,$type)) {
+                    if ($item.Current.Name -match $namePattern) {
+                        $itemName = $item.Current.Name
+                        Invoke-MenuFlyoutElement $item
+                        return $itemName
+                    }
+                }
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # MenuFlyout presenters can recreate their elements between query and invoke.
+        }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $until)
+    throw "MenuFlyout item unavailable: $buttonId / $namePattern"
 }
 function Set-PropertyValue([string]$id,$value) {
     if ($null -eq $value) {
@@ -213,39 +273,50 @@ function Set-StructuredProperties([string]$id,[string]$data) {
 }
 function Wait-Result([string]$id,[scriptblock]$predicate,[int]$seconds=90) {
     $until = [DateTime]::UtcNow.AddSeconds($seconds)
+    $lastReport = ''
     do {
+        if ($process.HasExited) { throw "NanaBox exited while waiting for $id (exit $($process.ExitCode))" }
         try {
             $report = "$config.$id.result"
             if (-not (Test-Path -LiteralPath $report)) { Start-Sleep -Milliseconds 100; continue }
-            $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+            $raw = Read-NanaBoxUITestReport $report
+            $lastReport = $raw
+            $result = $raw | ConvertFrom-Json
             if ($null -ne $result -and (& $predicate $result)) { return $result }
         } catch {}
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $until)
-    throw "Operation did not return the expected result: $id"
+    $stack = Get-PSCallStack
+    $callSite = if ($stack.Count -gt 1) { $stack[1].Position.ToString() } else { '<unknown call site>' }
+    throw "Operation did not return the expected result: $id; call site: $callSite; last report: $lastReport"
 }
 function Select-ByName([string]$id,[string]$prefix,[switch]$Optional) {
-    $e = Find-Control $id
-    Scroll $e
-    $p = Pattern $e ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-    try { $p.Expand() } catch { if ($Optional) { return $false }; throw }
     $until = [DateTime]::UtcNow.AddSeconds(15)
+    $p = $null
     $type = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem)
     do {
-        foreach ($w in $root.FindAll($children,$pidCondition)) {
-            foreach ($item in $w.FindAll($desc,$type)) {
-                if ($item.Current.AutomationId.StartsWith(($id+'_'),[StringComparison]::Ordinal) -and
-                    $item.Current.Name.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
-                    Scroll $item
-                    (Pattern $item ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
-                    if ($p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $p.Collapse() }
-                    return $true
+        try {
+            $e = Find-Control $id
+            Scroll $e
+            $p = Pattern $e ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($p.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded) { $p.Expand() }
+            foreach ($w in $root.FindAll($children,$pidCondition)) {
+                foreach ($item in $w.FindAll($desc,$type)) {
+                    if ($item.Current.AutomationId.StartsWith(($id+'_'),[StringComparison]::Ordinal) -and
+                        $item.Current.Name.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
+                        Scroll $item
+                        (Pattern $item ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+                        if ($p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $p.Collapse() }
+                        return $true
+                    }
                 }
             }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # ComboBox popups can rebuild their virtualized list items between enumeration and Select.
         }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $until)
-    if ($p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $p.Collapse() }
+    if ($null -ne $p -and $p.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $p.Collapse() }
     if ($Optional) { return $false }
     throw "ComboBox item unavailable: $id / $prefix"
 }
@@ -279,7 +350,12 @@ function Capture([string]$name) {
     Start-Sleep -Milliseconds 350
     $windowHandle = [NanaBoxNativeDialogs]::MainWindow($process.Id)
     if ($windowHandle -eq [IntPtr]::Zero) { throw 'No visible native NanaBox window for capture' }
-    Save-NanaBoxWindowScreenshot $Executable $windowHandle (Join-Path $OutputDirectory ($name+'.png'))
+    $path = Join-Path $OutputDirectory ($name+'.png')
+    Save-NanaBoxWindowScreenshot $Executable $windowHandle $path
+    $metadata = [IO.File]::ReadAllText($path+'.window.txt')
+    if ($metadata -notmatch '\bPID=(\d+)\b' -or [int]$Matches[1] -ne $process.Id) {
+        throw "Captured HWND does not belong to the test process $($process.Id): $metadata"
+    }
 }
 try {
     if ($VisualOnly) {
@@ -409,6 +485,228 @@ try {
             if (-not $reachedBottom) { throw "Visual review reached its viewport limit before the bottom: $($reviewPage.Id)" }
         }
         Write-Host "Captured settings sections and scroll pages starting at $VisualStartAt for $VisualGuest using the mock backend."
+        return
+    }
+    if ($PolicyFocused) {
+        Select-Tab 'TabAdvanced'
+        $unknownPolicyId = 'CompatibilityPolicy_UnknownFuturePolicy'
+        $unknownPolicy = Pattern (Find-Control $unknownPolicyId) ([System.Windows.Automation.TogglePattern]::Pattern)
+        Assert-Equal $unknownPolicy.Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Unknown policy initially preserved'
+        Set-Check $unknownPolicyId $false
+        Set-Check $unknownPolicyId $true
+        Assert-Equal $unknownPolicy.Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Unknown policy removal canceled'
+        Set-Check 'CompatibilityPolicy_LegacyGpaLayout' $true
+        Capture 'policy-selections'
+        Scroll (Find-Control $unknownPolicyId)
+        $policyScroll = Pattern (Find-Control 'SectionAdvanced') ([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($policyScroll.Current.VerticallyScrollable) { $policyScroll.SetScrollPercent(-1,100) }
+        Start-Sleep -Milliseconds 250
+        Capture 'policy-unknown-retained'
+
+        $configurationBeforePolicyConflict = [IO.File]::ReadAllText($config)
+        Set-Check 'CompatibilityPolicy_ForceLegacyHcl' $true
+        Set-Check 'CompatibilityPolicy_ForceCurrentHcl' $true
+        Invoke-Control 'ApplyButton'
+        $policyConflictStatus = ''
+        $policyConflictDeadline = [DateTime]::UtcNow.AddSeconds(8)
+        do {
+            $policyConflictStatus = Get-Text 'ConfigurationStatusTextBox'
+            if ($policyConflictStatus -match 'HCL') { break }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $policyConflictDeadline)
+        if ($policyConflictStatus -notmatch 'HCL') { throw "HCL policy conflict was not reported: $policyConflictStatus" }
+        Assert-Equal ([IO.File]::ReadAllText($config)) $configurationBeforePolicyConflict 'Rejected HCL conflict does not write configuration'
+        Capture 'policy-hcl-conflict-rejected'
+        Set-Check 'CompatibilityPolicy_ForceLegacyHcl' $false
+        Set-Check 'CompatibilityPolicy_ForceCurrentHcl' $false
+
+        $savedPolicies = Save-Config
+        Assert-Equal ($savedPolicies.Policies -join ',') 'LegacyGpaLayout,UnknownFuturePolicy' 'Compatibility policies saved'
+        Invoke-Control 'ReloadButton'
+        Select-Tab 'TabAdvanced'
+        Assert-Equal (Pattern (Find-Control 'CompatibilityPolicy_LegacyGpaLayout') ([System.Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Legacy GPA policy reloaded'
+        Assert-Equal (Pattern (Find-Control $unknownPolicyId) ([System.Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Unknown policy reloaded'
+        Capture 'policy-saved-reloaded'
+        Scroll (Find-Control $unknownPolicyId)
+        $policyScroll = Pattern (Find-Control 'SectionAdvanced') ([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($policyScroll.Current.VerticallyScrollable) { $policyScroll.SetScrollPercent(-1,100) }
+        Start-Sleep -Milliseconds 250
+        Capture 'policy-saved-reloaded-bottom'
+
+        Set-Check $unknownPolicyId $false
+        Capture 'policy-unknown-removal-pending'
+        $removedPolicies = Save-Config
+        Assert-Equal ($removedPolicies.Policies -join ',') 'LegacyGpaLayout' 'Unknown policy removal saved'
+        Invoke-Control 'ReloadButton'
+        Select-Tab 'TabAdvanced'
+        Assert-Missing $unknownPolicyId
+        Assert-Equal (Pattern (Find-Control 'CompatibilityPolicy_LegacyGpaLayout') ([System.Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Known policy retained after unknown removal'
+        Capture 'policy-unknown-removed-reloaded'
+        Write-Host 'Compatibility policy mock test passed; no host policy was applied.'
+        return
+    }
+    if ($HostManagementFocused) {
+        if ($HostIntegration -or $VisualOnly) { throw 'Host management focus mode uses the mock backend only.' }
+        Select-Tab 'TabHostManagement'
+        Capture 'host-focused-management'
+        Select-Tab 'TabHostSwitches'
+        Capture 'host-focused-switch-overview'
+        Invoke-Control 'SwitchListButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'SwitchList'}
+
+        Select-Tab 'HostSwitchCreate'
+        Capture 'host-focused-switch-create-internal'
+        Select-Choice 'ManagedSwitchTypeComboBox' 'ManagedSwitchTypeComboBoxExternal'
+        Capture 'host-focused-switch-create-external'
+        Invoke-Control 'AdapterListButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'AdapterList'}
+        Capture 'host-focused-adapters-loaded'
+        Select-Choice 'ManagedSwitchTypeComboBox' 'ManagedSwitchTypeComboBoxInternal'
+        Set-Text 'ManagedSwitchNameTextBox' ('UI-test-' + [guid]::NewGuid().ToString('N'))
+        $switchName = Get-Text 'ManagedSwitchNameTextBox'
+        Invoke-Control 'SwitchCreateButton'
+        $createdSwitch = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Name -eq ('NanaBox.Managed.' + $switchName)}
+        Capture 'host-focused-switch-created'
+        Select-Tab 'HostSwitchCreate'
+        Set-Text 'ManagedSwitchNameTextBox' $switchName
+        Invoke-Control 'SwitchCreateButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -eq $false -and $v.Error -like '*already exists*'}
+
+        Select-Tab 'TabHostSwitches'
+        Invoke-Control 'SwitchListButton'
+        $switchInventory = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'SwitchList' -and @($v.Items | Where-Object Name -eq ('NanaBox.Managed.' + $switchName)).Count -eq 1}
+        $switchNode = @($switchInventory.Items | Where-Object Name -eq ('NanaBox.Managed.' + $switchName))[0]
+        Select-Tab ('HostSwitch_' + $switchNode.Id)
+        Capture 'host-focused-switch-selected'
+        Confirm-Change 'SwitchDeleteButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and (($v.Operation -eq 'SwitchList' -and @($v.Items | Where-Object Name -eq ('NanaBox.Managed.' + $switchName)).Count -eq 0) -or ($v.Operation -eq 'HostNicList' -and @($v.Switches | Where-Object Name -eq ('NanaBox.Managed.' + $switchName)).Count -eq 0))}
+        Select-Tab 'TabHostSwitches'
+        Invoke-Control 'SwitchListButton'
+        $remainingSwitches = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'SwitchList' -and @($v.Items).Count -eq 0}
+        Capture 'host-focused-switch-deleted'
+
+        $name = 'UI-test-' + [guid]::NewGuid().ToString('N')
+        $managed = 'NanaBox.Managed.' + $name
+        Select-Tab 'TabHostFirewall'
+        Invoke-Control 'CreatorListButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'CreatorList'}
+        Set-Text 'FirewallCreatorNameTextBox' $name
+        Invoke-Control 'CreatorRegisterButton'
+        $registered = Wait-Result 'HostManagementResult' {param($v) $v.Name -eq $managed -and $v.Id}
+        $creator = [string]$registered.Id
+        $null = Select-ByName 'FirewallCreatorsComboBox' $managed
+        Invoke-Control 'FirewallInspectButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) $null -ne $v.Settings}
+        Invoke-Control 'UseCreatorButton'
+        Select-Tab 'TabNetwork'
+        Set-Check 'MirroredNetworkingCheckBox' $true
+        Assert-Equal (Get-Text 'MirroredFirewallCreatorTextBox') $creator 'Focused mock firewall creator selected'
+        Set-Text 'MirroredFirewallCreatorTextBox' '06b34f94-82ae-4ad9-9f35-3a2a7da8508c'
+        Select-Tab 'TabHostFirewall'
+        Select-Choice 'FirewallInboundComboBox' 'FirewallInboundComboBoxAllow'
+        Select-Choice 'FirewallOutboundComboBox' 'FirewallOutboundComboBoxBlock'
+        Confirm-Change 'FirewallConfigureButton'
+        $firewallSettings = Wait-Result 'HostManagementResult' {param($v) @($v.Settings | Where-Object { $_.DefaultInboundAction -eq 'Allow' -and $_.DefaultOutboundAction -eq 'Block' }).Count -eq 1}
+        Set-Text 'FirewallRuleNameTextBox' 'UI-test-rule'
+        Select-Choice 'FirewallDirectionComboBox' 'FirewallDirectionComboBoxInbound'
+        Select-Choice 'FirewallActionComboBox' 'FirewallActionComboBoxAllow'
+        Select-Choice 'FirewallProtocolComboBox' 'FirewallProtocolComboBoxTCP'
+        Set-Text 'FirewallPortsTextBox' '18080'
+        Invoke-Control 'RuleCreateButton'
+        $firewallRule = Wait-Result 'HostManagementResult' {param($v) @($v.Rules | Where-Object Name -eq 'UI-test-rule').Count -eq 1}
+        $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule'
+        Invoke-Control 'RuleDisableButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) @($v.Rules | Where-Object {$_.Name -eq 'UI-test-rule' -and $_.Enabled -eq 'False'}).Count -eq 1}
+        $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule'
+        Invoke-Control 'RuleEnableButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) @($v.Rules | Where-Object {$_.Name -eq 'UI-test-rule' -and $_.Enabled -eq 'True'}).Count -eq 1}
+        $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule'
+        Confirm-Change 'RuleDeleteButton'
+        $null = Wait-Result 'HostManagementResult' {param($v) $null -ne $v.Rules -and @($v.Rules | Where-Object Name -eq 'UI-test-rule').Count -eq 0}
+        Write-Host 'Focused host switch and firewall mock sequence passed; no host APIs were used.'
+        return
+    }
+    if ($MacAddressFocused) {
+        Select-Tab 'TabNetwork'
+        Select-Tab 'DeviceNetwork0'
+        $legacyStaticMode = Find-Control 'NetworkAdapterMacModeLabel'
+        if ($legacyStaticMode.Current.Name -notmatch '(Static|静态)') { throw "Legacy fixed MAC was not displayed as static: $($legacyStaticMode.Current.Name)" }
+        if ((Pattern (Find-Control 'NetworkAdapterMacAddressLabel') ([System.Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly) { throw 'Legacy fixed MAC address is not editable' }
+        Capture 'mac-legacy-fixed-static'
+        Select-Tab 'DeviceNetwork1'
+        $legacyDynamicMode = Find-Control 'NetworkAdapterMacModeLabel'
+        if ($legacyDynamicMode.Current.Name -notmatch '(Dynamic|动态)') { throw "Legacy empty MAC was not displayed as dynamic: $($legacyDynamicMode.Current.Name)" }
+        if (-not (Pattern (Find-Control 'NetworkAdapterMacAddressLabel') ([System.Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly) { throw 'Legacy empty MAC dynamic address is editable' }
+        Capture 'mac-legacy-empty-dynamic'
+        $legacySaved = Save-Config
+        Assert-Equal $legacySaved.Version 1 'Untouched legacy MAC configuration version'
+        Assert-Equal $legacySaved.NetworkAdapters[0].MacAddress '00-15-5D-20-30-41' 'Legacy fixed MAC retained'
+        Assert-Equal $legacySaved.NetworkAdapters[0].MacAddressMode $null 'Untouched legacy fixed MAC mode remains implicit'
+        Assert-Equal $legacySaved.NetworkAdapters[1].MacAddressMode $null 'Untouched legacy empty MAC mode remains implicit'
+        Invoke-Control 'ReloadButton'
+        Select-Tab 'DeviceNetwork0'
+        if ((Find-Control 'NetworkAdapterMacModeLabel').Current.Name -notmatch '(Static|静态)') { throw 'Legacy static mode changed after reload' }
+        Select-Tab 'DeviceNetwork1'
+        if ((Find-Control 'NetworkAdapterMacModeLabel').Current.Name -notmatch '(Dynamic|动态)') { throw 'Legacy empty dynamic mode changed after reload' }
+
+        Select-Tab 'TabNetwork'
+        Invoke-Control 'AddNetworkAdapterButton'
+        Select-Tab 'DeviceNetwork2'
+        $dynamicMode = Find-Control 'NetworkAdapterMacModeLabel'
+        if ($dynamicMode.Current.Name -notmatch '(Dynamic|动态)') { throw "New adapter did not default to dynamic MAC: $($dynamicMode.Current.Name)" }
+        if (-not (Pattern (Find-Control 'NetworkAdapterMacAddressLabel') ([System.Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly) { throw 'New dynamic MAC address is editable' }
+        Capture 'mac-new-dynamic'
+        $dynamicSaved = Save-Config
+        Assert-Equal $dynamicSaved.Version 4 'New dynamic MAC upgrades configuration version'
+        Assert-Equal $dynamicSaved.NetworkAdapters[2].MacAddressMode 'Dynamic' 'New adapter explicit dynamic mode saved'
+        if (-not [string]::IsNullOrEmpty([string]$dynamicSaved.NetworkAdapters[2].MacAddress)) { throw 'New dynamic adapter unexpectedly has a fixed address' }
+
+        Select-MenuFlyoutChoice 'NetworkAdapterMacModeLabel' 'NetworkAdapterMacMode_Static'
+        $staticMode = Find-Control 'NetworkAdapterMacModeLabel'
+        if ($staticMode.Current.Name -notmatch '(Static|静态)') { throw "Static MAC mode selection did not update its label: $($staticMode.Current.Name)" }
+        if ((Pattern (Find-Control 'NetworkAdapterMacAddressLabel') ([System.Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly) { throw 'Static MAC address remains read-only' }
+        Set-Text 'NetworkAdapterMacAddressLabel' 'not-a-mac'
+        Capture 'mac-static-invalid'
+        $unchangedConfiguration = [IO.File]::ReadAllBytes($config)
+        $statusBeforeInvalidMac = Get-Text 'ConfigurationStatusTextBox'
+        Invoke-Control 'ApplyButton'
+        Start-Sleep -Milliseconds 250
+        $invalidMacStatus = Get-Text 'ConfigurationStatusTextBox'
+        if ($invalidMacStatus -ceq $statusBeforeInvalidMac) { throw 'Invalid static MAC did not update the configuration status' }
+        if ($invalidMacStatus -notmatch '(?i)(MAC|地址|hexadecimal|unicast)') { throw "Invalid static MAC error was not described: $invalidMacStatus" }
+        Capture 'mac-static-invalid-rejected'
+        $afterInvalid = [IO.File]::ReadAllBytes($config)
+        if ([Convert]::ToBase64String($afterInvalid) -cne [Convert]::ToBase64String($unchangedConfiguration)) { throw 'Invalid static MAC wrote configuration data' }
+
+        Set-Text 'NetworkAdapterMacAddressLabel' '00-15-5D-12-34-78'
+        Capture 'mac-static-valid'
+        $staticSaved = Save-Config
+        Assert-Equal $staticSaved.Version 4 'Static MAC configuration version'
+        Assert-Equal $staticSaved.NetworkAdapters[2].MacAddressMode 'Static' 'Static mode saved'
+        Assert-Equal $staticSaved.NetworkAdapters[2].MacAddress '00-15-5D-12-34-78' 'Static MAC normalized and saved'
+        Invoke-Control 'ReloadButton'
+        Select-Tab 'DeviceNetwork2'
+        if ((Find-Control 'NetworkAdapterMacModeLabel').Current.Name -notmatch '(Static|静态)') { throw 'Static MAC mode did not reload' }
+        Assert-Equal (Get-Text 'NetworkAdapterMacAddressLabel') '00-15-5D-12-34-78' 'Static MAC reloaded'
+        if ((Pattern (Find-Control 'NetworkAdapterMacAddressLabel') ([System.Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly) { throw 'Reloaded static MAC is read-only' }
+        $savedConfiguration = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+        Assert-Equal $savedConfiguration.NanaBox.NetworkAdapters[0].MacAddressMode $null 'Legacy fixed MAC still remains implicit'
+        Assert-Equal $savedConfiguration.NanaBox.NetworkAdapters[1].MacAddressMode $null 'Legacy empty MAC still remains implicit'
+        Capture 'mac-static-reloaded'
+
+        $mirrorButton = Find-Control 'NetworkPortMirroringLabel'
+        if ($mirrorButton.Current.Name -notmatch '(None|无)') { throw "New NIC mirror default is wrong: $($mirrorButton.Current.Name)" }
+        Capture 'mac-mirror-none'
+        $sourceItem = Select-MenuFlyoutItemByName 'NetworkPortMirroringLabel' '(Source|源)'
+        if ((Find-Control 'NetworkPortMirroringLabel').Current.Name -notmatch '(Source|源)') { throw 'Mirror source choice did not update the button label' }
+        Capture 'mac-mirror-source'
+        $destinationItem = Select-MenuFlyoutItemByName 'NetworkPortMirroringLabel' '(Destination|目标)'
+        if ((Find-Control 'NetworkPortMirroringLabel').Current.Name -notmatch '(Destination|目标)') { throw 'Mirror destination choice did not update the button label' }
+        Capture 'mac-mirror-destination'
+        $noneItem = Select-MenuFlyoutItemByName 'NetworkPortMirroringLabel' '(None|无)'
+        if ((Find-Control 'NetworkPortMirroringLabel').Current.Name -notmatch '(None|无)') { throw 'Mirror None choice did not restore its button label' }
+        Capture 'mac-mirror-restored'
+        Write-Host 'Focused MAC mode and mirror menu mock checks passed; no VM or host operation was performed.'
         return
     }
     $status = Get-Text 'ConfigurationStatusTextBox'
@@ -684,6 +982,7 @@ try {
     Set-Text 'RuntimeStateFileTextBox' 'test.vmrs'
 
     Select-Tab 'TabHostSwitches'
+    Select-Tab 'HostSwitchCreate'
     Set-Text 'ManagedSwitchNameTextBox' 'UI-test'
     Select-Choice 'ManagedSwitchTypeComboBox' 'ManagedSwitchTypeComboBoxPrivate'
     Select-Tab 'TabHostFirewall'
@@ -697,8 +996,10 @@ try {
     Select-Choice 'FirewallActionComboBox' 'FirewallActionComboBoxAllow'
     Select-Choice 'FirewallProtocolComboBox' 'FirewallProtocolComboBoxTCP'
     Set-Text 'FirewallPortsTextBox' '18080'
-    foreach ($id in @('SwitchListButton','SwitchCreateButton','SwitchDeleteButton','AdapterListButton','CreatorListButton','CreatorRegisterButton','FirewallInspectButton','UseCreatorButton','FirewallConfigureButton','RuleCreateButton','RuleEnableButton','RuleDisableButton','RuleDeleteButton')) {
-        Select-Tab $(if ($id -match '^(Switch|Adapter)') { 'TabHostSwitches' } else { 'TabHostFirewall' })
+    foreach ($id in @('SwitchListButton','SwitchCreateButton','CreatorListButton','CreatorRegisterButton','FirewallInspectButton','UseCreatorButton','FirewallConfigureButton','RuleCreateButton','RuleEnableButton','RuleDisableButton','RuleDeleteButton')) {
+        if ($id -eq 'SwitchListButton') { Select-Tab 'TabHostSwitches' }
+        elseif ($id -match '^(Switch|Adapter)') { Select-Tab 'HostSwitchCreate' }
+        else { Select-Tab 'TabHostFirewall' }
         $null = Find-Control $id
     }
     & {
@@ -708,25 +1009,38 @@ try {
         $networkCreated = $false
         try {
             Select-Tab 'TabHostSwitches'
-            Set-Text 'ManagedSwitchNameTextBox' $name
+            Select-Tab 'HostSwitchCreate'
+            Select-Choice 'ManagedSwitchTypeComboBox' 'ManagedSwitchTypeComboBoxExternal'
             Invoke-Control 'AdapterListButton'
             $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'AdapterList'}
+            Select-Choice 'ManagedSwitchTypeComboBox' 'ManagedSwitchTypeComboBoxInternal'
+            Select-Tab 'TabHostSwitches'
             Invoke-Control 'SwitchListButton'
             $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'SwitchList'}
+            Select-Tab 'HostSwitchCreate'
+            Set-Text 'ManagedSwitchNameTextBox' $name
             Invoke-Control 'SwitchCreateButton'
             $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Name -eq $managed}
             if ($HostIntegration) {
                 $switch = Get-VMSwitch | Where-Object Name -eq $managed
                 if ($null -eq $switch -or [string]$switch.SwitchType -ne 'Private') { throw 'Switch was not created' }
             } else {
+                Select-Tab 'HostSwitchCreate'
+                Set-Text 'ManagedSwitchNameTextBox' $name
                 Invoke-Control 'SwitchCreateButton'
                 $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -eq $false -and $v.Error -like '*already exists*'}
             }
-            $null = Select-ByName 'ManagedSwitchesComboBox' ($managed+' (')
+            Select-Tab 'TabHostSwitches'
+            Invoke-Control 'SwitchListButton'
+            $switchInventory = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'SwitchList' -and @($v.Items | Where-Object Name -eq $managed).Count -eq 1}
+            $switchNode = @($switchInventory.Items | Where-Object Name -eq $managed)[0]
+            Select-Tab ('HostSwitch_' + $switchNode.Id)
             Confirm-Change 'SwitchDeleteButton'
-            $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'SwitchDelete'}
+            $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and (($v.Operation -eq 'SwitchList' -and @($v.Items | Where-Object Name -eq $managed).Count -eq 0) -or ($v.Operation -eq 'HostNicList' -and @($v.Switches | Where-Object Name -eq $managed).Count -eq 0))}
             if ($HostIntegration -and (Get-VMSwitch | Where-Object Name -eq $managed)) { throw 'Switch was not removed' }
-            if (Select-ByName 'ManagedSwitchesComboBox' ($managed+' (') -Optional) { throw 'Deleted switch still displayed' }
+            Select-Tab 'TabHostSwitches'
+            Invoke-Control 'SwitchListButton'
+            $null = Wait-Result 'HostManagementResult' {param($v) $v.Success -and $v.Operation -eq 'SwitchList' -and @($v.Items | Where-Object Name -eq $managed).Count -eq 0}
 
             Select-Tab 'TabHostFirewall'
             Invoke-Control 'CreatorListButton'
@@ -739,7 +1053,7 @@ try {
                 $registeredCreator = Get-NetFirewallHyperVVMCreator | Where-Object { [guid]$_.VMCreatorId -eq [guid]$creator }
                 if ($null -eq $registeredCreator) { throw 'Firewall creator registration missing' }
             }
-            $null = Select-ByName 'FirewallCreatorsComboBox' ($managed+' (')
+            $null = Select-ByName 'FirewallCreatorsComboBox' $managed
             Invoke-Control 'FirewallInspectButton'
             $null = Wait-Result 'HostManagementResult' {param($v) $null -ne $v.Settings}
             Invoke-Control 'UseCreatorButton'
@@ -760,13 +1074,13 @@ try {
             $rule = $report.Rules | Where-Object Name -eq 'UI-test-rule'
             if ($HostIntegration) { $rule = Get-NetFirewallHyperVRule -VMCreatorId $creator | Where-Object DisplayName -eq 'UI-test-rule' }
             if ($null -eq $rule -or $rule.LocalPorts -notcontains '18080') { throw 'Firewall rule missing or incorrect' }
-            $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule ('
+            $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule'
             Invoke-Control 'RuleDisableButton'
             $null = Wait-Result 'HostManagementResult' {param($v) @($v.Rules | Where-Object {$_.Name -eq 'UI-test-rule' -and $_.Enabled -eq 'False'}).Count -eq 1}
-            $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule ('
+            $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule'
             Invoke-Control 'RuleEnableButton'
             $null = Wait-Result 'HostManagementResult' {param($v) @($v.Rules | Where-Object {$_.Name -eq 'UI-test-rule' -and $_.Enabled -eq 'True'}).Count -eq 1}
-            $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule ('
+            $null = Select-ByName 'FirewallRulesComboBox' 'UI-test-rule'
             Confirm-Change 'RuleDeleteButton'
             $null = Wait-Result 'HostManagementResult' {param($v) $null -ne $v.Rules -and @($v.Rules | Where-Object Name -eq 'UI-test-rule').Count -eq 0}
             if ($HostIntegration -and (Get-NetFirewallHyperVRule -VMCreatorId $creator | Where-Object DisplayName -eq 'UI-test-rule')) { throw 'Firewall rule was not deleted' }
@@ -1279,7 +1593,30 @@ try {
     Set-Check 'ContentResizingCheckBox' $false
     Set-Check 'ConnectionBarCheckBox' $false
     Select-Tab 'TabAdvanced'
-    Set-Text 'PoliciesTextBox' 'test-policy'
+    $unknownPolicyId = 'CompatibilityPolicy_UnknownFuturePolicy'
+    $unknownPolicy = Pattern (Find-Control $unknownPolicyId) ([System.Windows.Automation.TogglePattern]::Pattern)
+    Assert-Equal $unknownPolicy.Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Unknown policy initially preserved'
+    Set-Check $unknownPolicyId $false
+    Set-Check $unknownPolicyId $true
+    Assert-Equal $unknownPolicy.Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Unknown policy removal canceled'
+    Set-Check 'CompatibilityPolicy_LegacyGpaLayout' $true
+
+    # Conflicting HCL flags must reject the save and leave the fixture untouched.
+    $configurationBeforePolicyConflict = [IO.File]::ReadAllText($config)
+    Set-Check 'CompatibilityPolicy_ForceLegacyHcl' $true
+    Set-Check 'CompatibilityPolicy_ForceCurrentHcl' $true
+    Invoke-Control 'ApplyButton'
+    $policyConflictStatus = ''
+    $policyConflictDeadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        $policyConflictStatus = Get-Text 'ConfigurationStatusTextBox'
+        if ($policyConflictStatus -match 'HCL') { break }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $policyConflictDeadline)
+    if ($policyConflictStatus -notmatch 'HCL') { throw "HCL policy conflict was not reported: $policyConflictStatus" }
+    Assert-Equal ([IO.File]::ReadAllText($config)) $configurationBeforePolicyConflict 'Rejected HCL conflict does not write configuration'
+    Set-Check 'CompatibilityPolicy_ForceLegacyHcl' $false
+    Set-Check 'CompatibilityPolicy_ForceCurrentHcl' $false
     Select-Tab 'TabShares'
     Invoke-Control 'AddPlan9ShareButton'
     Invoke-ModalAction $process.Id 'Plan9Browse' { Invoke-NativeDialogButton $process.Id 2 }
@@ -1317,6 +1654,7 @@ try {
     Select-Choice 'VirtualSmbOptionSupportCloudFilesLabel' 'VirtualSmbOptionSupportCloudFilesDisabled'
     $saved = Save-Config
     Assert-Equal $saved.Name 'UI automation saved' 'Name'
+    Assert-Equal ($saved.Policies -join ',') 'LegacyGpaLayout,UnknownFuturePolicy' 'Compatibility policy save and unknown policy preservation'
     Assert-Equal $saved.HcsSchemaMinor 5 'HCS schema minor version'
     Assert-Equal $saved.AdditionalHcsSettings.Chipset.UseUtc $true 'Advanced HCS properties'
     Assert-Equal $saved.ProcessorCount 4 'CPU'

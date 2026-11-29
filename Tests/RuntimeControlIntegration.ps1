@@ -96,6 +96,9 @@ function Invoke-Control([string]$Action) {
 function Assert-Running([string]$Label) {
     $state = Invoke-Control Status
     if ($state.State -ne 'Running' -or $state.RestartPending) { throw "Unexpected runtime state: $Label" }
+    if ($null -eq $state.NetworkAdapters -or @($state.NetworkAdapters).Count -ne 0) {
+        throw "Zero-NIC runtime status did not report an empty NetworkAdapters array: $Label"
+    }
     $checks.Add($Label)
 }
 

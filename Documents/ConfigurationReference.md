@@ -1,11 +1,11 @@
-# NanaBox Configuration File Reference
+﻿# NanaBox Configuration File Reference
 
 ## Overview
 
 - File Extension: .7b
 - Save Encoding: UTF-8 with BOM as mandatory
 - Configuration Format: JSON (JavaScript Object Notation)
-- JSON Schema: https://raw.githubusercontent.com/M2Team/NanaBox/main/Documents/ConfigurationSchema.json
+- JSON Schema: [ConfigurationSchema.json](ConfigurationSchema.json)
 
 ```
 {
@@ -155,16 +155,20 @@ Available values: "VirtualMachine"
 
 ### Version
 
-The version of the virtual machine configuration. Versions 1, 2 and 3 are supported.
+The version of the virtual machine configuration. Versions 1, 2, 3 and 4 are supported.
 Saving a configuration with multiple/custom SCSI controllers or nonsequential
 device locations uses version 2. Older NanaBox builds that only understand
 version 1 reject it instead of silently assigning devices to different addresses.
 Legacy single-controller sequential layouts remain version 1. A version 2 file
 is not automatically downgraded after later edits. Explicit per-adapter port
 policies use version 3 so earlier builds reject the configuration instead of
-silently omitting security and traffic policies.
+silently omitting security and traffic policies. Explicit MAC assignment mode
+uses version 4 to prevent older builds from treating a dynamic observed address
+as a fixed request. The schema requires version 4 when this field is present.
+The current loader can also migrate an older declared version containing the
+field; the next save writes version 4.
 
-Available values: 1, 2, 3
+Available values: 1, 2, 3, 4
 
 ### GuestType
 
@@ -342,9 +346,26 @@ Make the current network adapter connected if set it true.
 
 #### MacAddress
 
-(Optional) The MAC address of the current network adapter.
+(Optional) A fixed address request, or the last observed address in explicit
+`Dynamic` mode. `Static` mode requires a nonzero unicast address; six octets with
+matching hyphen/colon separators or twelve hexadecimal digits are accepted and
+normalized before asking HCN to create the endpoint.
 
-Note: If value not set, NanaBox will generate a new one for it.
+#### MacAddressMode
+
+(Optional, configuration version 4) Choose `Dynamic` or `Static` in the adapter's
+MAC address settings. Dynamic mode lets HCN allocate an address whenever a new
+endpoint is created; the last observed address remains visible and read-only.
+It may change across a cold restart or endpoint recreation. Restoring a saved
+VM state requests the recorded address to preserve its device identity.
+Static mode requests the entered address and rejects zero or multicast values.
+
+Omitting the field preserves the historical behavior: an empty address requests
+allocation once, and a previously saved address is requested on later starts.
+Opening and saving an untouched legacy adapter does not introduce this field
+or upgrade its configuration version. Newly added adapters default to explicit
+dynamic mode. The MAC address of a disconnected adapter is allocated when it
+is connected, rather than while editing settings.
 
 Example value: "00-15-5D-64-2F-AB"
 

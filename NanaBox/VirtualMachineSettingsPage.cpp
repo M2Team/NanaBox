@@ -272,7 +272,7 @@ namespace
         return (std::max)(4096.0, static_cast<double>(Status.ullTotalPhys / (1024 * 1024)));
     }
 
-    void SetPortMirroringContent(winrt::Windows::UI::Xaml::Controls::Button const& Button, winrt::hstring const& Text)
+    void SetChoiceButtonContent(winrt::Windows::UI::Xaml::Controls::Button const& Button, winrt::hstring const& Text, wchar_t const* LabelResource)
     {
         winrt::Grid Content;
         winrt::ColumnDefinition LabelColumn, ArrowColumn;
@@ -291,7 +291,7 @@ namespace
         Button.HorizontalContentAlignment(winrt::HorizontalAlignment::Stretch);
         Button.Content(Content);
         winrt::AutomationProperties::SetName(Button,
-            winrt::hstring(std::wstring(::GetSettingsString(L"NetworkPortMirroringLabel")) + L": " + Text.c_str()));
+            winrt::hstring(std::wstring(::GetSettingsString(LabelResource)) + L": " + Text.c_str()));
     }
 
     void BindEnabled(winrt::CheckBox const& Toggle, winrt::Windows::UI::Xaml::Controls::Control const& Element)
@@ -1311,6 +1311,7 @@ namespace winrt::NanaBox::implementation
             this->m_Configuration.MemorySize = 2048;
             NanaBox::NetworkAdapterConfiguration NetworkAdapter;
             NetworkAdapter.Connected = true;
+            NetworkAdapter.MacAddressMode = "Dynamic";
             this->m_Configuration.NetworkAdapters.push_back(NetworkAdapter);
         }
         this->UpdateWindowTitle();
@@ -2555,8 +2556,15 @@ namespace winrt::NanaBox::implementation
                 Configuration.EndpointId = Row.EndpointId;
                 Configuration.Connected =
                     Row.Connected.IsChecked().Value();
-                Configuration.MacAddress =
-                    winrt::to_string(Row.MacAddress.Text());
+                Configuration.MacAddress = winrt::to_string(Row.MacAddress.Text());
+                auto MacMode = winrt::to_string(winrt::unbox_value<winrt::hstring>(Row.MacAddressMode.Tag()));
+                if (Row.MacModeExplicit || MacMode != Row.InitialMacAddressMode || Configuration.MacAddress != Row.InitialMacAddress)
+                    Configuration.MacAddressMode = MacMode;
+                if (MacMode == "Static")
+                {
+                    try { (void)NanaBox::NormalizeNetworkMacAddress(Configuration.MacAddress); }
+                    catch (...) { ::InvalidSetting(::GetSettingsString(L"NetworkMacInvalid")); }
+                }
                 auto& Port = Configuration.PortSettings;
                 Port.AllowMacSpoofing = Row.AllowMacSpoofing.IsChecked().Value();
                 Port.AllowDhcpServer = Row.AllowDhcpServer.IsChecked().Value();
@@ -4877,12 +4885,6 @@ namespace winrt::NanaBox::implementation
             false);
         winrt::StackPanel Advanced;
         Advanced.Spacing(8);
-        Row.MacAddress = ::AddSettingTextBox(
-            Advanced,
-            L"NetworkAdapterMacAddressLabel",
-            L"NetworkAdapterMacAddressHelp",
-            winrt::to_hstring(Configuration.MacAddress),
-            false);
         Row.NetworkId = ::AddSettingTextBox(
             Advanced, L"NetworkIdLabel", L"NetworkIdHelp",
             winrt::to_hstring(Configuration.NetworkId), this->m_MainWindow && Existing);
@@ -4903,6 +4905,42 @@ namespace winrt::NanaBox::implementation
             Title.Margin(winrt::ThicknessHelper::FromLengths(0, 16, 0, 4));
             Row.Container.Children().Append(Title);
         };
+        Heading(L"NetworkMacAddressTitle");
+        Row.InitialMacAddress = Configuration.MacAddress;
+        Row.InitialMacAddressMode = NanaBox::UsesDynamicMacAddress(Configuration) ? "Dynamic" : "Static";
+        Row.MacModeExplicit = !Configuration.MacAddressMode.empty() || !Existing;
+        Row.MacAddressMode = winrt::Windows::UI::Xaml::Controls::Button();
+        Row.MacAddressMode.HorizontalAlignment(winrt::HorizontalAlignment::Stretch);
+        Row.MacAddressMode.Tag(winrt::box_value(winrt::to_hstring(Row.InitialMacAddressMode)));
+        ::AddSettingRow(Row.Container, Row.MacAddressMode, L"NetworkAdapterMacModeLabel", L"NetworkAdapterMacModeHelp", true);
+        Row.MacAddress = ::AddSettingTextBox(Row.Container, L"NetworkAdapterMacAddressLabel", L"NetworkMacAddressHelp",
+            winrt::to_hstring(Configuration.MacAddress), false);
+        Row.MacAddress.IsReadOnly(Row.InitialMacAddressMode == "Dynamic");
+        Row.MacAddress.PlaceholderText(::GetSettingsString(Row.InitialMacAddressMode == "Dynamic" ? L"NetworkMacDynamicPlaceholder" : L"NetworkMacStaticPlaceholder"));
+        winrt::Windows::UI::Xaml::Controls::MenuFlyout MacModes;
+        for (auto const& [Value, Label] : {std::pair{L"Dynamic", L"NetworkMacModeDynamic"}, {L"Static", L"NetworkMacModeStatic"}})
+        {
+            winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem Item;
+            Item.Text(::GetSettingsString(Label)); Item.Tag(winrt::box_value(winrt::hstring(Value)));
+            Item.IsChecked(Row.InitialMacAddressMode == winrt::to_string(Value));
+            winrt::AutomationProperties::SetAutomationId(Item, winrt::hstring(std::wstring(L"NetworkAdapterMacMode_") + Value));
+            if (Item.IsChecked()) ::SetChoiceButtonContent(Row.MacAddressMode, Item.Text(), L"NetworkAdapterMacModeLabel");
+            Item.Click([WeakButton = winrt::make_weak(Row.MacAddressMode), WeakInput = winrt::make_weak(Row.MacAddress),
+                WeakMenu = winrt::make_weak(MacModes), Mode = winrt::hstring(Value), Text = Item.Text()](auto const&, auto const&)
+            {
+                if (auto Button = WeakButton.get()) { Button.Tag(winrt::box_value(Mode)); ::SetChoiceButtonContent(Button, Text, L"NetworkAdapterMacModeLabel"); }
+                if (auto Input = WeakInput.get())
+                {
+                    Input.IsReadOnly(Mode == L"Dynamic");
+                    Input.PlaceholderText(::GetSettingsString(Mode == L"Dynamic" ? L"NetworkMacDynamicPlaceholder" : L"NetworkMacStaticPlaceholder"));
+                }
+                if (auto Menu = WeakMenu.get()) for (auto const& Entry : Menu.Items())
+                    if (auto Choice = Entry.try_as<winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem>())
+                        Choice.IsChecked(winrt::unbox_value<winrt::hstring>(Choice.Tag()) == Mode);
+            });
+            MacModes.Items().Append(Item);
+        }
+        Row.MacAddressMode.Flyout(MacModes);
         Heading(L"NetworkPortSecurityTitle");
         Row.AllowMacSpoofing = ::AddSettingCheckBox(Row.Container, L"NetworkPortMacSpoofLabel", L"NetworkPortMacSpoofHelp", Port.AllowMacSpoofing, false);
         Row.AllowDhcpServer = ::AddSettingCheckBox(Row.Container, L"NetworkPortDhcpServerLabel", L"NetworkPortDhcpServerHelp", Port.AllowDhcpServer, false);
@@ -4929,10 +4967,10 @@ namespace winrt::NanaBox::implementation
             winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem Item;
             Item.Text(::GetSettingsString(Label)); Item.Tag(winrt::box_value(winrt::hstring(Value)));
             Item.IsChecked(Port.PortMirroring == winrt::to_string(Value));
-            if (Item.IsChecked()) ::SetPortMirroringContent(Row.PortMirroring, Item.Text());
+            if (Item.IsChecked()) ::SetChoiceButtonContent(Row.PortMirroring, Item.Text(), L"NetworkPortMirroringLabel");
             Item.Click([WeakButton = winrt::make_weak(Row.PortMirroring), WeakMenu = winrt::make_weak(Modes), Mode = winrt::hstring(Value), Text = Item.Text()](auto const&, auto const&)
             {
-                if (auto Button = WeakButton.get()) { Button.Tag(winrt::box_value(Mode)); ::SetPortMirroringContent(Button, Text); }
+                if (auto Button = WeakButton.get()) { Button.Tag(winrt::box_value(Mode)); ::SetChoiceButtonContent(Button, Text, L"NetworkPortMirroringLabel"); }
                 if (auto Menu = WeakMenu.get()) for (auto const& Entry : Menu.Items())
                     if (auto Toggle = Entry.try_as<winrt::Windows::UI::Xaml::Controls::ToggleMenuFlyoutItem>())
                         Toggle.IsChecked(winrt::unbox_value<winrt::hstring>(Toggle.Tag()) == Mode);
@@ -4941,8 +4979,8 @@ namespace winrt::NanaBox::implementation
         }
         Row.PortMirroring.Flyout(Modes);
         ::AddSettingRow(Row.Container, Row.PortMirroring, L"NetworkPortMirroringLabel", L"NetworkPortMirroringHelp", true);
-        ::SetPortMirroringContent(Row.PortMirroring, ::GetSettingsString(Port.PortMirroring == "Source"
-            ? L"NetworkPortMirrorSource" : Port.PortMirroring == "Destination" ? L"NetworkPortMirrorDestination" : L"NetworkPortMirrorNone"));
+        ::SetChoiceButtonContent(Row.PortMirroring, ::GetSettingsString(Port.PortMirroring == "Source"
+            ? L"NetworkPortMirrorSource" : Port.PortMirroring == "Destination" ? L"NetworkPortMirrorDestination" : L"NetworkPortMirrorNone"), L"NetworkPortMirroringLabel");
         Row.AllowTeaming = ::AddSettingCheckBox(Row.Container, L"NetworkPortTeamingLabel", L"NetworkPortTeamingHelp", Port.AllowTeaming, false);
         Heading(L"NetworkPortOffloadTitle");
         Row.VmqEnabled = ::AddSettingCheckBox(Row.Container, L"NetworkPortVmqLabel", L"NetworkPortOffloadHelp", Port.VmqEnabled, false);

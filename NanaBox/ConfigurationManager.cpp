@@ -837,8 +837,9 @@ std::string NanaBox::MakeHcsConfiguration(
 
 void NanaBox::ComputeNetworkCreateEndpoint(
     std::string const& Owner,
-    NanaBox::NetworkAdapterConfiguration& Configuration)
+    NanaBox::NetworkAdapterConfiguration& Configuration, bool PreserveAssignedMac)
 {
+    auto RequestedMac = NanaBox::RequestedEndpointMacAddress(Configuration, PreserveAssignedMac);
     NanaBox::HcnNetwork NetworkHandle;
     winrt::guid SwitchId = NanaBox::NanaBoxSwitchId;
     if (!Configuration.NetworkId.empty())
@@ -1010,10 +1011,7 @@ void NanaBox::ComputeNetworkCreateEndpoint(
         Settings["Policies"] = nlohmann::json::array({{{"Type", "PortName"}, {"Settings", {{"Name", PortName}}}}});
     }
 
-    if (!Configuration.MacAddress.empty())
-    {
-        Settings["MacAddress"] = Configuration.MacAddress;
-    }
+    if (!RequestedMac.empty()) Settings["MacAddress"] = RequestedMac;
 
     if (!Configuration.FirewallCreatorId.empty())
     {
@@ -1560,7 +1558,7 @@ NanaBox::VirtualMachineConfiguration NanaBox::DeserializeConfiguration(
     NanaBox::VirtualMachineConfiguration Result =
         NanaBox::ToVirtualMachineConfiguration(RootJson);
 
-    if (Result.Version < 1 || Result.Version > 3)
+    if (Result.Version < 1 || Result.Version > 4)
     {
         throw std::exception("Invalid Version");
     }
@@ -1584,6 +1582,11 @@ NanaBox::VirtualMachineConfiguration NanaBox::DeserializeConfiguration(
     if (Result.MirroredHostAddressLoopback && !Result.MirroredLoopback)
         throw std::exception("Host address loopback requires GELNIC loopback");
 
+    for (auto const& Adapter : Result.NetworkAdapters)
+    {
+        NanaBox::ValidateNetworkMacConfiguration(Adapter);
+        if (!Adapter.MacAddressMode.empty()) Result.Version = (std::max)(Result.Version, 4u);
+    }
     for (auto const& Adapter : Result.NetworkAdapters) if (Adapter.PortSettings.Configured)
     {
         NanaBox::ValidateNetworkPortSettings(Adapter.PortSettings);
@@ -1605,6 +1608,11 @@ std::string NanaBox::SerializeConfiguration(
     nlohmann::json Result;
 
     auto Normalized = Configuration;
+    for (auto const& Adapter : Normalized.NetworkAdapters)
+    {
+        NanaBox::ValidateNetworkMacConfiguration(Adapter);
+        if (!Adapter.MacAddressMode.empty()) Normalized.Version = (std::max)(Normalized.Version, 4u);
+    }
     for (auto const& Adapter : Normalized.NetworkAdapters) if (Adapter.PortSettings.Configured)
     {
         NanaBox::ValidateNetworkPortSettings(Adapter.PortSettings);

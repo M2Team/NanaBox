@@ -90,6 +90,7 @@ namespace NanaBox
     {
         bool Connected = false;
         std::string MacAddress;
+        std::string MacAddressMode; // Empty preserves legacy behavior; Dynamic or Static is explicit.
         std::string EndpointId;
         std::string NetworkId;
         std::string FirewallCreatorId;

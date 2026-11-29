@@ -2102,7 +2102,7 @@ function Invoke-PortFeature([string]$Method,[string[]]$Features){
         $job=[wmi]$result.Job
         $job.Options.Timeout=[TimeSpan]::FromSeconds(8)
         do{$job.Get();if([int]$job.JobState -in 7,8,9,10){break};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $deadline)
-        if([int]$job.JobState -ne 7 -or [uint32]$job.ErrorCode -ne 0){throw ('Switch port feature job failed: '+$job.ErrorDescription)}
+        if([int]$job.JobState -ne 7 -or [uint32]$job.ErrorCode -ne 0){throw ('Switch port feature job failed ('+$Method+', state='+$job.JobState+', code='+$job.ErrorCode+'): '+$job.ErrorDescription)}
     }elseif([uint32]$result.ReturnValue -ne 0){throw ('Switch port feature operation failed: '+$result.ReturnValue)}
 }
 $mirror=if($a.Settings.PortMirroring -eq 'Source'){2}elseif($a.Settings.PortMirroring -eq 'Destination'){1}else{0}
@@ -2114,7 +2114,7 @@ $wanted=[ordered]@{
         MonitorMode=[byte]$mirror
         AllowTeaming=[bool]$a.Settings.AllowTeaming
     }
-    Msvm_EthernetSwitchPortVlanSettingData=@{OperationMode=[uint32]$(if($a.Settings.VlanId){1}else{0});AccessVlanId=[uint16]$a.Settings.VlanId}
+    Msvm_EthernetSwitchPortVlanSettingData=$(if($a.Settings.VlanId){@{OperationMode=[uint32]1;AccessVlanId=[uint16]$a.Settings.VlanId}}else{$null})
     Msvm_EthernetSwitchPortBandwidthSettingData=@{Reservation=[uint64]$a.Settings.MinimumBandwidth;Limit=[uint64]$a.Settings.MaximumBandwidth;Weight=[uint64]0}
     Msvm_EthernetSwitchPortOffloadSettingData=@{VMQOffloadWeight=[uint32]$(if($a.Settings.VmqEnabled){100}else{0});IPSecOffloadLimit=[uint32]$a.Settings.IpsecOffloadMaximumSecurityAssociation}
 }
@@ -2125,7 +2125,11 @@ foreach($class in $wanted.Keys){
     if($prior.Count -gt 1){throw ('Ambiguous existing switch port feature: '+$class)}
     $before=$null
     if($prior.Count){$feature=$prior[0];$before=$feature.GetText([System.Management.TextFormat]::CimDtd20)}
-    else{$featureClass=[System.Management.ManagementClass]::new($namespace+':'+$class);$featureClass.Options.Timeout=[TimeSpan]::FromSeconds(8);$feature=$featureClass.CreateInstance()}
+    if($null -eq $wanted[$class]){
+        if($prior.Count){$changes.Add([pscustomobject]@{Class=$class;Before=$before;After=$null;Reference=$feature.__PATH;Attempted=$false})}
+        continue
+    }
+    if(-not $prior.Count){$featureClass=[System.Management.ManagementClass]::new($namespace+':'+$class);$featureClass.Options.Timeout=[TimeSpan]::FromSeconds(8);$feature=$featureClass.CreateInstance()}
     foreach($key in $wanted[$class].Keys){
         if($null -eq $feature.Properties[$key]){throw ('This host does not expose switch port property '+$class+'.'+$key)}
         $feature[$key]=$wanted[$class][$key]
@@ -2135,12 +2139,19 @@ foreach($class in $wanted.Keys){
 try{
     foreach($change in $changes){
         $change.Attempted=$true
-        $method=if($null -eq $change.Before){'AddFeatureSettings'}else{'ModifyFeatureSettings'}
-        Invoke-PortFeature $method ([string[]]@($change.After))
+        $method=if($null -eq $change.After){'RemoveFeatureSettings'}elseif($null -eq $change.Before){'AddFeatureSettings'}else{'ModifyFeatureSettings'}
+        $argument=if($null -eq $change.After){$change.Reference}else{$change.After}
+        try{Invoke-PortFeature $method ([string[]]@($argument))}
+        catch{throw ($change.Class+': '+$_.Exception.Message)}
     }
     $readback=[ordered]@{}
     foreach($class in $wanted.Keys){
         $actual=@(Get-PortRelated $allocation $class)
+        if($null -eq $wanted[$class]){
+            if($actual.Count){throw ('Cannot verify untagged switch port: '+$class)}
+            $readback[$class]=$null
+            continue
+        }
         if($actual.Count -ne 1){throw ('Cannot verify switch port feature '+$class)}
         $values=[ordered]@{}
         foreach($key in $wanted[$class].Keys){
@@ -2156,13 +2167,18 @@ try{
     for($index=$changes.Count-1;$index -ge 0;$index--){
         $change=$changes[$index];if(-not $change.Attempted){continue}
         try{
-            if($null -ne $change.Before){Invoke-PortFeature 'ModifyFeatureSettings' ([string[]]@($change.Before))}
+            if($null -ne $change.Before){
+                $existing=@(Get-PortRelated $allocation $change.Class)
+                if($existing.Count -gt 1){throw 'Ambiguous rollback feature'}
+                $restore=if($existing.Count){'ModifyFeatureSettings'}else{'AddFeatureSettings'}
+                Invoke-PortFeature $restore ([string[]]@($change.Before))
+            }
             else{
                 $created=@(Get-PortRelated $allocation $change.Class)
                 if($created.Count -gt 1){throw 'Ambiguous rollback feature'}
                 if($created.Count){Invoke-PortFeature 'RemoveFeatureSettings' ([string[]]@($created[0].__PATH))}
             }
-        }catch{$rollback.Add($_.Exception.Message)}
+        }catch{$rollback.Add($change.Class+': '+$_.Exception.Message)}
     }
     if($rollback.Count){$original+='; rollback: '+($rollback -join '; ')}
     throw $original

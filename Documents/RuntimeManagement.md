@@ -1,4 +1,4 @@
-# Native runtime control
+﻿# Native runtime control
 
 NanaBox includes a native worker entry point that owns one VM independently of a connection window. Run it with an elevated token:
 
@@ -19,7 +19,7 @@ NanaBox.exe --runtime-control "C:\Virtual Machines\Example\Example.7b" Shutdown
 
 Supported operations are `Status`, `Pause`, `Resume`, `Shutdown`, `Restart`, `ForcePowerOff`, `ForceRestart`, `Save` and `Reload`. `Shutdown` and `Restart` request guest shutdown; they do not automatically force a guest that does not respond. Forced operations are separate explicit commands. `Save` uses the runtime's existing transactional save-and-stop implementation.
 
-`Reload` reads the worker's fixed configuration file and applies supported live device changes through the same runtime code used by the connection window. It persists the actual resulting configuration, including partial-operation failures. Presentation properties are stored for connection frontends; the worker does not create an RDP client. `Status` includes the current runtime ID and SCSI controller identities and display names.
+`Reload` reads the worker's fixed configuration file and applies supported live device changes through the same runtime code used by the connection window. It persists the actual resulting configuration, including partial-operation failures. Presentation properties are stored for connection frontends; the worker does not create an RDP client. `Status` includes the current runtime ID and SCSI controller identities and display names. It also returns a `NetworkAdapters` array with each adapter's index, endpoint ID, display name, network ID, last observed attachment state (`Connected`), assigned MAC address, effective MAC mode and `ExplicitMacAddressMode` flag. These are the runtime's observed device states, rather than a fresh physical-link probe. After a disconnect succeeds but saving the configuration fails, `Status` reports the detached state even though the unchanged configuration file may still request a connection. Use the adapter index from the same runtime inventory for `SetNetworkConnection`.
 
 An optional fourth argument after the executable writes the structured response to a UTF-8 file:
 

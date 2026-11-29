@@ -14,7 +14,8 @@ namespace NanaBox
     bool SameNetworkAdapter(Adapter const& A, Adapter const& B)
     {
         return SameNetworkPortSettings(A.PortSettings, B.PortSettings) && A.Connected == B.Connected &&
-            A.MacAddress == B.MacAddress && A.NetworkId == B.NetworkId &&
+            UsesDynamicMacAddress(A) == UsesDynamicMacAddress(B) &&
+            (UsesDynamicMacAddress(A) || A.MacAddress == B.MacAddress) && A.NetworkId == B.NetworkId &&
             A.FirewallCreatorId == B.FirewallCreatorId &&
             A.SuggestedSwitchId == B.SuggestedSwitchId &&
             A.SuggestedSwitchName == B.SuggestedSwitchName &&
@@ -64,6 +65,8 @@ namespace NanaBox
             {
                 // Display metadata can change without detaching the NIC or
                 // replacing its endpoint, MAC address or connection state.
+                // A dynamic address is observed runtime state, not an editable request.
+                if (UsesDynamicMacAddress(Item)) Item.MacAddress = It->second.MacAddress;
                 Result.push_back(Item);
                 continue;
             }

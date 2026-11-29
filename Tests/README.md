@@ -59,3 +59,7 @@ The Linux installer regression tests use disposable binaries and mocked service 
 See [Host networking and modern dialog validation](HostNetworking.md) for switch hierarchy, multiple host adapters, SET uplinks, recovery protection, and ContentDialog checks.
 
 See [SCSI topology validation](StorageTopology.md) for controller and fixed device address coverage and interactive regression checks.
+
+### Configuration schema regression
+
+Install `jsonschema>=4.17,<5`, then run `python Tests/ConfigurationSchemaTests.py`. This portable test validates accepted configurations and rejection cases at their real VM property paths, including MAC modes, port policies, device types, GPU selection and required share paths. It guards against a syntactically valid schema silently treating VM fields as unknown schema keywords. The independent configuration-schema job runs these cases without Hyper-V, a guest or network changes.

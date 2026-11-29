@@ -293,7 +293,9 @@ nlohmann::json NanaBox::FromNetworkAdapterConfiguration(
 {
     nlohmann::json Result;
 
+    NanaBox::ValidateNetworkMacConfiguration(Value);
     Result["Connected"] = Value.Connected;
+    if (!Value.MacAddressMode.empty()) Result["MacAddressMode"] = Value.MacAddressMode;
     if (Value.PortSettings.Configured) Result["PortSettings"] = NanaBox::FromNetworkPortSettings(Value.PortSettings);
     if (!Value.Name.empty()) Result["Name"] = Value.Name;
 
@@ -349,6 +351,14 @@ NanaBox::NetworkAdapterConfiguration NanaBox::ToNetworkAdapterConfiguration(
     Result.MacAddress = Mile::Json::ToString(
         Mile::Json::GetSubKey(Value, "MacAddress"),
         Result.MacAddress);
+
+    if (Value.contains("MacAddressMode"))
+    {
+        if (!Value.at("MacAddressMode").is_string()) throw std::invalid_argument("MAC address mode must be a string");
+        Result.MacAddressMode = Value.at("MacAddressMode").get<std::string>();
+        if (Result.MacAddressMode.empty()) throw std::invalid_argument("An explicit MAC address mode must not be empty");
+    }
+    NanaBox::ValidateNetworkMacConfiguration(Result);
 
     Result.EndpointId = Mile::Json::ToString(
         Mile::Json::GetSubKey(Value, "EndpointId"),

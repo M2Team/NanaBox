@@ -156,6 +156,9 @@ namespace winrt::NanaBox::implementation
             winrt::TextBox VlanId = nullptr, MinimumBandwidth = nullptr, MaximumBandwidth = nullptr, IpsecSaLimit = nullptr;
             winrt::Windows::UI::Xaml::Controls::Button PortMirroring = nullptr;
             winrt::TextBox MacAddress = nullptr;
+            winrt::Windows::UI::Xaml::Controls::Button MacAddressMode = nullptr;
+            std::string InitialMacAddressMode, InitialMacAddress;
+            bool MacModeExplicit = false;
             winrt::TextBox NetworkId = nullptr;
             winrt::ComboBox NetworkPicker = nullptr;
             winrt::TextBox FirewallCreatorId = nullptr;

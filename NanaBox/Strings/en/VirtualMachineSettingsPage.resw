@@ -1119,4 +1119,13 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="CompatibilityPolicy_ForceCurrentHclHelp" xml:space="preserve"><value>Force the current HCL compatibility mode. Cannot be combined with the legacy HCL mode. (ForceCurrentHcl)</value></data>
   <data name="CompatibilityPolicy_UseExtendedMaxVpPerSocketLimitLabel" xml:space="preserve"><value>Use extended virtual processors per socket limit</value></data>
   <data name="CompatibilityPolicy_UseExtendedMaxVpPerSocketLimitHelp" xml:space="preserve"><value>Enable the extended per-socket virtual processor limit on a compatible host. (UseExtendedMaxVpPerSocketLimit)</value></data>
+  <data name="NetworkMacAddressTitle" xml:space="preserve"><value>MAC address</value></data>
+  <data name="NetworkAdapterMacModeLabel" xml:space="preserve"><value>Address assignment</value></data>
+  <data name="NetworkAdapterMacModeHelp" xml:space="preserve"><value>Dynamic asks the switch to allocate an address when a new endpoint is created. Static requests the address you enter. The observed dynamic address is read-only.</value></data>
+  <data name="NetworkMacModeDynamic" xml:space="preserve"><value>Dynamic (allocated by the switch)</value></data>
+  <data name="NetworkMacModeStatic" xml:space="preserve"><value>Static (fixed address)</value></data>
+  <data name="NetworkMacAddressHelp" xml:space="preserve"><value>Static addresses must be nonzero unicast addresses. Enter six hexadecimal octets separated by hyphens or colons, or twelve hexadecimal digits. In dynamic mode this is the last observed address; it may change when an endpoint is recreated.</value></data>
+  <data name="NetworkMacDynamicPlaceholder" xml:space="preserve"><value>Assigned when the adapter is connected</value></data>
+  <data name="NetworkMacStaticPlaceholder" xml:space="preserve"><value>Example: 02-00-00-00-00-01</value></data>
+  <data name="NetworkMacInvalid" xml:space="preserve"><value>Enter a nonzero unicast MAC address containing six hexadecimal octets.</value></data>
 </root>

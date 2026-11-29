@@ -1,4 +1,4 @@
-# Host networking and modern dialog validation
+﻿# Host networking and modern dialog validation
 
 Host network management opens from the welcome page without a VM configuration. Its host-only view must hide VM configuration save, reload, and validation actions.
 
@@ -8,7 +8,15 @@ Switch nodes contain their management OS adapters and an action to add another a
 
 Host adapter rename updates the Hyper-V name and Windows interface alias. Failure to rename the interface restores the original Hyper-V name; failed recovery is reported.
 
-Guest connection-toolbar network actions retain the configured ID, MAC, display name, and network. HCS hot removal/addition supports older hosts, retaining an endpoint while disconnected. The display name does not rename an interface inside the guest.
+Guest connection-toolbar network actions retain the configured adapter ID, display name, and network. Static MAC requests are retained; explicit dynamic MAC addresses can be reallocated when an endpoint is recreated. Do not assume that HCS preserves an endpoint after hot removal. The display name does not rename an interface inside the guest.
+
+### HCS capability and policy boundaries
+
+Query `HcsGetServiceProperties` with `PropertyTypes: ["Basic"]` using an authorized process and record `SupportedSchemaVersions`. An entry `2.X` advertises minor versions zero through X. The `ConnectionState` adapter field starts with schema 2.4; it cannot be assumed available on a host advertising only 2.3. See the [HCS schema reference](https://learn.microsoft.com/en-us/virtualization/api/hcs/schemareference#networkadapter).
+
+An isolated Windows 10 host advertising HCS 2.3 verified startup application/readback of Security, VLAN, Bandwidth and Offload feature settings, and running disconnect with explicit policies. A failed configuration save left the port detached and the VM running. Policy-enabled reconnect remains unresolved: the current paused attach path returned `0xC0370105`. Class metadata listing `Msvm_EthernetSwitchPort.RequestStateChange` did not imply operation support; the isolated port returned `1` (not supported) for a disable request. These results do not establish the behavior of other hosts.
+
+Endpoint ACL configuration/readback alone does not prove that traffic, including non-IP Ethernet frames, is blocked. Require a successful packet baseline and measured filtering before using an ACL as a temporary safety barrier. Feature readback also does not prove physical offload use or achieved bandwidth. Mark those integration checks as unproven until measured, rather than as missing OS capabilities.
 
 ## Physical uplinks
 

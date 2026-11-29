@@ -1119,4 +1119,13 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="CompatibilityPolicy_ForceCurrentHclHelp" xml:space="preserve"><value>强制使用当前 HCL 兼容模式，不能与旧版 HCL 模式同时启用。（ForceCurrentHcl）</value></data>
   <data name="CompatibilityPolicy_UseExtendedMaxVpPerSocketLimitLabel" xml:space="preserve"><value>使用扩展的每插槽虚拟处理器上限</value></data>
   <data name="CompatibilityPolicy_UseExtendedMaxVpPerSocketLimitHelp" xml:space="preserve"><value>在兼容宿主机上启用扩展的每插槽虚拟处理器数量上限。（UseExtendedMaxVpPerSocketLimit）</value></data>
+  <data name="NetworkMacAddressTitle" xml:space="preserve"><value>MAC 地址</value></data>
+  <data name="NetworkAdapterMacModeLabel" xml:space="preserve"><value>地址分配</value></data>
+  <data name="NetworkAdapterMacModeHelp" xml:space="preserve"><value>动态模式在创建新端点时由交换机分配地址；静态模式使用指定地址。动态模式下显示的已分配地址只读。</value></data>
+  <data name="NetworkMacModeDynamic" xml:space="preserve"><value>动态（由交换机分配）</value></data>
+  <data name="NetworkMacModeStatic" xml:space="preserve"><value>静态（固定地址）</value></data>
+  <data name="NetworkMacAddressHelp" xml:space="preserve"><value>静态地址必须为非零单播地址，可输入六组以短横线或冒号分隔的十六进制数，或连续十二位十六进制数。动态模式显示最近分配的地址；重新创建端点时可能改变。</value></data>
+  <data name="NetworkMacDynamicPlaceholder" xml:space="preserve"><value>连接网卡后分配</value></data>
+  <data name="NetworkMacStaticPlaceholder" xml:space="preserve"><value>例如：02-00-00-00-00-01</value></data>
+  <data name="NetworkMacInvalid" xml:space="preserve"><value>请输入包含六组十六进制数的非零单播 MAC 地址。</value></data>
 </root>

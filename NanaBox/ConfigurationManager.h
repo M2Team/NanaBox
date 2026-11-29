@@ -55,7 +55,7 @@ namespace NanaBox
 
     void ComputeNetworkCreateEndpoint(
         std::string const& Owner,
-        NetworkAdapterConfiguration& Configuration);
+        NetworkAdapterConfiguration& Configuration, bool PreserveAssignedMac = false);
 
     void ComputeNetworkDeleteEndpoint(
         std::string const& Owner,
