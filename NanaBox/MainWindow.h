@@ -13,6 +13,7 @@
 #include "HostCompute.h"
 #include "ConfigurationManager.h"
 #include "MirroredNetworking.h"
+#include "VirtualMachineRuntime.h"
 
 #include "MainWindowControl.h"
 #include "VirtualMachineCapture.h"
@@ -49,6 +50,7 @@ namespace NanaBox
 
     class MainWindow
         : public ATL::CWindowImpl<MainWindow>
+        , protected VirtualMachineRuntime
     {
     public:
 
@@ -131,22 +133,6 @@ namespace NanaBox
         const int m_MainWindowControlHeight = 48;
         int m_RecommendedMainWindowControlHeight = m_MainWindowControlHeight;
         winrt::NanaBox::MainWindowControl m_MainWindowControl;
-        std::wstring m_ConfigurationFilePath;
-        NanaBox::VirtualMachineConfiguration m_Configuration;
-        winrt::com_ptr<NanaBox::ComputeSystem> m_VirtualMachine;
-        std::unique_ptr<NanaBox::MirroredNetworking> m_MirroredNetworking;
-        std::unique_ptr<NanaBox::Plan9MountManager> m_Plan9MountManager;
-        nlohmann::json m_Plan9Builtins = nlohmann::json::array();
-        nlohmann::json m_VirtualSmbManifest = nlohmann::json::array();
-        std::string m_VirtualMachineGuid;
-        bool m_VirtualMachineRunning = false;
-        bool m_VirtualMachinePaused = false;
-        bool m_PowerTransitionPending = false;
-        bool m_OwnsVmResources = false;
-        UINT_PTR m_VirtualMachineGeneration = 0;
-        winrt::handle m_VmMutex;
-        std::string m_LockedVmName;
-        std::string m_PersistedConfigurationContent;
         bool m_VirtualMachineRestarting = false;
         RdpClientMode m_RdpClientMode = RdpClientMode::BasicSession;
         bool m_RedirectKeyboardNavigation = true;
@@ -182,7 +168,6 @@ namespace NanaBox
         void SaveAndCloseVirtualMachine();
 
         void InitializeVirtualMachine();
-        void PublishPlan9Inventory();
 
         void TryReloadVirtualMachine();
 

@@ -50,6 +50,7 @@
       <SubType>Code</SubType>
     </ClCompile>
     <ClCompile Include="ConfigurationManager.cpp" />
+    <ClCompile Include="VirtualMachineRuntime.cpp" />
     <ClCompile Include="HostCompute.cpp" />
     <ClCompile Include="MirroredNetworking.cpp" />
     <ClCompile Include="MainWindow.cpp" />
@@ -165,6 +166,7 @@
       <SubType>Code</SubType>
     </ClInclude>
     <ClInclude Include="ConfigurationManager.h" />
+    <ClInclude Include="VirtualMachineRuntime.h" />
     <ClInclude Include="KeyboardText.h" />
     <ClInclude Include="KeyboardTextEncoding.h" />
     <ClInclude Include="NanaBox.Configuration.Parser.h" />

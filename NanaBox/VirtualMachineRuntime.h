@@ -1,0 +1,57 @@
+﻿#pragma once
+
+#include "ConfigurationManager.h"
+#include "MirroredNetworking.h"
+#include <functional>
+#include <memory>
+#include <utility>
+
+namespace NanaBox
+{
+    // The runtime owns HCS handles and only its own endpoints. A frontend
+    // marshals exit notifications to its owner thread before cleaning up.
+    class VirtualMachineRuntime
+    {
+    public:
+        using ExitCallback = std::function<void(UINT_PTR)>;
+
+        explicit VirtualMachineRuntime(std::wstring const& ConfigurationFilePath)
+            : m_ConfigurationFilePath(ConfigurationFilePath) {}
+
+        VirtualMachineRuntime(VirtualMachineRuntime const&) = delete;
+        VirtualMachineRuntime& operator=(VirtualMachineRuntime const&) = delete;
+
+        void Start(ExitCallback Exited);
+        void SetPaused(bool Paused);
+        void SaveAndStop();
+        void RequestShutdown();
+        void ForcePowerOff();
+        bool AcceptExit(UINT_PTR Generation);
+
+        bool IsRunning() const noexcept { return m_VirtualMachineRunning; }
+        bool IsPaused() const noexcept { return m_VirtualMachinePaused; }
+        bool IsPowerTransitionPending() const noexcept { return m_PowerTransitionPending; }
+        VirtualMachineConfiguration const& Configuration() const noexcept { return m_Configuration; }
+
+    protected:
+        void PublishPlan9Inventory();
+        void ReleaseExitedResources();
+
+        std::wstring m_ConfigurationFilePath;
+        NanaBox::VirtualMachineConfiguration m_Configuration;
+        winrt::com_ptr<NanaBox::ComputeSystem> m_VirtualMachine;
+        std::unique_ptr<NanaBox::MirroredNetworking> m_MirroredNetworking;
+        std::unique_ptr<NanaBox::Plan9MountManager> m_Plan9MountManager;
+        nlohmann::json m_Plan9Builtins = nlohmann::json::array();
+        nlohmann::json m_VirtualSmbManifest = nlohmann::json::array();
+        std::string m_VirtualMachineGuid;
+        bool m_VirtualMachineRunning = false;
+        bool m_VirtualMachinePaused = false;
+        bool m_PowerTransitionPending = false;
+        bool m_OwnsVmResources = false;
+        UINT_PTR m_VirtualMachineGeneration = 0;
+        winrt::handle m_VmMutex;
+        std::string m_LockedVmName;
+        std::string m_PersistedConfigurationContent;
+    };
+}

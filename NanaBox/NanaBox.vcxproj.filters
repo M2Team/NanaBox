@@ -18,6 +18,9 @@
       <Filter>Configuration</Filter>
     </ClCompile>
     <ClCompile Include="MainWindow.cpp" />
+    <ClCompile Include="VirtualMachineRuntime.cpp">
+      <Filter>HostCompute</Filter>
+    </ClCompile>
     <ClCompile Include="RdpBase.cpp">
       <Filter>RdpClient</Filter>
     </ClCompile>
@@ -39,6 +42,9 @@
       <Filter>RdpClient</Filter>
     </ClInclude>
     <ClInclude Include="MirroredNetworking.h">
+      <Filter>HostCompute</Filter>
+    </ClInclude>
+    <ClInclude Include="VirtualMachineRuntime.h">
       <Filter>HostCompute</Filter>
     </ClInclude>
     <ClInclude Include="HostCompute.h">
