@@ -80,3 +80,7 @@ Connection windows have not yet been migrated to this ownership model. Do not st
 The native self-test exercises request validation, unexpected arguments, pipe identity, actual local IPC, server rejection of unknown commands and excessive nesting, and successful requests after invalid input. These tests use an in-process mock dispatcher and do not create a VM.
 
 Hardware integration additionally needs a disposable HCS VM. Verify running, pause/resume, metadata reload, restart, power-off and process exit; confirm an unelevated client cannot access its pipe. A firmware-only VM can test ownership and HCS control, but guest shutdown and saved-state restoration require a booted guest. Verify those separately before relying on lifecycle automation.
+
+### Runtime instance identity
+
+Worker status includes `Generation` and `ProcessCreationTime` in addition to `RuntimeId` and `ProcessId`. `Generation` changes when the worker releases or creates its HCS instance; `ProcessCreationTime` is the Windows process creation FILETIME encoded as an unsigned integer. Consumers must compare the complete identity when binding a filesystem session or another long-lived guest connection. A VM name, runtime GUID or recycled PID alone does not prove that the same instance is still running. Validate the named-pipe server PID and its process creation time against the OS as well; do not trust identity fields received from an unauthenticated substitute pipe. These fields do not authorize access on their own.

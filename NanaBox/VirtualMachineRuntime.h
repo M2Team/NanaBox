@@ -36,6 +36,7 @@ namespace NanaBox
         bool IsPowerTransitionPending() const noexcept { return m_PowerTransitionPending; }
         VirtualMachineConfiguration const& Configuration() const noexcept { return m_Configuration; }
         std::string const& RuntimeId() const noexcept { return m_VirtualMachineGuid; }
+        UINT_PTR Generation() const noexcept { return m_VirtualMachineGeneration; }
 
     protected:
         void ApplyDeviceConfiguration(VirtualMachineConfiguration& Configuration, std::wstring& Errors);

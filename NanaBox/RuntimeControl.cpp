@@ -363,8 +363,12 @@ int NanaBox::RunRuntimeWorker(std::wstring const& ConfigurationPath, std::wstrin
                     {"MacAddress", Adapter.MacAddress},
                     {"MacAddressMode", NanaBox::UsesDynamicMacAddress(Adapter) ? "Dynamic" : "Static"},
                     {"ExplicitMacAddressMode", !Adapter.MacAddressMode.empty()}});
+            FILETIME Created{}, Exited{}, Kernel{}, User{};
+            winrt::check_bool(::GetProcessTimes(::GetCurrentProcess(), &Created, &Exited, &Kernel, &User));
+            auto CreationTime = (static_cast<std::uint64_t>(Created.dwHighDateTime) << 32) | Created.dwLowDateTime;
             return Json{{"State", Runtime.IsPowerTransitionPending() ? "Stopping" : Runtime.IsPaused() ? "Paused" : "Running"},
                 {"Name", Runtime.Configuration().Name}, {"RuntimeId", Runtime.RuntimeId()}, {"ProcessId", ::GetCurrentProcessId()},
+                {"ProcessCreationTime", CreationTime}, {"Generation", Runtime.Generation()},
                 {"ScsiControllers", Controllers}, {"NetworkAdapters", Adapters}, {"RestartPending", Restarting}};
         };
         unsigned Retries = 0;

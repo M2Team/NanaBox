@@ -61,6 +61,28 @@ public static class NanaBoxRuntimeWireProbe {
 '@
 }
 
+if (-not ('NanaBoxRuntimeProcessProbe' -as [type])) {
+    Add-Type @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class NanaBoxRuntimeProcessProbe {
+    [DllImport("kernel32.dll", SetLastError=true)]
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inheritHandle, int processId);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    private static extern bool GetProcessTimes(SafeProcessHandle process, out System.Runtime.InteropServices.ComTypes.FILETIME creation, out System.Runtime.InteropServices.ComTypes.FILETIME exit, out System.Runtime.InteropServices.ComTypes.FILETIME kernel, out System.Runtime.InteropServices.ComTypes.FILETIME user);
+    public static ulong CreationTime(int processId) {
+        using (var process = OpenProcess(0x1000, false, processId)) {
+            if (process == null || process.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (!GetProcessTimes(process, out var creation, out _, out _, out _)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            return ((ulong)(uint)creation.dwHighDateTime << 32) | (uint)creation.dwLowDateTime;
+        }
+    }
+}
+'@
+}
+
 function Start-TestChild([string[]]$Arguments, [string]$LogName) {
     $start = [Diagnostics.ProcessStartInfo]::new($Executable)
     $start.UseShellExecute = $false
@@ -100,6 +122,31 @@ function Assert-Running([string]$Label) {
         throw "Zero-NIC runtime status did not report an empty NetworkAdapters array: $Label"
     }
     $checks.Add($Label)
+    return $state
+}
+function Get-ProcessIdentity($State, [string]$Label) {
+    if ($null -eq $State.ProcessId -or $null -eq $State.ProcessCreationTime -or $null -eq $State.Generation) {
+        throw "Runtime process metadata is incomplete: $Label"
+    }
+    $processId = [int]$State.ProcessId
+    $creationTime = [uint64]$State.ProcessCreationTime
+    $generation = [uint64]$State.Generation
+    if ($processId -ne $worker.Process.Id) {
+        throw "Runtime worker PID changed unexpectedly: $Label (reported $processId, owned $($worker.Process.Id))"
+    }
+    $actualCreationTime = [NanaBoxRuntimeProcessProbe]::CreationTime($processId)
+    if ($creationTime -ne $actualCreationTime) {
+        throw "Runtime creation FILETIME mismatch: $Label (reported $creationTime, GetProcessTimes $actualCreationTime)"
+    }
+    return @{ProcessId=$processId;CreationTime=$creationTime;Generation=$generation}
+}
+function Assert-SameRuntimeIdentity($State, $Expected, [string]$Label) {
+    $actual = Get-ProcessIdentity $State $Label
+    if ($actual.ProcessId -ne $Expected.ProcessId -or $actual.CreationTime -ne $Expected.CreationTime -or
+        $actual.Generation -ne $Expected.Generation) {
+        throw "Runtime identity changed across non-restart operation: $Label (expected pid/time/generation $($Expected.ProcessId)/$($Expected.CreationTime)/$($Expected.Generation), observed $($actual.ProcessId)/$($actual.CreationTime)/$($actual.Generation))"
+    }
+    $checks.Add($Label + 'IdentityStable')
 }
 
 try {
@@ -113,7 +160,9 @@ try {
     $worker = Start-TestChild @('--runtime-worker', $config) 'worker'
     @{ProcessId=$worker.Process.Id;SessionId=$worker.Process.SessionId;ConfigurationPath=$config;Executable=$Executable} |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'worker-process.json')
-    Assert-Running 'InitialRunning'
+    $initialState = Assert-Running 'InitialRunning'
+    $initialIdentity = Get-ProcessIdentity $initialState 'InitialRunning'
+    $checks.Add('InitialProcessCreationTimeVerified')
     [NanaBoxRuntimeWireProbe]::DisconnectEarly($config)
     Assert-Running 'AfterEarlyDisconnect'
     $nested = '{}'
@@ -129,9 +178,13 @@ try {
         $reply | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root ($case.Name + '.json'))
         Assert-Running ('After' + $case.Name)
     }
-    if ((Invoke-Control Pause).State -ne 'Paused') { throw 'Pause failed.' }
+    $paused = Invoke-Control Pause
+    if ($paused.State -ne 'Paused') { throw 'Pause failed.' }
+    Assert-SameRuntimeIdentity $paused $initialIdentity 'Paused'
     $checks.Add('Paused')
-    if ((Invoke-Control Resume).State -ne 'Running') { throw 'Resume failed.' }
+    $resumed = Invoke-Control Resume
+    if ($resumed.State -ne 'Running') { throw 'Resume failed.' }
+    Assert-SameRuntimeIdentity $resumed $initialIdentity 'Resumed'
     $checks.Add('Resumed')
     $updated = [IO.File]::ReadAllText($config) | ConvertFrom-Json
     $updated.NanaBox.ScsiControllers[0].Name = 'Updated controller'
@@ -139,6 +192,7 @@ try {
     $reloaded = Invoke-Control Reload
     if ($reloaded.State -ne 'Running' -or $reloaded.ScsiControllers[0].Name -ne 'Updated controller' -or
         [string]::IsNullOrWhiteSpace($reloaded.RuntimeId)) { throw 'Runtime configuration reload failed.' }
+    Assert-SameRuntimeIdentity $reloaded $initialIdentity 'Reloaded'
     $checks.Add('ReloadedMetadata')
     if (-not (Invoke-Control ForceRestart).RestartPending) { throw 'Restart was not requested.' }
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
@@ -148,6 +202,13 @@ try {
         if ($null -ne $state -and $state.State -eq 'Running' -and -not $state.RestartPending) { break }
     } while ([DateTime]::UtcNow -lt $deadline)
     if ($null -eq $state -or $state.State -ne 'Running' -or $state.RestartPending) { throw 'Restart did not complete.' }
+    $restartedIdentity = Get-ProcessIdentity $state 'ForceRestart'
+    if ($restartedIdentity.ProcessId -ne $initialIdentity.ProcessId -or
+        $restartedIdentity.CreationTime -ne $initialIdentity.CreationTime -or
+        $restartedIdentity.Generation -le $initialIdentity.Generation) {
+        throw "ForceRestart identity is invalid: before pid/time/generation $($initialIdentity.ProcessId)/$($initialIdentity.CreationTime)/$($initialIdentity.Generation), after $($restartedIdentity.ProcessId)/$($restartedIdentity.CreationTime)/$($restartedIdentity.Generation)"
+    }
+    $checks.Add('ForceRestartGenerationIncrementedSameWorker')
     $checks.Add('Restarted')
     $null = Invoke-Control ForcePowerOff
     if (-not $worker.Process.WaitForExit(30000)) { throw 'Runtime worker did not exit.' }
