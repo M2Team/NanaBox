@@ -11,8 +11,10 @@
 #include <Shlwapi.h>
 #include <algorithm>
 
-void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
+void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<void(char const*)> Progress)
 {
+    auto Report = [&](char const* Stage) noexcept { if (Progress) try { Progress(Stage); } catch (...) {} };
+    Report("Reading configuration");
     std::string ConfigurationFileContent = ::ReadAllTextFromUtf8TextFile(
         this->m_ConfigurationFilePath);
 
@@ -21,6 +23,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
 
     winrt::hstring HcsVmId = winrt::to_hstring(this->m_Configuration.Name);
     if (this->m_Configuration.Name.empty()) throw winrt::hresult_invalid_argument(L"Virtual machine name is required.");
+    Report("Acquiring VM ownership");
     if (!this->m_VmMutex)
     {
         auto MutexName = NanaBox::RuntimeVmMutexName(this->m_Configuration.Name);
@@ -100,10 +103,12 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
         }
     }
 
+    Report("Validating network endpoints");
     // Validate every existing endpoint before modifying any host resource.
     for (auto const& Adapter : this->m_Configuration.NetworkAdapters)
         (void)NanaBox::HcnOpenOwnedEndpoint(winrt::guid(Adapter.EndpointId), this->m_Configuration.Name);
 
+    Report("Preparing network endpoints");
     std::vector<NanaBox::NetworkAdapterConfiguration> CreatedEndpoints;
     bool Initialized = false;
     auto Rollback = Mile::ScopeExitTaskHandler([&]()
@@ -136,6 +141,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
         }
     }
 
+    Report("Building compute configuration");
     auto HcsConfiguration = NanaBox::MakeHcsConfiguration(this->m_Configuration);
     auto HcsDocument = nlohmann::json::parse(HcsConfiguration);
     auto const& Devices = HcsDocument.at("VirtualMachine").at("Devices");
@@ -151,6 +157,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
     }
     for (auto const& Share : this->m_Configuration.VirtualSmbShares)
         NanaBox::ValidateVirtualSmbHostDirectory(Share);
+    Report("Creating compute system");
     this->m_VirtualMachine = winrt::make_self<NanaBox::ComputeSystem>(
         HcsVmId, winrt::to_hstring(HcsConfiguration));
 
@@ -160,13 +167,16 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
         if (Exited) Exited(Generation);
     });
 
+    Report("Applying network port policies");
     // Configure switch ports before guest CPUs can send any network traffic.
     for (auto const& Adapter : this->m_Configuration.NetworkAdapters)
         if (Adapter.Connected) NanaBox::ComputeNetworkApplyPortSettings(this->m_Configuration.Name, Adapter);
 
+    Report("Starting compute system");
     this->m_VirtualMachine->Start();
     this->m_UnverifiedNetworkAdapters.clear();
 
+    Report("Configuring GPU");
     NanaBox::ComputeSystemUpdateGpu(
         this->m_VirtualMachine,
         this->m_Configuration.Gpu);
@@ -176,6 +186,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
     nlohmann::json Properties = nlohmann::json::parse(
         winrt::to_string(this->m_VirtualMachine->GetProperties()));
     this->m_VirtualMachineGuid = Properties["RuntimeId"];
+    Report("Preparing guest services");
     this->m_Plan9Builtins = nlohmann::json::array();
     for (auto const& Entry : NanaBox::MakePlan9GuestManifest(this->m_Configuration, HcsDocument))
     {
@@ -217,6 +228,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited)
     this->m_OwnsVmResources = true;
     this->m_VirtualMachinePaused = false;
     this->m_PowerTransitionPending = false;
+    Report("Ready");
     Initialized = true;
     if (!RestoredPath.empty()) ::MileDeleteFileIgnoreReadonlyAttribute(RestoredPath.c_str());
 }

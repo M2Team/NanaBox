@@ -22,7 +22,7 @@ namespace NanaBox
         VirtualMachineRuntime(VirtualMachineRuntime const&) = delete;
         VirtualMachineRuntime& operator=(VirtualMachineRuntime const&) = delete;
 
-        void Start(ExitCallback Exited);
+        void Start(ExitCallback Exited, std::function<void(char const*)> Progress = {});
         void SetPaused(bool Paused);
         void SaveAndStop();
         void ReloadConfiguration();

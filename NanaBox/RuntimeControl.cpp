@@ -320,7 +320,8 @@ int NanaBox::RunRuntimeWorker(std::wstring const& ConfigurationPath, std::wstrin
         auto Start = [&]()
         {
             Runtime.Start([Notification](UINT_PTR Generation)
-            { Notification->Generation.store(Generation); ::SetEvent(Notification->Event.get()); });
+            { Notification->Generation.store(Generation); ::SetEvent(Notification->Event.get()); },
+            [](char const* Stage) { std::fprintf(stderr, "Runtime startup: %s\n", Stage); std::fflush(stderr); });
             if (Ready) winrt::check_bool(::SetEvent(Ready.get()));
         };
         bool Restarting = false;

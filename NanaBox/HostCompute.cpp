@@ -1934,7 +1934,7 @@ try {
 
 namespace
 {
-    std::string RunHostScript(std::wstring const& Script, DWORD Timeout)
+    std::string RunHostScript(std::wstring const& Script, DWORD Timeout, bool BoundLifetime = false)
     {
         auto Encoded = EncodeHostCommand(Script.data(), Script.size() * sizeof(wchar_t));
         constexpr wchar_t Bootstrap[] =
@@ -1979,17 +1979,33 @@ namespace
         LARGE_INTEGER Beginning{};
         winrt::check_bool(::SetFilePointerEx(Input.get(), Beginning, nullptr, FILE_BEGIN));
 
+        // Port-policy helpers cannot outlive their owner. Host switch actions
+        // deliberately keep their independent recovery watchdogs outside this job.
+        winrt::handle Job;
+        if (BoundLifetime)
+        {
+            Job.attach(::CreateJobObjectW(nullptr, nullptr));
+            winrt::check_pointer(Job.get());
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
+            Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            winrt::check_bool(::SetInformationJobObject(Job.get(), JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)));
+        }
+        DWORD AttributeCount = BoundLifetime ? 2 : 1;
         SIZE_T AttributeSize = 0;
-        ::InitializeProcThreadAttributeList(nullptr, 1, 0, &AttributeSize);
+        ::InitializeProcThreadAttributeList(nullptr, AttributeCount, 0, &AttributeSize);
         if (!AttributeSize) winrt::throw_last_error();
         auto Attributes = std::make_unique<BYTE[]>(AttributeSize);
         auto AttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(Attributes.get());
-        winrt::check_bool(::InitializeProcThreadAttributeList(AttributeList, 1, 0, &AttributeSize));
+        winrt::check_bool(::InitializeProcThreadAttributeList(AttributeList, AttributeCount, 0, &AttributeSize));
         std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>, decltype(&::DeleteProcThreadAttributeList)>
             DeleteAttributes(AttributeList, &::DeleteProcThreadAttributeList);
         HANDLE Inherited[] = {Input.get(), Output.get(), ErrorOutput.get()};
         winrt::check_bool(::UpdateProcThreadAttribute(AttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             Inherited, sizeof(Inherited), nullptr, nullptr));
+        HANDLE Jobs[]{Job.get()};
+        if (BoundLifetime)
+            winrt::check_bool(::UpdateProcThreadAttribute(AttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                Jobs, sizeof(Jobs), nullptr, nullptr));
 
         STARTUPINFOEXW Startup{};
         Startup.StartupInfo.cb = sizeof(Startup);
@@ -2054,22 +2070,37 @@ void NanaBox::ConfigureOwnedEndpointPort(winrt::guid const& EndpointId, std::str
     Script += LR"NBPORT(
 $ErrorActionPreference='Stop'
 $namespace='root\virtualization\v2'
-$service=@(Get-WmiObject -Namespace $namespace -Class Msvm_VirtualEthernetSwitchManagementService)
+$queryOptions=[System.Management.EnumerationOptions]::new()
+$queryOptions.Timeout=[TimeSpan]::FromSeconds(8)
+$queryOptions.ReturnImmediately=$false
+function Get-PortWmi([string]$Class,[string]$Filter=''){
+    $query='SELECT * FROM '+$Class
+    if($Filter){$query+=' WHERE '+$Filter}
+    $searcher=[System.Management.ManagementObjectSearcher]::new($namespace,$query,$queryOptions)
+    try{return @($searcher.Get())}finally{$searcher.Dispose()}
+}
+function Get-PortRelated($Object,[string]$Class){
+    return @($Object.GetRelated($Class,$null,$null,$null,$null,$null,$false,$queryOptions))
+}
+$service=@(Get-PortWmi 'Msvm_VirtualEthernetSwitchManagementService')
 if($service.Count -ne 1){throw 'The switch management service is not available.'}
 $service=$service[0]
-$ports=@(Get-WmiObject -Namespace $namespace -Class Msvm_EthernetSwitchPort | Where-Object {$_.ElementName -ceq $a.PortName})
+$ports=@(Get-PortWmi 'Msvm_EthernetSwitchPort' ("ElementName='"+$a.PortName+"'"))
 if($ports.Count -ne 1){throw 'The exact owned endpoint switch port is not available yet.'}
-$allocations=@($ports[0].GetRelated('Msvm_EthernetPortAllocationSettingData'))
+$allocations=@(Get-PortRelated $ports[0] 'Msvm_EthernetPortAllocationSettingData')
 if($allocations.Count -ne 1){throw 'The owned endpoint has no unique port allocation.'}
 $allocation=$allocations[0]
 function Invoke-PortFeature([string]$Method,[string[]]$Features){
     $parameters=$service.GetMethodParameters($Method)
     $parameters['FeatureSettings']=$Features
     if($Method -eq 'AddFeatureSettings'){$parameters['AffectedConfiguration']=$allocation.__PATH}
-    $result=$service.InvokeMethod($Method,$parameters,$null)
+    $invokeOptions=[System.Management.InvokeMethodOptions]::new()
+    $invokeOptions.Timeout=[TimeSpan]::FromSeconds(8)
+    $result=$service.InvokeMethod($Method,$parameters,$invokeOptions)
     if([uint32]$result.ReturnValue -eq 4096){
         $deadline=[DateTime]::UtcNow.AddSeconds(20)
         $job=[wmi]$result.Job
+        $job.Options.Timeout=[TimeSpan]::FromSeconds(8)
         do{$job.Get();if([int]$job.JobState -in 7,8,9,10){break};Start-Sleep -Milliseconds 100}while([DateTime]::UtcNow -lt $deadline)
         if([int]$job.JobState -ne 7 -or [uint32]$job.ErrorCode -ne 0){throw ('Switch port feature job failed: '+$job.ErrorDescription)}
     }elseif([uint32]$result.ReturnValue -ne 0){throw ('Switch port feature operation failed: '+$result.ReturnValue)}
@@ -2090,11 +2121,11 @@ $wanted=[ordered]@{
 $changes=New-Object 'System.Collections.Generic.List[object]'
 # Resolve every feature and property before changing any of them.
 foreach($class in $wanted.Keys){
-    $prior=@($allocation.GetRelated($class))
+    $prior=@(Get-PortRelated $allocation $class)
     if($prior.Count -gt 1){throw ('Ambiguous existing switch port feature: '+$class)}
     $before=$null
     if($prior.Count){$feature=$prior[0];$before=$feature.GetText([System.Management.TextFormat]::CimDtd20)}
-    else{$featureClass=[System.Management.ManagementClass]::new($namespace+':'+$class);$feature=$featureClass.CreateInstance()}
+    else{$featureClass=[System.Management.ManagementClass]::new($namespace+':'+$class);$featureClass.Options.Timeout=[TimeSpan]::FromSeconds(8);$feature=$featureClass.CreateInstance()}
     foreach($key in $wanted[$class].Keys){
         if($null -eq $feature.Properties[$key]){throw ('This host does not expose switch port property '+$class+'.'+$key)}
         $feature[$key]=$wanted[$class][$key]
@@ -2109,7 +2140,7 @@ try{
     }
     $readback=[ordered]@{}
     foreach($class in $wanted.Keys){
-        $actual=@($allocation.GetRelated($class))
+        $actual=@(Get-PortRelated $allocation $class)
         if($actual.Count -ne 1){throw ('Cannot verify switch port feature '+$class)}
         $values=[ordered]@{}
         foreach($key in $wanted[$class].Keys){
@@ -2127,7 +2158,7 @@ try{
         try{
             if($null -ne $change.Before){Invoke-PortFeature 'ModifyFeatureSettings' ([string[]]@($change.Before))}
             else{
-                $created=@($allocation.GetRelated($change.Class))
+                $created=@(Get-PortRelated $allocation $change.Class)
                 if($created.Count -gt 1){throw 'Ambiguous rollback feature'}
                 if($created.Count){Invoke-PortFeature 'RemoveFeatureSettings' ([string[]]@($created[0].__PATH))}
             }
@@ -2137,7 +2168,7 @@ try{
     throw $original
 }
 )NBPORT";
-    auto Result = nlohmann::json::parse(RunHostScript(Script, 180000));
+    auto Result = nlohmann::json::parse(RunHostScript(Script, 180000, true));
     if (!Result.value("Success", false)) throw winrt::hresult_error(E_FAIL, L"Switch port configuration was not verified.");
 }
 
@@ -2150,10 +2181,10 @@ bool NanaBox::HostManagementSelfTest()
         L"$value='";
     Script.append(48000, L'x');
     Script += L"';[Console]::Error.WriteLine('diagnostic');[Console]::WriteLine((ConvertTo-Json -InputObject @{Length=$value.Length;Text=[string][char]0x6D4B} -Compress));exit 0";
-    auto Result = nlohmann::json::parse(RunHostScript(Script, 30000));
+    auto Result = nlohmann::json::parse(RunHostScript(Script, 30000, true));
     if (Result["Length"] != 48000 || Result["Text"] != winrt::to_string(winrt::hstring(L"\u6D4B")))
         return false;
-    try { (void)RunHostScript(L"[Console]::Error.WriteLine('test failure');exit 7", 30000); }
+    try { (void)RunHostScript(L"[Console]::Error.WriteLine('test failure');exit 7", 30000, true); }
     catch (winrt::hresult_error const& Error)
     {
         return std::wstring_view(Error.message().c_str()).find(L"test failure") != std::wstring_view::npos;
