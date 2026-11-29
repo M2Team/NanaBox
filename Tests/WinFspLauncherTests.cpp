@@ -323,6 +323,12 @@ void TestGuestProfiles(HMODULE module, FakeApi const& fake, RegistryOverride& re
     profile.Alias = L"NAS-测试-😀";
     auto utf16 = GuestProfiles::Prepare(profile);
     CHECK(utf16.Alias == profile.Alias);
+    profile.Alias.assign(66, L'中');
+    auto maxUtf8Alias = GuestProfiles::Prepare(profile);
+    CHECK(maxUtf8Alias.Alias == profile.Alias);
+    CHECK(WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, profile.Alias.data(), static_cast<int>(profile.Alias.size()), nullptr, 0, nullptr, nullptr) == 198);
+    profile.Alias.assign(67, L'中');
+    Throws([&] { (void)GuestProfiles::Prepare(profile); }, "alias UTF-8 byte limit");
     profile.Alias.assign(1, static_cast<wchar_t>(0xD800));
     Throws([&] { (void)GuestProfiles::Prepare(profile); }, "unpaired UTF-16 surrogate");
 
