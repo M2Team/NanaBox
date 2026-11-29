@@ -71,6 +71,14 @@ namespace winrt::NanaBox::implementation
             winrt::IInspectable const& Sender,
             winrt::RoutedEventArgs const& Arguments);
 
+        void GuestFilesystemAccessChanged(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        void GuestFilesystemAccessAliasChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::TextChangedEventArgs const&);
+        void GuestFilesystemAccessAddUserClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        void GuestFilesystemAccessRemoveUserClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        void GuestFilesystemAccessUserSelectionChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void UpdateGuestFilesystemAccessUserActions();
+        winrt::fire_and_forget LoadGuestFilesystemAccessUsers();
+
         void OpenButtonClick(
             winrt::IInspectable const& Sender,
             winrt::RoutedEventArgs const& Arguments);
@@ -287,6 +295,7 @@ namespace winrt::NanaBox::implementation
         };
         std::vector<NavigationEntry> m_NavigationEntries;
         bool m_PopulatingControls = false;
+        std::uint64_t m_GuestFilesystemUsersRefresh = 0;
         bool m_NavigationUpdating = false;
         bool m_NavigationAccessibilityBound = false;
         std::wstring m_SelectedNavigation = L"TabGeneral";

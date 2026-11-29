@@ -12,10 +12,14 @@
     [switch]$PolicyFocused,
     [switch]$HostManagementFocused,
     [switch]$MacAddressFocused,
+    [switch]$GuestFilesystemAccessFocused,
     [ValidateSet('Windows','Linux')][string]$VisualGuest = 'Linux'
 )
 $ErrorActionPreference = 'Stop'
 if ($VisualOnly -and $SkipScreenshots) { throw 'Visual review cannot skip screenshots.' }
+if (@($PolicyFocused,$HostManagementFocused,$MacAddressFocused,$GuestFilesystemAccessFocused).Where({$_}).Count -gt 1) {
+    throw 'Only one focused settings sequence can run at a time.'
+}
 . (Join-Path $PSScriptRoot 'ModalUI.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -32,6 +36,11 @@ if ($MacAddressFocused) {
     $initialSettings.NanaBox.NetworkAdapters = @(
         @{Connected=$false;EndpointId=[guid]::NewGuid().ToString();MacAddress='00-15-5D-20-30-41'},
         @{Connected=$false;EndpointId=[guid]::NewGuid().ToString();MacAddress=''})
+}
+if ($GuestFilesystemAccessFocused) {
+    $initialSettings.NanaBox.GuestFilesystemAccess = @{
+        Enabled=$false; ReadOnly=$true; Alias=''; AuthorizedUserSids=@()
+    }
 }
 if ($VisualOnly) {
     if ($HostIntegration) { throw 'Visual review uses the mock backend only.' }
@@ -57,12 +66,24 @@ $initial = $initialSettings | ConvertTo-Json -Depth 10
 [IO.File]::WriteAllText($config,$initial,(New-Object Text.UTF8Encoding($true)))
 
 $mode = if ($HostIntegration) { '--edit-config-integration-test' } else { '--edit-config-test' }
+$launchArguments = $mode + ' "' + $config + '"'
+if ($GuestFilesystemAccessFocused) {
+    $existingWindows = @(Get-Process -Name NanaBox -ErrorAction SilentlyContinue | ForEach-Object {
+        'PID={0}; Title={1}; MainWindow=0x{2:X}; Start={3:o}' -f $_.Id,$_.MainWindowTitle,$_.MainWindowHandle,$_.StartTime
+    })
+    $context = @("Executable=$Executable", "Arguments=$launchArguments", "Config=$config", 'Existing NanaBox processes:') + $existingWindows
+    [IO.File]::WriteAllLines((Join-Path $OutputDirectory 'launch-context.txt'),$context,[Text.UTF8Encoding]::new($false))
+}
 $previousLayoutTraceFlag = [Environment]::GetEnvironmentVariable('NANABOX_TEST_TRACE_LAYOUT','Process')
 try {
     if ($TraceLayout) { [Environment]::SetEnvironmentVariable('NANABOX_TEST_TRACE_LAYOUT','1','Process') }
-    $process = Start-NanaBoxUITestProcess $Executable ($mode + ' "' + $config + '"')
+    $process = Start-NanaBoxUITestProcess $Executable $launchArguments
 } finally {
     [Environment]::SetEnvironmentVariable('NANABOX_TEST_TRACE_LAYOUT',$previousLayoutTraceFlag,'Process')
+}
+if ($GuestFilesystemAccessFocused) {
+    Add-Content -LiteralPath (Join-Path $OutputDirectory 'launch-context.txt') -Value ('Child PID={0}; HasExited={1}; ExitCode={2}; MainWindow=0x{3:X}; Title={4}' -f
+        $process.Id,$process.HasExited,$(if ($process.HasExited) { $process.ExitCode } else { '<running>' }),$process.MainWindowHandle,$process.MainWindowTitle)
 }
 $dumpMonitor = $null
 $visualManifest = New-Object 'System.Collections.Generic.List[object]'
@@ -148,7 +169,7 @@ function Select-Tab([string]$id) {
         '^DeviceStorage' { 'TabStorage'; break }
         '^DeviceNetwork' { 'TabNetwork'; break }
         '^(Device(Plan9|Smb)|TabGuestMounts)' { 'TabShares'; break }
-        '^TabGuest(Clock|Files)$' { 'TabGuestTools'; break }
+        '^TabGuest(Clock|Files|FilesystemAccess)$' { 'TabGuestTools'; break }
         '^TabSession(Redirection|Display)$' { 'TabSession'; break }
         '^TabHost(Switches|Firewall)$' { 'TabHostManagement'; break }
         '^(HostSwitchCreate|HostSwitch_)' { 'TabHostSwitches'; break }
@@ -332,6 +353,20 @@ function Assert-Hidden([string]$id) {
 }
 function Assert-Missing([string]$id) {
     if ($null -ne (Find-Control $id -Optional)) { throw "Unexpected control: $id" }
+}
+function Find-TextByName([string]$Pattern) {
+    $textCondition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Text)
+    foreach ($handle in [NanaBoxNativeDialogs]::Windows($process.Id,$false)) {
+        try {
+            $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+            foreach ($text in $window.FindAll($desc,$textCondition)) {
+                if ($text.Current.Name -match $Pattern) { return $text }
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] { }
+    }
+    return $null
 }
 function Save-Config {
     $old = (Get-Item -LiteralPath $config).LastWriteTimeUtc
@@ -543,6 +578,164 @@ try {
         Assert-Equal (Pattern (Find-Control 'CompatibilityPolicy_LegacyGpaLayout') ([System.Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Known policy retained after unknown removal'
         Capture 'policy-unknown-removed-reloaded'
         Write-Host 'Compatibility policy mock test passed; no host policy was applied.'
+        return
+    }
+    if ($GuestFilesystemAccessFocused) {
+        $mainWindow = [IntPtr]::Zero
+        $windowDeadline = [DateTime]::UtcNow.AddSeconds(12)
+        do {
+            if ($process.HasExited) { break }
+            $process.Refresh()
+            $mainWindow = [NanaBoxNativeDialogs]::MainWindow($process.Id)
+            if ($mainWindow -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 150
+        } while ([DateTime]::UtcNow -lt $windowDeadline)
+        if ($mainWindow -eq [IntPtr]::Zero) {
+            $process.Refresh()
+            $candidateWindows = @([NanaBoxNativeDialogs]::Windows($process.Id,$false) | ForEach-Object { [NanaBoxNativeDialogs]::DescribeWindow($_) })
+            $diagnostic = @(
+                ('Child PID={0}; HasExited={1}; ExitCode={2}; ProcessMainWindow=0x{3:X}; Title={4}' -f
+                    $process.Id,$process.HasExited,$(if ($process.HasExited) { $process.ExitCode } else { '<running>' }),$process.MainWindowHandle,$process.MainWindowTitle),
+                ('Visible filtered HWND count={0}' -f $candidateWindows.Count)
+            ) + $candidateWindows
+            [IO.File]::WriteAllLines((Join-Path $OutputDirectory 'window-startup-diagnostics.txt'),$diagnostic,[Text.UTF8Encoding]::new($false))
+            throw 'No eligible visible native main window; see window-startup-diagnostics.txt'
+        }
+        $dpiScale = [NanaBoxNativeDialogs]::GetDpiForWindow($mainWindow) / 96.0
+        if ($dpiScale -le 0) { throw "Cannot query DPI for native main HWND 0x$($mainWindow.ToInt64().ToString('X'))" }
+        [NanaBoxNativeDialogs]::ResizeWithinWorkArea($mainWindow,[int](940 * $dpiScale),[int](720 * $dpiScale))
+        Select-Tab 'TabGuestFilesystemAccess'
+
+        $enabledToggle = Pattern (Find-Control 'GuestFilesystemAccessEnabled') ([System.Windows.Automation.TogglePattern]::Pattern)
+        Assert-Equal $enabledToggle.Current.ToggleState ([System.Windows.Automation.ToggleState]::Off) 'Guest filesystem access defaults disabled'
+        $permissionPicker = Find-Control 'GuestFilesystemAccessMode'
+        $permissionSelection = Pattern $permissionPicker ([System.Windows.Automation.SelectionPattern]::Pattern)
+        $selectedPermission = @($permissionSelection.Current.GetSelection())
+        if ($selectedPermission.Count -ne 1 -or $selectedPermission[0].Current.Name -notmatch '(?i)(Read.only|只读)') {
+            throw 'Guest filesystem access does not default to read-only'
+        }
+        if ($null -eq (Find-TextByName '(?i)(does not open|不会开放|不会启用)')) {
+            throw 'Guest filesystem access approval boundary is not explained'
+        }
+        foreach ($id in @('GuestFilesystemAccessMode','GuestFilesystemAccessAlias','GuestFilesystemAccessUserPicker')) {
+            if ((Find-Control $id).Current.IsEnabled) { throw "Filesystem access preference remained enabled while access is off: $id" }
+        }
+        if ((Find-Control 'GuestFilesystemAccessRemoveUser').Current.IsEnabled) { throw 'Remove-user action should start disabled' }
+        Assert-Missing 'GuestFilesystemAccessSidTextBox'
+        Capture 'filesystem-access-default-readonly-disabled'
+
+        Set-Check 'GuestFilesystemAccessEnabled' $true
+        Set-Text 'GuestFilesystemAccessAlias' 'ProjectFiles'
+        Assert-Equal (Find-Control 'GuestFilesystemAccessPreview').Current.Name '\\vm$\ProjectFiles' 'UNC alias preview'
+        Capture 'filesystem-access-alias-preview'
+
+        # The account resolver runs asynchronously. Its default selection should
+        # be a readable account label, while the stored policy keeps the SID.
+        $accountDeadline = [DateTime]::UtcNow.AddSeconds(20)
+        $pickerSelection = @()
+        do {
+            $pickerSelection = @((Pattern (Find-Control 'GuestFilesystemAccessUserPicker') ([System.Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection())
+            if ($pickerSelection.Count -gt 0 -and (Find-Control 'GuestFilesystemAccessAddUser').Current.IsEnabled) { break }
+            if ($process.HasExited) { throw "NanaBox exited while loading filesystem accounts (exit $($process.ExitCode))" }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $accountDeadline)
+        if ($pickerSelection.Count -ne 1) { throw 'No Windows account was available in the selector' }
+        $accountName = [string]$pickerSelection[0].Current.Name
+        if ([string]::IsNullOrWhiteSpace($accountName) -or $accountName -match '^S-\d-') { throw 'Account picker did not show a human-readable account name' }
+        Capture 'filesystem-access-account-picker'
+
+        $userList = Find-Control 'GuestFilesystemAccessUsers'
+        $listItemCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::ListItem)
+        $getSelectedUsers = {
+            $list = Find-Control 'GuestFilesystemAccessUsers'
+            @($list.FindAll($desc,$listItemCondition))
+        }
+        Assert-Equal (@(& $getSelectedUsers).Count) 0 'No users initially authorized'
+        if (-not (Find-Control 'GuestFilesystemAccessAddUser').Current.IsEnabled) { throw 'Add-user action is disabled before choosing an account' }
+        Invoke-Control 'GuestFilesystemAccessAddUser'
+        $selectedUsers = @(& $getSelectedUsers)
+        Assert-Equal $selectedUsers.Count 1 'One account added'
+        if ($selectedUsers[0].Current.Name -cne $accountName) { throw 'The account picker did not add its readable selection' }
+        if (-not (Find-Control 'GuestFilesystemAccessRemoveUser').Current.IsEnabled) { throw 'Remove-user action did not enable for a selected account' }
+        if ((Find-Control 'GuestFilesystemAccessAddUser').Current.IsEnabled) { throw 'Duplicate account remained addable' }
+        Capture 'filesystem-access-added-deduplicated'
+
+        # Saving while access is disabled must preserve the user's choices but
+        # must not claim that a broker or guest service has approved access.
+        Set-Check 'GuestFilesystemAccessEnabled' $false
+        foreach ($id in @('GuestFilesystemAccessMode','GuestFilesystemAccessAlias','GuestFilesystemAccessUserPicker')) {
+            if ((Find-Control $id).Current.IsEnabled) { throw "Filesystem preference remained enabled after disabling access: $id" }
+        }
+        Capture 'filesystem-access-disabled-with-selection'
+        $disabledSaved = Save-Config
+        Assert-Equal $disabledSaved.GuestFilesystemAccess.Enabled $false 'Disabled preference saved as disabled'
+        Assert-Equal $disabledSaved.GuestFilesystemAccess.ReadOnly $true 'Read-only preference saved'
+        Assert-Equal $disabledSaved.GuestFilesystemAccess.Alias 'ProjectFiles' 'Disabled preference alias saved'
+        Assert-Equal @($disabledSaved.GuestFilesystemAccess.AuthorizedUserSids).Count 1 'Disabled preference account saved'
+        $savedSid = [string]$disabledSaved.GuestFilesystemAccess.AuthorizedUserSids[0]
+        if ($savedSid -notmatch '^S-(1-5-21|1-12-1)-[0-9-]+$') { throw "Saved account identity is not a supported SID: $savedSid" }
+        Invoke-Control 'ReloadButton'
+        Select-Tab 'TabGuestFilesystemAccess'
+        if ($enabledToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Disabled preference became enabled after reload' }
+        Assert-Equal (Get-Text 'GuestFilesystemAccessAlias') 'ProjectFiles' 'Disabled preference alias reloaded'
+        if ((Find-Control 'GuestFilesystemAccessUserPicker').Current.IsEnabled) { throw 'Account picker enabled after reloading disabled preference' }
+        $selectedUsers = @(& $getSelectedUsers)
+        Assert-Equal $selectedUsers.Count 1 'Disabled preference account reloaded'
+        if ($selectedUsers[0].Current.Name -cne $accountName) { throw 'Saved account did not resolve to its readable name after reload' }
+        if ((Find-Control 'GuestFilesystemAccessAddUser').Current.IsEnabled) { throw 'Reloaded account could be added twice' }
+        if ((Find-Control 'GuestFilesystemAccessRemoveUser').Current.IsEnabled) { throw 'Remove action should stay disabled until a saved row is selected' }
+        Capture 'filesystem-access-disabled-saved-reloaded'
+
+        Set-Check 'GuestFilesystemAccessEnabled' $true
+        if ((Find-Control 'GuestFilesystemAccessRemoveUser').Current.IsEnabled) { throw 'Remove action should remain disabled until a saved row is selected' }
+        (Pattern $selectedUsers[0] ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+        if (-not (Find-Control 'GuestFilesystemAccessRemoveUser').Current.IsEnabled) { throw 'Selecting a saved account did not enable removal' }
+        Capture 'filesystem-access-remove-enabled'
+        Invoke-Control 'GuestFilesystemAccessRemoveUser'
+        Assert-Equal (@(& $getSelectedUsers).Count) 0 'Account removed from list'
+        if ((Find-Control 'GuestFilesystemAccessRemoveUser').Current.IsEnabled) { throw 'Remove action remained enabled after removing the last account' }
+        Capture 'filesystem-access-remove-disabled'
+        Set-Check 'GuestFilesystemAccessEnabled' $false
+        $removedSaved = Save-Config
+        Assert-Equal @($removedSaved.GuestFilesystemAccess.AuthorizedUserSids).Count 0 'Account removal saved'
+        Invoke-Control 'ReloadButton'
+        Select-Tab 'TabGuestFilesystemAccess'
+        Assert-Equal (@(& $getSelectedUsers).Count) 0 'Removed account absent after reload'
+        Capture 'filesystem-access-account-removed-reloaded'
+
+        # Re-add one readable account, enable the preference and choose RW to
+        # exercise all persisted fields. No guest mount or host action is run.
+        Set-Check 'GuestFilesystemAccessEnabled' $true
+        $accountDeadline = [DateTime]::UtcNow.AddSeconds(20)
+        do {
+            $pickerSelection = @((Pattern (Find-Control 'GuestFilesystemAccessUserPicker') ([System.Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection())
+            if ($pickerSelection.Count -gt 0 -and (Find-Control 'GuestFilesystemAccessAddUser').Current.IsEnabled) { break }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $accountDeadline)
+        if ($pickerSelection.Count -ne 1) { throw 'Account selector did not recover after reload' }
+        Invoke-Control 'GuestFilesystemAccessAddUser'
+        Select-Choice 'GuestFilesystemAccessMode' 'GuestFilesystemAccessReadWrite'
+        Set-Check 'GuestFilesystemAccessEnabled' $true
+        if (-not (Find-Control 'GuestFilesystemAccessAlias').Current.IsEnabled) { throw 'Filesystem settings did not enable when requested' }
+        Capture 'filesystem-access-enabled-readwrite'
+        $enabledSaved = Save-Config
+        Assert-Equal $enabledSaved.GuestFilesystemAccess.Enabled $true 'Enabled preference saved'
+        Assert-Equal $enabledSaved.GuestFilesystemAccess.ReadOnly $false 'Read-write preference saved'
+        Assert-Equal $enabledSaved.GuestFilesystemAccess.Alias 'ProjectFiles' 'Enabled preference alias saved'
+        Assert-Equal @($enabledSaved.GuestFilesystemAccess.AuthorizedUserSids).Count 1 'Enabled preference account saved'
+        Invoke-Control 'ReloadButton'
+        Select-Tab 'TabGuestFilesystemAccess'
+        Assert-Equal (Pattern (Find-Control 'GuestFilesystemAccessEnabled') ([System.Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Enabled preference reloaded'
+        Assert-Equal (Get-Text 'GuestFilesystemAccessAlias') 'ProjectFiles' 'Enabled alias reloaded'
+        $permissionSelection = @((Pattern (Find-Control 'GuestFilesystemAccessMode') ([System.Windows.Automation.SelectionPattern]::Pattern)).Current.GetSelection())
+        if ($permissionSelection.Count -ne 1 -or $permissionSelection[0].Current.Name -notmatch '(?i)(Read and write|读取和写入)') {
+            throw 'Read-write permission did not reload'
+        }
+        Assert-Equal @(& $getSelectedUsers).Count 1 'Enabled preference account reloaded'
+        Capture 'filesystem-access-enabled-reloaded'
+        Write-Host 'Guest filesystem access preference UI passed in the mock editor; no broker, host, VM, or guest mount was invoked.'
         return
     }
     if ($HostManagementFocused) {

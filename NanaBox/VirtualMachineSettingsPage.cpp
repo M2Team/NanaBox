@@ -12,6 +12,7 @@
 #include "WorkspaceHistory.h"
 #include "ScsiTopology.h"
 #include "NetworkPortSettings.h"
+#include "GuestFilesystemUsers.h"
 #include <shellapi.h>
 
 #include <algorithm>
@@ -1434,6 +1435,7 @@ namespace winrt::NanaBox::implementation
             {
                 if (auto Box = Element.try_as<TextBox>()) Box.Header(winrt::box_value(Value));
                 else if (auto Choice = Element.try_as<ComboBox>()) Choice.Header(winrt::box_value(Value));
+                else if (auto Toggle = Element.try_as<winrt::Windows::UI::Xaml::Controls::ToggleSwitch>()) Toggle.Header(winrt::box_value(Value));
             }
             else if (Property == L"AutomationProperties.Name")
                 winrt::AutomationProperties::SetName(Element, Value);
@@ -1802,7 +1804,7 @@ namespace winrt::NanaBox::implementation
                 this->SmbOverviewPanel(), this->SmbActionsPanel() })
                 Panel.Visibility(Overview ? winrt::Visibility::Visible : winrt::Visibility::Collapsed);
             for (auto const& Panel : { this->GuestStatusPanel(), this->GuestMountToolsPanel(),
-                this->GuestClockToolsPanel(), this->GuestFileToolsPanel(),
+                this->GuestClockToolsPanel(), this->GuestFileToolsPanel(), this->GuestFilesystemAccessPanel(),
                 this->SessionKeyboardPanel(), this->SessionRedirectionPanel(), this->SessionDisplayPanel(),
                 this->HostNetworkToolsPanel(), this->HostSwitchOverviewPanel(), this->HostSwitchToolsPanel(), this->HostNicToolsPanel(), this->HostFirewallToolsPanel() })
                 Panel.Visibility(Panel == Entry.Device
@@ -2001,6 +2003,8 @@ namespace winrt::NanaBox::implementation
             this->SectionGuestTools(), GuestTools, this->GuestClockToolsPanel());
         Add(L"TabGuestFiles", ::GetSettingsString(L"GuestExchangeTitle.Text"),
             this->SectionGuestTools(), GuestTools, this->GuestFileToolsPanel());
+        Add(L"TabGuestFilesystemAccess", ::GetSettingsString(L"GuestFilesystemAccessTitle"),
+            this->SectionGuestTools(), GuestTools, this->GuestFilesystemAccessPanel());
         auto Host = Add(L"TabHostManagement", ::GetSettingsString(L"TabHostManagement.Content"),
             this->SectionHostManagement(), nullptr, this->HostNetworkToolsPanel());
         auto Switches = Add(L"TabHostSwitches", ::GetSettingsString(L"ManagedSwitchTitle.Text"),
@@ -2403,6 +2407,21 @@ namespace winrt::NanaBox::implementation
             }
         }
 
+        auto const& Files = this->m_Configuration.GuestFilesystemAccess;
+        this->GuestFilesystemAccessEnabled().IsOn(Files.Enabled);
+        this->GuestFilesystemAccessMode().SelectedIndex(Files.ReadOnly ? 0 : 1);
+        this->GuestFilesystemAccessAlias().Text(winrt::to_hstring(Files.Alias));
+        this->GuestFilesystemAccessUsers().Items().Clear();
+        for (auto const& Sid : Files.AuthorizedUserSids)
+        {
+            winrt::Windows::UI::Xaml::Controls::ListViewItem Item;
+            Item.Content(winrt::box_value(::GetSettingsString(L"GuestFilesystemAccessUnresolvedUser")));
+            Item.Tag(winrt::box_value(winrt::to_hstring(Sid)));
+            this->GuestFilesystemAccessUsers().Items().Append(Item);
+        }
+        this->GuestFilesystemAccessOptions().IsEnabled(Files.Enabled);
+        this->GuestFilesystemAccessPreview().Text(winrt::hstring(L"\\\\vm$\\") + this->GuestFilesystemAccessAlias().Text());
+        if (!this->m_HostOnly) this->LoadGuestFilesystemAccessUsers();
         this->m_PopulatingControls = false;
         this->RebuildNavigation();
     }
@@ -2411,6 +2430,17 @@ namespace winrt::NanaBox::implementation
         VirtualMachineSettingsPage::ReadConfiguration()
     {
         NanaBox::VirtualMachineConfiguration Result = this->m_Configuration;
+
+        Result.GuestFilesystemAccess.Enabled = this->GuestFilesystemAccessEnabled().IsOn();
+        Result.GuestFilesystemAccess.ReadOnly = this->GuestFilesystemAccessMode().SelectedIndex() != 1;
+        Result.GuestFilesystemAccess.Alias = winrt::to_string(this->GuestFilesystemAccessAlias().Text());
+        Result.GuestFilesystemAccess.AuthorizedUserSids.clear();
+        for (auto const& Value : this->GuestFilesystemAccessUsers().Items())
+        {
+            auto Item = Value.as<winrt::Windows::UI::Xaml::Controls::ListViewItem>();
+            Result.GuestFilesystemAccess.AuthorizedUserSids.push_back(winrt::to_string(winrt::unbox_value<winrt::hstring>(Item.Tag())));
+        }
+        ::NanaBox::ValidateGuestFilesystemAccess(Result.GuestFilesystemAccess);
 
         {
             if (!this->m_MainWindow)
@@ -3437,6 +3467,104 @@ namespace winrt::NanaBox::implementation
             this->SetOperationResult(L"GuestToolsResult", winrt::to_hstring(nlohmann::json{
                 {"Success", false}, {"Error", winrt::to_string(Error.message())}}.dump(2)));
         }
+    }
+
+    void VirtualMachineSettingsPage::GuestFilesystemAccessChanged(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    {
+        if (auto Options = this->GuestFilesystemAccessOptions()) Options.IsEnabled(this->GuestFilesystemAccessEnabled().IsOn());
+    }
+
+    void VirtualMachineSettingsPage::GuestFilesystemAccessAliasChanged(winrt::IInspectable const&,
+        winrt::Windows::UI::Xaml::Controls::TextChangedEventArgs const&)
+    {
+        if (auto Preview = this->GuestFilesystemAccessPreview()) Preview.Text(winrt::hstring(L"\\\\vm$\\") + this->GuestFilesystemAccessAlias().Text());
+    }
+
+    void VirtualMachineSettingsPage::GuestFilesystemAccessAddUserClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    {
+        auto Selected = this->GuestFilesystemAccessUserPicker().SelectedItem();
+        if (!Selected) return;
+        auto Choice = Selected.as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
+        auto Sid = winrt::unbox_value<winrt::hstring>(Choice.Tag());
+        for (auto const& Value : this->GuestFilesystemAccessUsers().Items())
+            if (winrt::unbox_value<winrt::hstring>(Value.as<winrt::Windows::UI::Xaml::Controls::ListViewItem>().Tag()) == Sid) return;
+        if (this->GuestFilesystemAccessUsers().Items().Size() >= 64) return;
+        winrt::Windows::UI::Xaml::Controls::ListViewItem Item;
+        Item.Tag(Choice.Tag()); Item.Content(Choice.Content());
+        this->GuestFilesystemAccessUsers().Items().Append(Item);
+        this->GuestFilesystemAccessUsers().SelectedItem(Item);
+        this->UpdateGuestFilesystemAccessUserActions();
+    }
+
+    void VirtualMachineSettingsPage::GuestFilesystemAccessRemoveUserClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    {
+        auto Index = this->GuestFilesystemAccessUsers().SelectedIndex();
+        if (Index >= 0) this->GuestFilesystemAccessUsers().Items().RemoveAt(static_cast<std::uint32_t>(Index));
+        this->UpdateGuestFilesystemAccessUserActions();
+    }
+
+    void VirtualMachineSettingsPage::GuestFilesystemAccessUserSelectionChanged(winrt::IInspectable const&,
+        winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&)
+    {
+        this->UpdateGuestFilesystemAccessUserActions();
+    }
+
+    void VirtualMachineSettingsPage::UpdateGuestFilesystemAccessUserActions()
+    {
+        auto Users = this->GuestFilesystemAccessUsers();
+        auto Picker = this->GuestFilesystemAccessUserPicker();
+        auto Add = this->GuestFilesystemAccessAddUser();
+        auto Remove = this->GuestFilesystemAccessRemoveUser();
+        if (!Users || !Picker || !Add || !Remove) return;
+        Remove.IsEnabled(Users.SelectedIndex() >= 0);
+        auto Choice = Picker.SelectedItem().try_as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
+        bool Available = Choice && Users.Items().Size() < 64;
+        if (Available)
+            for (auto const& Value : Users.Items())
+                if (winrt::unbox_value<winrt::hstring>(Value.as<winrt::Windows::UI::Xaml::Controls::ListViewItem>().Tag()) == winrt::unbox_value<winrt::hstring>(Choice.Tag())) Available = false;
+        Add.IsEnabled(Available);
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::LoadGuestFilesystemAccessUsers()
+    {
+        auto Lifetime = this->get_strong();
+        auto Sequence = ++this->m_GuestFilesystemUsersRefresh;
+        auto SavedUsers = this->m_Configuration.GuestFilesystemAccess.AuthorizedUserSids;
+        winrt::apartment_context Ui;
+        std::vector<::NanaBox::GuestFilesystemUserChoice> Users;
+        bool Complete = true;
+        co_await winrt::resume_background();
+        try { Users.push_back(::NanaBox::CurrentGuestFilesystemUser()); } catch (...) { Complete = false; }
+        try
+        {
+            for (auto& Choice : ::NanaBox::LocalGuestFilesystemUsers())
+                if (std::none_of(Users.begin(), Users.end(), [&](auto const& User) { return User.Sid == Choice.Sid; })) Users.push_back(std::move(Choice));
+        }
+        catch (...) { Complete = false; }
+        for (auto const& Sid : SavedUsers)
+        {
+            if (std::any_of(Users.begin(), Users.end(), [&](auto const& User) { return User.Sid == Sid; })) continue;
+            try { Users.push_back(::NanaBox::ResolveGuestFilesystemUserSid(Sid)); }
+            catch (...) { Complete = false; }
+        }
+        try { co_await Ui; } catch (...) { co_return; }
+        if (Sequence != this->m_GuestFilesystemUsersRefresh) co_return;
+        this->GuestFilesystemAccessUserPicker().Items().Clear();
+        for (auto const& User : Users)
+        {
+            winrt::Windows::UI::Xaml::Controls::ComboBoxItem Choice;
+            Choice.Content(winrt::box_value(winrt::hstring(User.Name)));
+            Choice.Tag(winrt::box_value(winrt::to_hstring(User.Sid)));
+            this->GuestFilesystemAccessUserPicker().Items().Append(Choice);
+            for (auto const& Value : this->GuestFilesystemAccessUsers().Items())
+            {
+                auto Item = Value.as<winrt::Windows::UI::Xaml::Controls::ListViewItem>();
+                if (winrt::unbox_value<winrt::hstring>(Item.Tag()) == winrt::to_hstring(User.Sid)) Item.Content(Choice.Content());
+            }
+        }
+        this->GuestFilesystemAccessUserPicker().SelectedIndex(Users.empty() ? -1 : 0);
+        this->UpdateGuestFilesystemAccessUserActions();
+        this->GuestFilesystemAccessAccountStatus().Text(Complete ? winrt::hstring() : ::GetSettingsString(L"GuestFilesystemAccessAccountsIncomplete"));
     }
 
     void VirtualMachineSettingsPage::SetGuestToolsBusy(bool Busy, bool Cancellable)

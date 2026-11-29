@@ -1292,6 +1292,43 @@
             </Grid>
 
 </StackPanel>
+<StackPanel x:Name="GuestFilesystemAccessPanel" Spacing="16">
+  <TextBlock x:Name="GuestFilesystemAccessNote" Text="Requires the guest filesystem service and host service approval. Saving these preferences alone does not open guest file access." TextWrapping="Wrap" />
+  <ToggleSwitch x:Name="GuestFilesystemAccessEnabled" Header="Request guest filesystem access" Toggled="GuestFilesystemAccessChanged" AutomationProperties.AutomationId="GuestFilesystemAccessEnabled" />
+  <ContentControl x:Name="GuestFilesystemAccessOptions" HorizontalContentAlignment="Stretch">
+  <StackPanel Spacing="16">
+    <Border BorderThickness="1" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" CornerRadius="8" Padding="16">
+      <StackPanel Spacing="8">
+        <ComboBox x:Name="GuestFilesystemAccessMode" Header="Access permission" HorizontalAlignment="Stretch" SelectedIndex="0" AutomationProperties.AutomationId="GuestFilesystemAccessMode">
+          <ComboBoxItem x:Name="GuestFilesystemAccessReadOnly" Content="Read-only (recommended)" />
+          <ComboBoxItem x:Name="GuestFilesystemAccessReadWrite" Content="Read and write" />
+        </ComboBox>
+        <TextBlock x:Name="GuestFilesystemAccessWriteNote" Text="Writes must also be explicitly allowed by the service inside the guest." TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+    <Border BorderThickness="1" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" CornerRadius="8" Padding="16">
+      <StackPanel Spacing="8">
+        <TextBox x:Name="GuestFilesystemAccessAlias" Header="Name in the UNC path" MaxLength="200" TextChanged="GuestFilesystemAccessAliasChanged" AutomationProperties.AutomationId="GuestFilesystemAccessAlias" />
+        <TextBlock x:Name="GuestFilesystemAccessPreview" FontFamily="Consolas" TextWrapping="Wrap" AutomationProperties.AutomationId="GuestFilesystemAccessPreview" />
+      </StackPanel>
+    </Border>
+    <Border BorderThickness="1" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" CornerRadius="8" Padding="16">
+      <StackPanel Spacing="8">
+        <TextBlock x:Name="GuestFilesystemAccessUsersTitle" Text="Allowed Windows users" FontWeight="SemiBold" />
+        <ComboBox x:Name="GuestFilesystemAccessUserPicker" Header="Choose a Windows account" HorizontalAlignment="Stretch" SelectionChanged="GuestFilesystemAccessUserSelectionChanged" AutomationProperties.AutomationId="GuestFilesystemAccessUserPicker" />
+        <Button x:Name="GuestFilesystemAccessAddUser" IsEnabled="False" Click="GuestFilesystemAccessAddUserClick" HorizontalAlignment="Right" AutomationProperties.AutomationId="GuestFilesystemAccessAddUser">
+          <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE710;" FontSize="14" /><TextBlock x:Name="GuestFilesystemAccessAddUserText" Text="Add selected user" /></StackPanel>
+        </Button>
+        <ListView x:Name="GuestFilesystemAccessUsers" SelectionMode="Single" MaxHeight="180" SelectionChanged="GuestFilesystemAccessUserSelectionChanged" AutomationProperties.AutomationId="GuestFilesystemAccessUsers" />
+        <Button x:Name="GuestFilesystemAccessRemoveUser" IsEnabled="False" Click="GuestFilesystemAccessRemoveUserClick" HorizontalAlignment="Right" AutomationProperties.AutomationId="GuestFilesystemAccessRemoveUser">
+          <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE74D;" FontSize="14" /><TextBlock x:Name="GuestFilesystemAccessRemoveUserText" Text="Remove selected user" /></StackPanel>
+        </Button>
+        <TextBlock x:Name="GuestFilesystemAccessAccountStatus" TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</ContentControl>
+</StackPanel>
 <StackPanel x:Name="GuestFileToolsPanel" Spacing="8">
 <TextBlock Visibility="Collapsed" x:Name="SettingsLabel112" x:Uid="/VirtualMachineSettingsPage/GuestExchangeTitle" Text="File exchange" FontSize="16" FontWeight="SemiBold" Margin="0,12,0,0" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsLabel113" x:Uid="/VirtualMachineSettingsPage/GuestExchangeNote" Text="Files are transferred into the configured exchange directory in the guest. Transfers verify SHA-256 before publishing the destination." TextWrapping="Wrap" Opacity="0.75" />

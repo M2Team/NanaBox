@@ -6,6 +6,20 @@ namespace NanaBox::SettingsText
 {
     struct Entry { std::wstring_view Key; wchar_t const* English; wchar_t const* Chinese; };
     inline constexpr Entry Strings[] = {
+        {L"GuestFilesystemAccessTitle", L"Guest filesystem access preferences", L"客体文件访问策略"},
+        {L"GuestFilesystemAccessNote", L"Requires the guest filesystem service and host service approval. Saving these preferences alone does not open guest file access.", L"需要安装客体文件系统服务并由宿主服务批准。保存策略本身不会开放客体文件访问。"},
+        {L"GuestFilesystemAccessEnabled", L"Request guest filesystem access", L"请求开放客体文件访问"},
+        {L"GuestFilesystemAccessMode", L"Access permission", L"访问权限"},
+        {L"GuestFilesystemAccessReadOnly", L"Read-only (recommended)", L"只读（推荐）"},
+        {L"GuestFilesystemAccessReadWrite", L"Read and write", L"读取和写入"},
+        {L"GuestFilesystemAccessWriteNote", L"Writes must also be explicitly allowed by the service inside the guest.", L"写入操作还需要客体内的服务明确允许。"},
+        {L"GuestFilesystemAccessAlias", L"Name in the UNC path", L"UNC 路径中的名称"},
+        {L"GuestFilesystemAccessUsersTitle", L"Allowed Windows users", L"允许访问的 Windows 用户"},
+        {L"GuestFilesystemAccessUserPicker", L"Choose a Windows account", L"选择 Windows 账户"},
+        {L"GuestFilesystemAccessAddUser", L"Add selected user", L"添加所选用户"},
+        {L"GuestFilesystemAccessRemoveUser", L"Remove selected user", L"移除所选用户"},
+        {L"GuestFilesystemAccessUnresolvedUser", L"Selected Windows account (not resolved)", L"已选择的 Windows 账户（暂不可解析）"},
+        {L"GuestFilesystemAccessAccountsIncomplete", L"Some Windows accounts could not be resolved. Existing selections are preserved.", L"部分 Windows 账户暂不可解析，已保留原有选择。"},
         {L"NetworkMacAddressTitle", L"MAC address", L"MAC \u5730\u5740"},
         {L"NetworkAdapterMacModeLabel", L"Address assignment", L"\u5730\u5740\u5206\u914d"},
         {L"NetworkAdapterMacModeHelp", L"Dynamic asks the switch to allocate an address when a new endpoint is created. Static requests the address you enter. The observed dynamic address is read-only.", L"\u52a8\u6001\u6a21\u5f0f\u5728\u521b\u5efa\u65b0\u7aef\u70b9\u65f6\u7531\u4ea4\u6362\u673a\u5206\u914d\u5730\u5740\uff1b\u9759\u6001\u6a21\u5f0f\u4f7f\u7528\u6307\u5b9a\u5730\u5740\u3002\u52a8\u6001\u6a21\u5f0f\u4e0b\u663e\u793a\u7684\u5df2\u5206\u914d\u5730\u5740\u53ea\u8bfb\u3002"},
@@ -1015,6 +1029,17 @@ namespace NanaBox::SettingsText
     };
     struct Binding { wchar_t const* Element; wchar_t const* Property; wchar_t const* Key; };
     inline constexpr Binding Bindings[] = {
+        {L"GuestFilesystemAccessNote", L"Text", L"GuestFilesystemAccessNote"},
+        {L"GuestFilesystemAccessEnabled", L"Header", L"GuestFilesystemAccessEnabled"},
+        {L"GuestFilesystemAccessMode", L"Header", L"GuestFilesystemAccessMode"},
+        {L"GuestFilesystemAccessReadOnly", L"Content", L"GuestFilesystemAccessReadOnly"},
+        {L"GuestFilesystemAccessReadWrite", L"Content", L"GuestFilesystemAccessReadWrite"},
+        {L"GuestFilesystemAccessWriteNote", L"Text", L"GuestFilesystemAccessWriteNote"},
+        {L"GuestFilesystemAccessAlias", L"Header", L"GuestFilesystemAccessAlias"},
+        {L"GuestFilesystemAccessUsersTitle", L"Text", L"GuestFilesystemAccessUsersTitle"},
+        {L"GuestFilesystemAccessUserPicker", L"Header", L"GuestFilesystemAccessUserPicker"},
+        {L"GuestFilesystemAccessAddUserText", L"Text", L"GuestFilesystemAccessAddUser"},
+        {L"GuestFilesystemAccessRemoveUserText", L"Text", L"GuestFilesystemAccessRemoveUser"},
         {L"CompatibilitySelectionNoteText", L"Text", L"CompatibilitySelectionNote.Text"},
         {L"HostSwitchOverviewNote", L"Text", L"HostSwitchOverviewNote.Text"},
         {L"HostNicIdentityTitle", L"Text", L"HostNicIdentityTitle.Text"},
