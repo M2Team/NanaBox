@@ -1,25 +1,56 @@
 ﻿# Guest filesystem access
 
-This feature is under development. The binary protocol and client are implemented in `GuestTool/GuestFilesystemProtocol.h` and `GuestTool/GuestFilesystemClient.h`. The Windows host socket adapter in `GuestTool/GuestFilesystemSocket.h` uses a fixed service port, VM runtime GUID and bounded nonblocking transfers. `GuestTool/GuestFilesystemReadOnlyServer.h` provides a read-only protocol dispatcher over an injected file backend; it is a protocol foundation, not a connected guest service or filesystem implementation. The guest listener and backing filesystem, host WinFSP namespace, runtime registration, installer permissions and settings UI are not connected yet. Existing GuestTool file exchange and guest-side 9P mounts are separate features.
+Guest filesystem access is under development. The active implementation reuses the existing WinFSP/FUSE frontend (`GuestTool/WinFspPlan9.cpp`), the existing binary 9P2000.L client (`GuestTool/Plan9Client.h`), and the `hugelgupf/p9` server library. Guest file operations use Go's `os.Root` API. It does not implement a new filesystem driver or a new wire protocol. The earlier NBFS protocol helpers are an unused prototype and are not connected to the guest service.
 
-## Intended namespace
+## Current state
 
-An explicitly enabled host service exposes `\\vm$\`. Its children are the running virtual machines for which the current Windows user has permission and has enabled guest filesystem access. `\\vm$\VMName\` represents the Linux root or a directory of available Windows drive letters. Names must resolve to a registered runtime identity, never to an address supplied by a guest. Stopping or replacing a runtime invalidates its sessions and handles.
+The Windows frontend can connect to a specific VM runtime GUID using `--guest`, or to a private loopback server for tests. It can expose a per-VM UNC prefix using WinFSP's `VolumePrefix` support. The foreground guest-server executable supports an explicitly selected export directory, or Linux root / Windows drive roots. Read-only access is the default on both sides. Explicit write permission is required independently on the host frontend and guest server.
 
-The WinFSP network filesystem API supports a volume prefix; the implementation must also handle enumeration of the virtual-machine namespace rather than assuming that creating a per-machine UNC prefix implements server-root enumeration. Server-root browsing must implement the Windows network-provider enumeration contract as well; see [NPOpenEnum](https://learn.microsoft.com/en-us/windows/win32/api/npapi/nf-npapi-npopenenum) and [NPEnumResource](https://learn.microsoft.com/en-us/windows/win32/api/npapi/nf-npapi-npenumresource). See the [WinFSP reference implementation](https://github.com/winfsp/winfsp/blob/master/tst/passthrough/passthrough.c).
+Per-share UNC alias access has been tested with a private in-memory 9P server. Native backing-file integration, the real guest transport, host service registration, per-user authorization, automatic runtime lifecycle, Windows network-provider root enumeration, and settings UI have separate validation gates. They are not proved by a successful per-share UNC mount. In particular, browsing `\\vm$\` is not implemented yet.
+
+Existing GuestTool file exchange and guest-side mounts of host shares remain separate features. Installing GuestTool alone must not enable root filesystem export.
+
+## Foreground development interface
+
+Build the guest server with Go 1.25 or later, using the pinned module versions and checksums:
+
+```powershell
+.\GuestTool\BuildGuestFilesystemServer.ps1 -TargetOS windows -Architecture amd64 -OutputDirectory C:\GuestTools
+.\GuestTool\BuildGuestFilesystemServer.ps1 -TargetOS linux -Architecture amd64 -OutputDirectory C:\GuestTools\linux
+```
+
+An extracted WinFSP SDK can be supplied without installing its developer feature:
+
+```powershell
+.\GuestTool\BuildWindowsPlan9.ps1 -WinFspSdkDirectory C:\SDK\WinFsp -OutputDirectory C:\GuestTools
+```
+
+Inside an explicitly opted-in guest, run `nanabox-guest-files -root <directory>` or `nanabox-guest-files -all-roots`. Add `-allow-write` only when writes are intended. These are foreground development commands; installer/service integration is not complete.
+
+The host frontend uses an unused drive letter and a VM alias:
+
+```text
+nanabox-plan9-winfsp --guest RUNTIME_GUID 27458 root Z: --volume-prefix VM_ALIAS
+```
+
+This defaults to read-only. Add `--read-write` to request writes; the guest server must independently allow them. The runtime GUID must come from the authorized VM inventory. It must not come from guest metadata or a user-writable substitute for the runtime registry.
+
+## Intended namespace and lifecycle
+
+An explicitly enabled host service exposes `\\vm$\`. It lists only running VMs that the current Windows user is authorized to access and has opted into filesystem access. `\\vm$\VMName\` represents the Linux root or a directory of accessible Windows drive letters. Stopping or replacing a runtime invalidates its connections and file handles. A display-name match is not sufficient to reconnect to a replacement VM.
+
+WinFSP supplies filesystem callbacks, UNC prefix registration and the filesystem driver. Windows network-provider enumeration must also be integrated for server-root browsing. See [WinFSP's API](https://github.com/winfsp/winfsp/blob/master/doc/WinFsp-API-winfsp.h.md), [NPOpenEnum](https://learn.microsoft.com/en-us/windows/win32/api/npapi/nf-npapi-npopenenum) and [NPEnumResource](https://learn.microsoft.com/en-us/windows/win32/api/npapi/nf-npapi-npenumresource).
 
 ## Transport and trust boundaries
 
-Use a dedicated, VM-pinned Hyper-V socket on the Windows host and a parent-only HvSocket/vsock listener in the guest. There is no automatic TCP fallback. Installation of GuestTool alone does not opt a guest into exposing its root filesystem. Both the guest filesystem service and the host's per-user/per-VM policy must permit access. Read access is the default; a writable session requires both sides to permit writes.
+The guest service listens on port 27458 using a Parent-only Hyper-V socket on Windows, or a vsock listener restricted to host CID 2 on Linux. There is no automatic TCP fallback. `-test-tcp` accepts only a literal loopback address and is for isolated tests, not guest deployment. The server bounds live connections and applies I/O deadlines.
 
-NBFS version 1 uses a 32-byte little-endian header and a payload bounded to 1 MiB. File contents are binary and are not Base64 encoded. Requests have monotonically increasing identifiers, an operation and a guest handle. Replies must match the request identifier, operation and handle; Open alone can return a new handle. A complete error response carries one bounded numeric error code, never an executable command or a host path. Malformed framing poisons the connection permanently. The transport must enforce finite connect and transfer deadlines.
+Guest paths are resolved inside the guest. `os.Root` constrains operations to the selected root and rejects symlink traversal outside it, including absolute symlinks; it does not itself prohibit mounts, device files or procfs. The backend restricts ordinary file reads to regular files and directories. Full filesystem export and unusual symlink/device behavior require dedicated guest tests, not an assumption that a generic rooted API covers every case. See [the standard-library Root contract](https://pkg.go.dev/os#Root).
 
-Paths are bounded lists of UTF-8 components. The protocol rejects NUL, invalid and overlong UTF-8, surrogate code points, empty components, dot components, parent traversal, path separators and colon. The empty list means guest root. Windows drive roots are represented by letter components, not `C:` strings. Mapping guest filenames that Windows cannot represent needs an explicit reversible escaping layer; it must never silently redirect to a different filename.
+Filename components that Windows cannot represent are escaped as `~HH` bytes. Literal `~` is escaped as well, and decoding rejects noncanonical aliases, separators and parent traversal. Directory snapshots and identity maps have resource limits. Long escaped names and platform-specific filename limits need additional compatibility coverage.
 
-Guest metadata, filenames, link targets and error data are untrusted. The host must not pass them to CreateFile on the host, ShellExecute, LoadLibrary, a command interpreter, another UNC provider or the host's reparse-point machinery. Symlinks and reparse points are resolved inside the guest filesystem implementation, subject to its export policy. A filesystem handle is scoped to one authenticated host user, VM runtime and guest session. It cannot name a host handle or survive a runtime replacement.
-
-Directory replies need bounded counts and continuation tokens, and must reject duplicate or ambiguous names after Windows normalization. Unmount and service shutdown must cancel outstanding requests and release handles without terminating or rebooting the guest. The WinFSP broker should run without the VM management service's administrative privileges; its control endpoint must authorize the Windows caller before resolving a runtime.
+Guest metadata, names and contents remain untrusted even when the transport identifies the VM. The host must not use them as host backing paths, commands, DLL names, security principals or alternate UNC targets. Guest symlinks must not become host reparse points. The filesystem worker must not inherit unnecessary VM-management privileges. Host broker IPC must authorize the Windows caller before resolving a runtime or launching a mount; a claimed SID in a command line is not an authorization mechanism.
 
 ## Validation
 
-Protocol tests use an in-memory peer and mock read-only backend to exercise client/server round trips, handle lifetime and adversarial frames, with no VM, host filesystem or disk access. Required later tests include guest-side traversal and nonregular-file rejection, per-user authorization, runtime replacement, concurrent open/read/write and cancellation, Windows name collisions, Linux/Windows root enumeration, WinFSP UNC enumeration, disconnection and guest shutdown. Protocol tests alone do not validate a connected guest service, WinFSP mount or the whole security boundary.
+Keep protocol, rooted-filesystem, native WinFSP, per-user authorization, VM identity/lifecycle and real guest transport tests separate. Test readonly enforcement at both ends, path aliases and traversal, directory continuation, random I/O and hashes, rename/delete, disconnect/unmount, cross-session handles and runtime replacement. Store machine-specific logs outside the repository. A loopback server test does not establish Hyper-V socket or guest-service behavior.
