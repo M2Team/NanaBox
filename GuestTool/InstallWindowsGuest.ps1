@@ -1,12 +1,36 @@
-# Run in the Windows guest as administrator.
+﻿# Run in the Windows guest as administrator.
 param(
     [switch]$EnableFileExchange,
     [switch]$AllowClockSet,
     [switch]$EnableDnsTunnel,
     [switch]$EnableUnicodeInput,
-    [string]$NativeExecutable
+    [string]$NativeExecutable,
+    [switch]$EnableGuestFilesystem,
+    [switch]$AllowGuestFilesystemWrite,
+    [string]$FilesystemExecutable
 )
 $ErrorActionPreference = 'Stop'
+if (($AllowGuestFilesystemWrite -or $FilesystemExecutable) -and -not $EnableGuestFilesystem) {
+    throw 'Guest filesystem options require -EnableGuestFilesystem.'
+}
+if ($EnableGuestFilesystem) {
+    if (-not $FilesystemExecutable) {
+        $filesystemArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+        $FilesystemExecutable = switch ($filesystemArch) {
+            X64 { Join-Path $PSScriptRoot 'nanabox-guest-files.exe' }
+            Arm64 { Join-Path $PSScriptRoot 'arm64\nanabox-guest-files.exe' }
+            default { throw "Unsupported guest filesystem architecture: $filesystemArch" }
+        }
+    }
+    $filesystemSource = Get-Item -LiteralPath $FilesystemExecutable -Force
+    if ($filesystemSource.PSIsContainer -or ($filesystemSource.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Provide a regular guest filesystem server executable.'
+    }
+    $FilesystemExecutable = $filesystemSource.FullName
+    if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'InstallWindowsGuestFilesystem.ps1') -PathType Leaf)) {
+        throw 'The guest filesystem installer is missing.'
+    }
+}
 if (-not $NativeExecutable) {
     $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     $NativeExecutable = if ($architecture -eq 'Arm64') {
@@ -114,3 +138,6 @@ Start-Service -Name 'NanaBoxGuestNetwork'
 Start-Service -Name 'NanaBoxGuestTool'
 (Get-Service -Name 'NanaBoxGuestTool').WaitForStatus('Running',[TimeSpan]::FromSeconds(30))
 Write-Host 'NanaBox guest service installed and started.'
+if ($EnableGuestFilesystem) {
+    & (Join-Path $PSScriptRoot 'InstallWindowsGuestFilesystem.ps1') -Executable $FilesystemExecutable -AllowWrite:$AllowGuestFilesystemWrite
+}

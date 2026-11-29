@@ -1,5 +1,41 @@
-# Run as administrator in the Windows guest.
+﻿# Run as administrator in the Windows guest.
 $ErrorActionPreference = 'Stop'
+$filesystem = Get-Service -Name 'NanaBoxGuestFiles' -ErrorAction SilentlyContinue
+if ($filesystem) {
+    $filesystemDirectory = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'NanaBox GuestTool'
+    $filesystemTarget = Join-Path $filesystemDirectory 'nanabox-guest-files.exe'
+    $filesystemItem = Get-Item -LiteralPath $filesystemDirectory -Force
+    if (-not $filesystemItem.PSIsContainer -or ($filesystemItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unsafe guest filesystem installation directory.'
+    }
+    $filesystemAcl = Get-Acl -LiteralPath $filesystemDirectory
+    $filesystemOwner = $filesystemAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($filesystemOwner -notin @('S-1-5-18', 'S-1-5-32-544')) { throw 'Untrusted guest filesystem directory owner.' }
+    $filesystemMutation = [Security.AccessControl.FileSystemRights]'Write, Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership'
+    foreach ($rule in $filesystemAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $filesystemMutation) -and
+            $rule.IdentityReference.Value -notin @('S-1-5-18', 'S-1-5-32-544')) {
+            throw 'The guest filesystem directory permits untrusted modification.'
+        }
+    }
+    $filesystemRegistration = Get-CimInstance Win32_Service -Filter "Name='NanaBoxGuestFiles'"
+    if (-not $filesystemRegistration -or -not $filesystemRegistration.PathName.StartsWith(('"' + $filesystemTarget + '" '), [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The guest filesystem service belongs to another executable.'
+    }
+    if (Test-Path -LiteralPath $filesystemTarget) {
+        $filesystemBinary = Get-Item -LiteralPath $filesystemTarget -Force
+        if ($filesystemBinary.PSIsContainer -or ($filesystemBinary.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unsafe guest filesystem executable.'
+        }
+    }
+    if ($filesystem.Status -ne 'Stopped') {
+        Stop-Service -Name 'NanaBoxGuestFiles'
+        (Get-Service -Name 'NanaBoxGuestFiles').WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+    }
+    & sc.exe delete NanaBoxGuestFiles
+    if ($LASTEXITCODE -ne 0) { throw 'Guest filesystem service deletion failed.' }
+    if (Test-Path -LiteralPath $filesystemTarget) { Remove-Item -LiteralPath $filesystemTarget -Force }
+}
 $network = Get-Service -Name 'NanaBoxGuestNetwork' -ErrorAction SilentlyContinue
 if ($network) {
     if ($network.Status -ne 'Stopped') {
