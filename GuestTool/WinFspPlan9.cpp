@@ -111,7 +111,8 @@ namespace
             while(size)
             {
                 auto n=writing?send(Socket,bytes,static_cast<int>(size),0):recv(Socket,bytes,static_cast<int>(size),0);
-                if(n<=0)throw ProtocolError(writing?"9P send failed":"9P receive failed");
+                if(n<=0)throw ProtocolError(std::string(writing?"9P send failed":"9P receive failed")+
+                    " (Winsock "+std::to_string(n==0?WSAECONNRESET:WSAGetLastError())+")");
                 bytes+=n;size-=static_cast<std::size_t>(n);
             }
         }
@@ -143,13 +144,17 @@ namespace
                 }
                 if(result)
                 {
-                    if(WSAGetLastError()!=WSAEWOULDBLOCK)throw ProtocolError("Cannot connect to 9P server");
+                    auto connectError=WSAGetLastError();
+                    if(connectError!=WSAEWOULDBLOCK)throw ProtocolError("Cannot connect to 9P server (Winsock "+std::to_string(connectError)+")");
                     fd_set writable,errors;FD_ZERO(&writable);FD_ZERO(&errors);FD_SET(Socket,&writable);FD_SET(Socket,&errors);
                     timeval timeout{5,0};
-                    if(select(0,nullptr,&writable,&errors,&timeout)<=0)throw ProtocolError("9P connection timed out");
+                    auto selected=select(0,nullptr,&writable,&errors,&timeout);
+                    if(selected<=0)throw ProtocolError("9P connection failed (Winsock "+
+                        std::to_string(selected==0?WSAETIMEDOUT:WSAGetLastError())+")");
                     int error=0,length=sizeof(error);
-                    if(getsockopt(Socket,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&length)||error)
-                        throw ProtocolError("9P connection failed");
+                    if(getsockopt(Socket,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&error),&length))
+                        throw ProtocolError("9P connection failed (Winsock "+std::to_string(WSAGetLastError())+")");
+                    if(error)throw ProtocolError("9P connection failed (Winsock "+std::to_string(error)+")");
                 }
                 nonblocking=0;
                 DWORD timeout=5000;
