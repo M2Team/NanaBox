@@ -26,6 +26,10 @@
 #include "RuntimeService.h"
 #include "PowerTransition.h"
 #include "Plan9Reconciliation.h"
+#include "CheckpointTree.h"
+#include "CheckpointPolicy.h"
+#include "CheckpointDisk.h"
+#include "CheckpointCatalog.h"
 #include "KeyboardText.h"
 #include "../GuestTool/WddmMapping.h"
 #include "QuickStartPage.h"
@@ -44,6 +48,7 @@
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
 #include <virtdisk.h>
+#include <aclapi.h>
 #pragma comment(lib, "virtdisk.lib")
 
 #include <Mile.Project.Version.h>
@@ -122,6 +127,306 @@ int WINAPI wWinMain(
         auto Arguments = ::CommandLineToArgvW(::GetCommandLineW(), &Count);
         if (!Arguments) return static_cast<int>(::GetLastError());
         auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Arguments); });
+        if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--self-test-checkpoint-storage"))
+        {
+            if (Count != 3) return ERROR_INVALID_PARAMETER;
+            auto Root = std::filesystem::path(::GetAbsolutePath(Arguments[2]));
+            constexpr wchar_t TestDirectoryPrefix[] = L"NanaBox-CheckpointStorageTest-";
+            auto RootName = Root.filename().wstring();
+            if (Root == Root.root_path() || RootName.size() <= ARRAYSIZE(TestDirectoryPrefix) - 1 ||
+                ::_wcsnicmp(RootName.c_str(), TestDirectoryPrefix, ARRAYSIZE(TestDirectoryPrefix) - 1))
+                return ERROR_INVALID_PARAMETER;
+            std::error_code FsError;
+            if (std::filesystem::exists(Root, FsError))
+            {
+                if (FsError || !std::filesystem::is_directory(Root, FsError) || FsError ||
+                    std::filesystem::directory_iterator(Root) != std::filesystem::directory_iterator())
+                    return ERROR_ALREADY_EXISTS;
+                auto Attributes = ::GetFileAttributesW(Root.c_str());
+                if (Attributes == INVALID_FILE_ATTRIBUTES || (Attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                    return ERROR_ACCESS_DENIED;
+            }
+            else if (FsError || !std::filesystem::create_directories(Root, FsError) || FsError)
+                return ERROR_CANNOT_MAKE;
+
+            std::vector<std::wstring> CatalogDirectories;
+            int Result = 0;
+            std::string Stage = "Initialize";
+            try
+            {
+                auto Require = [](bool Condition, char const* Message)
+                {
+                    if (!Condition) throw std::runtime_error(Message);
+                };
+                auto Rejects = [](auto&& Action)
+                {
+                    try { Action(); }
+                    catch (...) { return true; }
+                    return false;
+                };
+                constexpr std::uint64_t DiskSize = 64ull * 1024 * 1024;
+                auto CreateEmptyDisk = [&](std::wstring const& Path, ULONG DeviceId)
+                {
+                    VIRTUAL_STORAGE_TYPE Type{};
+                    Type.DeviceId = DeviceId;
+                    Type.VendorId = VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT;
+                    CREATE_VIRTUAL_DISK_PARAMETERS Parameters{};
+                    Parameters.Version = CREATE_VIRTUAL_DISK_VERSION_2;
+                    Parameters.Version2.MaximumSize = DiskSize;
+                    Parameters.Version2.SectorSizeInBytes = 512;
+                    HANDLE Raw = nullptr;
+                    auto Error = ::CreateVirtualDisk(&Type, Path.c_str(), VIRTUAL_DISK_ACCESS_NONE,
+                        nullptr, CREATE_VIRTUAL_DISK_FLAG_NONE, 0, &Parameters, nullptr, &Raw);
+                    winrt::check_hresult(HRESULT_FROM_WIN32(Error));
+                    winrt::handle Disk(Raw);
+                };
+                auto SameDiskInfo = [](NanaBox::CheckpointDiskInformation const& Left,
+                    NanaBox::CheckpointDiskInformation const& Right)
+                {
+                    return Left.Identifier == Right.Identifier && Left.BackingIdentity == Right.BackingIdentity &&
+                        Left.VirtualSize == Right.VirtualSize &&
+                        Left.SectorSize == Right.SectorSize && Left.StorageType == Right.StorageType;
+                };
+                auto ReadParentId = [](std::wstring const& Path)
+                {
+                    VIRTUAL_STORAGE_TYPE Type{};
+                    Type.DeviceId = VIRTUAL_STORAGE_TYPE_DEVICE_UNKNOWN;
+                    Type.VendorId = VIRTUAL_STORAGE_TYPE_VENDOR_UNKNOWN;
+                    OPEN_VIRTUAL_DISK_PARAMETERS Parameters{};
+                    Parameters.Version = OPEN_VIRTUAL_DISK_VERSION_1;
+                    HANDLE Raw = nullptr;
+                    auto Error = ::OpenVirtualDisk(&Type, Path.c_str(), VIRTUAL_DISK_ACCESS_GET_INFO,
+                        OPEN_VIRTUAL_DISK_FLAG_NONE, &Parameters, &Raw);
+                    winrt::check_hresult(HRESULT_FROM_WIN32(Error));
+                    winrt::handle Disk(Raw);
+                    GET_VIRTUAL_DISK_INFO Information{};
+                    Information.Version = GET_VIRTUAL_DISK_INFO_PARENT_IDENTIFIER;
+                    ULONG Size = sizeof(Information);
+                    winrt::check_hresult(HRESULT_FROM_WIN32(::GetVirtualDiskInformation(
+                        Disk.get(), &Size, &Information, nullptr)));
+                    return winrt::guid(Information.ParentIdentifier);
+                };
+                auto VerifyFormat = [&](std::wstring const& Extension, ULONG DeviceId, bool TestMerge)
+                {
+                    auto ParentPath = (Root / (L"parent" + Extension)).wstring();
+                    auto ChildPath = (Root / (L"child" + Extension)).wstring();
+                    Stage = std::string("Create empty ") +
+                        (DeviceId == VIRTUAL_STORAGE_TYPE_DEVICE_VHD ? "VHD" : "VHDX") + " parent";
+                    CreateEmptyDisk(ParentPath, DeviceId);
+                    Stage = "Query empty parent metadata";
+                    auto ParentBefore = NanaBox::QueryCheckpointDisk(ParentPath);
+                    Require(ParentBefore.VirtualSize == DiskSize && ParentBefore.SectorSize == 512 &&
+                        ParentBefore.StorageType == DeviceId, "empty parent metadata mismatch");
+
+                    Stage = "Create differencing child";
+                    auto Child = NanaBox::CreateCheckpointDiskChild(ParentPath, ChildPath);
+                    Stage = "Verify child and parent metadata";
+                    auto ChildParent = NanaBox::QueryCheckpointDisk(ChildPath);
+                    Require(!Child.BackingIdentity.empty() &&
+                        Child.BackingIdentity != ParentBefore.BackingIdentity &&
+                        (DeviceId != VIRTUAL_STORAGE_TYPE_DEVICE_VHD || Child.Identifier != ParentBefore.Identifier) &&
+                        Child.VirtualSize == ParentBefore.VirtualSize && Child.SectorSize == ParentBefore.SectorSize &&
+                        Child.StorageType == ParentBefore.StorageType && SameDiskInfo(Child, ChildParent),
+                        "child metadata mismatch");
+                    Require(ReadParentId(ChildPath) == ParentBefore.Identifier, "child parent identifier mismatch");
+                    auto ParentAfterCreate = NanaBox::QueryCheckpointDisk(ParentPath);
+                    Require(SameDiskInfo(ParentBefore, ParentAfterCreate), "child creation modified parent metadata");
+
+                    Require(Rejects([&] { (void)NanaBox::CreateCheckpointDiskChild(ParentPath, ChildPath); }),
+                        "existing child was overwritten");
+                    Require(Rejects([&] { (void)NanaBox::CreateCheckpointDiskChild(ParentPath, ParentPath); }),
+                        "self-child path was accepted");
+                    Require(SameDiskInfo(Child, NanaBox::QueryCheckpointDisk(ChildPath)) &&
+                        SameDiskInfo(ParentBefore, NanaBox::QueryCheckpointDisk(ParentPath)),
+                        "rejected child creation changed a disk");
+
+                    if (TestMerge)
+                    {
+                        Stage = "Reject wrong expected merge identifier";
+                        auto WrongExpectedChild = Child;
+                        WrongExpectedChild.Identifier = winrt::guid("11111111-2222-4333-8444-555555555555");
+                        Require(Rejects([&]
+                        {
+                            (void)NanaBox::MergeDetachedCheckpointChildIntoParent(
+                                ChildPath, ParentPath, WrongExpectedChild, ParentBefore);
+                        }), "merge accepted an incorrect expected child identifier");
+                        Require(SameDiskInfo(Child, NanaBox::QueryCheckpointDisk(ChildPath)) &&
+                            SameDiskInfo(ParentBefore, NanaBox::QueryCheckpointDisk(ParentPath)),
+                            "rejected merge changed a disk");
+
+                        Stage = "Reject wrong expected child backing identity";
+                        auto WrongExpectedBacking = Child;
+                        WrongExpectedBacking.BackingIdentity += "-wrong";
+                        Require(Rejects([&]
+                        {
+                            (void)NanaBox::MergeDetachedCheckpointChildIntoParent(
+                                ChildPath, ParentPath, WrongExpectedBacking, ParentBefore);
+                        }), "merge accepted an incorrect expected child backing identity");
+                        Require(SameDiskInfo(Child, NanaBox::QueryCheckpointDisk(ChildPath)) &&
+                            SameDiskInfo(ParentBefore, NanaBox::QueryCheckpointDisk(ParentPath)),
+                            "wrong backing identity rejection changed a disk");
+
+                        Stage = "Reject a different expected parent path";
+                        auto AlternateParentPath = (Root / L"alternate-parent.vhdx").wstring();
+                        CreateEmptyDisk(AlternateParentPath, DeviceId);
+                        auto AlternateParent = NanaBox::QueryCheckpointDisk(AlternateParentPath);
+                        Require(AlternateParent.BackingIdentity != ParentBefore.BackingIdentity &&
+                            Rejects([&]
+                            {
+                                (void)NanaBox::MergeDetachedCheckpointChildIntoParent(
+                                    ChildPath, AlternateParentPath, Child, ParentBefore);
+                            }), "merge accepted an incorrect parent path");
+                        Require(SameDiskInfo(Child, NanaBox::QueryCheckpointDisk(ChildPath)) &&
+                            SameDiskInfo(ParentBefore, NanaBox::QueryCheckpointDisk(ParentPath)) &&
+                            SameDiskInfo(AlternateParent, NanaBox::QueryCheckpointDisk(AlternateParentPath)),
+                            "wrong parent path rejection changed a disk");
+
+                        Stage = "Merge isolated sole child";
+                        auto Progress = [](std::uint64_t, std::uint64_t) {};
+                        auto Merge = NanaBox::MergeDetachedCheckpointChildIntoParent(
+                            ChildPath, ParentPath, Child, ParentBefore, Progress);
+                        Require(Merge == NanaBox::CheckpointDiskMergeResult::Complete,
+                            "exclusive single-child merge did not complete");
+                        Require(std::filesystem::exists(ChildPath), "merge helper deleted its source file");
+                        auto ParentAfterMerge = NanaBox::QueryCheckpointDisk(ParentPath);
+                        Require(ParentAfterMerge.Identifier == ParentBefore.Identifier &&
+                            ParentAfterMerge.BackingIdentity == ParentBefore.BackingIdentity &&
+                            ParentAfterMerge.VirtualSize == ParentBefore.VirtualSize &&
+                            ParentAfterMerge.SectorSize == ParentBefore.SectorSize,
+                            "merge changed the parent identity or virtual geometry");
+                    }
+                };
+
+                VerifyFormat(L".vhd", VIRTUAL_STORAGE_TYPE_DEVICE_VHD, false);
+                VerifyFormat(L".vhdx", VIRTUAL_STORAGE_TYPE_DEVICE_VHDX, true);
+
+                auto CheckTrustedAcl = [&](std::wstring const& Path)
+                {
+                    Stage = "Verify protected catalog ACL";
+                    PSID Owner = nullptr; PACL Acl = nullptr; PSECURITY_DESCRIPTOR Descriptor = nullptr;
+                    auto Error = ::GetNamedSecurityInfoW(const_cast<LPWSTR>(Path.c_str()), SE_FILE_OBJECT,
+                        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &Owner, nullptr, &Acl, nullptr, &Descriptor);
+                    winrt::check_hresult(HRESULT_FROM_WIN32(Error));
+                    auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Descriptor); });
+                    Require(Owner && (::IsWellKnownSid(Owner, WinLocalSystemSid) ||
+                        ::IsWellKnownSid(Owner, WinBuiltinAdministratorsSid)) && Acl && ::IsValidAcl(Acl),
+                        "checkpoint metadata owner or ACL is not trusted");
+                    for (DWORD Index = 0; Index < Acl->AceCount; ++Index)
+                    {
+                        void* Raw = nullptr;
+                        winrt::check_bool(::GetAce(Acl, Index, &Raw));
+                        auto Ace = static_cast<ACCESS_ALLOWED_ACE*>(Raw);
+                        Require(Ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
+                            (::IsWellKnownSid(&Ace->SidStart, WinLocalSystemSid) ||
+                                ::IsWellKnownSid(&Ace->SidStart, WinBuiltinAdministratorsSid)),
+                            "checkpoint metadata ACL grants an untrusted principal");
+                    }
+                };
+
+                {
+                    Stage = "Create and read initial catalog";
+                    auto ConfigurationPath = (Root / L"catalog-owner-a.7b").wstring();
+                    NanaBox::CheckpointCatalogStore Store(ConfigurationPath);
+                    CatalogDirectories.push_back(Store.Directory());
+                    auto Initial = Store.Read();
+                    Require(!Initial.Exists && Initial.Value.at("Revision") == 0 &&
+                        Initial.Value.at("Checkpoints").is_array() && Initial.Value.at("Checkpoints").empty(),
+                        "catalog initial snapshot is invalid");
+
+                    auto Next = Initial.Value;
+                    Next["Checkpoints"] = nlohmann::json::array();
+                    Stage = "Commit initial catalog and verify ACL/CAS";
+                    auto Committed = Store.Commit(Initial, Next);
+                    Require(Committed.Exists && Committed.Value.at("Revision") == 1 &&
+                        Committed.Value.at("OwnerConfiguration") == winrt::to_string(
+                            winrt::hstring(::GetAbsolutePath(ConfigurationPath))),
+                        "catalog initial commit or owner binding failed");
+                    auto CatalogDirectory = Store.Directory();
+                    CheckTrustedAcl(CatalogDirectory);
+                    CheckTrustedAcl((std::filesystem::path(CatalogDirectory) / L"catalog.json").wstring());
+                    Require(Rejects([&] { (void)Store.Commit(Initial, Next); }), "stale catalog CAS was accepted");
+
+                    Stage = "Begin operation and enforce single owner";
+                    auto Operation = Store.BeginOperation(Committed, "Create", {{"Test", true}});
+                    Require(Operation.Exists && Operation.Value.at("Phase") == "Prepared" &&
+                        Operation.Value.at("BaseRevision") == Committed.Value.at("Revision"),
+                        "operation journal was not initialized correctly");
+                    CheckTrustedAcl((std::filesystem::path(CatalogDirectory) / L"operation.json").wstring());
+                    Require(Rejects([&] { (void)Store.BeginOperation(Committed, "Delete", {{"Other", true}}); }),
+                        "a second operation owner was accepted");
+                    Require(Rejects([&] { (void)Store.Commit(Committed, Next); }),
+                        "catalog commit bypassed an active operation");
+
+                    Stage = "Advance journal with CAS";
+                    auto Advanced = Store.AdvanceOperation(Operation, "DiskCreated", {{"ChildPath", "synthetic"}});
+                    Require(Advanced.Value.at("Revision") == Operation.Value.at("Revision").get<std::uint64_t>() + 1 &&
+                        Advanced.Value.at("Phase") == "DiskCreated", "operation advance failed");
+                    Require(Rejects([&] { (void)Store.AdvanceOperation(Operation, "Stale", nlohmann::json::object()); }),
+                        "stale operation journal CAS was accepted");
+
+                    auto NewCatalog = Committed.Value;
+                    auto CheckpointId = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+                    NewCatalog["Checkpoints"] = nlohmann::json::array({
+                        {{"Id", CheckpointId}, {"ParentId", ""}, {"Name", "isolated-test"},
+                            {"CreatedUtc", "2026-01-01T00:00:00Z"}, {"Mode", "Standard"}}});
+                    NewCatalog["CurrentParentId"] = CheckpointId;
+                    Stage = "Require publish before completion";
+                    Require(Rejects([&] { Store.CompleteOperation(Advanced); }),
+                        "unpublished operation was completed");
+                    Stage = "Publish catalog and complete journal";
+                    auto Published = Store.PublishOperation(Committed, Advanced, NewCatalog);
+                    Require(Published.Value.at("LastOperationId") == Advanced.Value.at("Id") &&
+                        Published.Value.at("Revision") == 2, "published catalog is not linked to operation");
+                    Store.CompleteOperation(Advanced);
+                    Require(!Store.ReadOperation().Exists, "completed operation journal remains present");
+
+                    Stage = "Reject cross-configuration operation";
+                    auto OtherConfiguration = (Root / L"catalog-owner-b.7b").wstring();
+                    NanaBox::CheckpointCatalogStore Other(OtherConfiguration);
+                    CatalogDirectories.push_back(Other.Directory());
+                    auto OtherSnapshot = Other.Read();
+                    Require(!OtherSnapshot.Exists && !Other.ReadOperation().Exists &&
+                        Rejects([&] { (void)Other.AdvanceOperation(Advanced, "CrossConfig", nlohmann::json::object()); }) &&
+                        !Other.ReadOperation().Exists,
+                        "operation from another configuration was accepted");
+                    Require(Other.Directory() != Store.Directory(), "configuration catalogs share a directory");
+                    CheckTrustedAcl(Other.Directory());
+                }
+            }
+            catch (...)
+            {
+                auto Error = Mile::WinRT::ToHResultError();
+                std::fprintf(stderr, "Checkpoint storage self-test failed during %s: 0x%08X %s\n",
+                    Stage.c_str(), static_cast<unsigned>(Error.code()), winrt::to_string(Error.message()).c_str());
+                Result = 1;
+            }
+
+            auto DeleteCatalogDirectory = [&](std::wstring const& Directory)
+            {
+                if (Directory.empty()) return true;
+                PWSTR ProgramData = nullptr;
+                if (FAILED(::SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &ProgramData))) return false;
+                auto Free = Mile::ScopeExitTaskHandler([&]() { ::CoTaskMemFree(ProgramData); });
+                auto Prefix = (std::filesystem::path(ProgramData) / L"NanaBox" / L"Checkpoints").wstring();
+                Prefix += L"\\";
+                if (Directory.size() <= Prefix.size() || ::_wcsnicmp(Directory.c_str(), Prefix.c_str(), Prefix.size())) return false;
+                auto CatalogFile = (std::filesystem::path(Directory) / L"catalog.json").wstring();
+                auto OperationFile = (std::filesystem::path(Directory) / L"operation.json").wstring();
+                if (::GetFileAttributesW(CatalogFile.c_str()) != INVALID_FILE_ATTRIBUTES && !::DeleteFileW(CatalogFile.c_str())) return false;
+                if (::GetFileAttributesW(OperationFile.c_str()) != INVALID_FILE_ATTRIBUTES && !::DeleteFileW(OperationFile.c_str())) return false;
+                return ::RemoveDirectoryW(Directory.c_str()) != FALSE || ::GetLastError() == ERROR_PATH_NOT_FOUND;
+            };
+            for (auto const& Directory : CatalogDirectories)
+                if (!DeleteCatalogDirectory(Directory)) Result = 1;
+            if (Result == 0)
+            {
+                std::error_code CleanupError;
+                std::filesystem::remove_all(Root, CleanupError);
+                if (CleanupError) Result = 1;
+            }
+            return Result;
+        }
         if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--runtime-worker"))
         {
             if (Count < 3 || Count > 5) return ERROR_INVALID_PARAMETER;
@@ -348,7 +653,7 @@ int WINAPI wWinMain(
                 auto RoundTrip = NanaBox::DeserializeConfiguration(NanaBox::SerializeConfiguration(Storage));
                 if (RoundTrip.Version != 2 || RoundTrip.ScsiDevices[0].Location != 2 || RoundTrip.ScsiDevices[1].Location != 1) return 72;
                 auto Future = nlohmann::json::parse(NanaBox::SerializeConfiguration(RoundTrip));
-                Future["NanaBox"]["Version"] = 4;
+                Future["NanaBox"]["Version"] = 5;
                 bool FutureRejected = false;
                 try { (void)NanaBox::DeserializeConfiguration(Future.dump()); } catch (...) { FutureRejected = true; }
                 if (!FutureRejected) return 72;
@@ -784,6 +1089,210 @@ int WINAPI wWinMain(
                 auto Reloaded = NanaBox::DeserializeConfiguration(NanaBox::SerializeConfiguration(SecuredConfig));
                 if (Reloaded.Version != 3 || !NanaBox::SameNetworkPortSettings(Port, Reloaded.NetworkAdapters.at(0).PortSettings)) return 75;
                 if (NanaBox::FromNetworkAdapterConfiguration(Before).contains("PortSettings")) return 75;
+            }
+            {
+                auto Invalid = [](auto&& Action)
+                {
+                    try { Action(); }
+                    catch (...) { return true; }
+                    return false;
+                };
+                auto Dynamic = Before;
+                Dynamic.MacAddressMode = "Dynamic";
+                Dynamic.MacAddress = "00-15-5D-12-34-56";
+                if (!NanaBox::UsesDynamicMacAddress(Dynamic) ||
+                    !NanaBox::RequestedEndpointMacAddress(Dynamic).empty() ||
+                    NanaBox::RequestedEndpointMacAddress(Dynamic, true) != "00-15-5D-12-34-56") return 97;
+
+                auto Static = Before;
+                Static.MacAddressMode = "Static";
+                Static.MacAddress = "00:15:5d:12:34:56";
+                if (NanaBox::UsesDynamicMacAddress(Static) ||
+                    NanaBox::RequestedEndpointMacAddress(Static) != "00-15-5D-12-34-56" ||
+                    NanaBox::NormalizeNetworkMacAddress("00155d123456") != "00-15-5D-12-34-56" ||
+                    NanaBox::NormalizeNetworkMacAddress("00-15-5d-12-34-56") != "00-15-5D-12-34-56") return 97;
+
+                auto LegacyFixed = Before;
+                LegacyFixed.MacAddressMode.clear();
+                LegacyFixed.MacAddress = "00:15:5d:12:34:56";
+                auto LegacyDynamic = LegacyFixed;
+                LegacyDynamic.MacAddress.clear();
+                if (NanaBox::UsesDynamicMacAddress(LegacyFixed) ||
+                    NanaBox::RequestedEndpointMacAddress(LegacyFixed) != LegacyFixed.MacAddress ||
+                    !NanaBox::RequestedEndpointMacAddress(LegacyDynamic).empty() ||
+                    !NanaBox::UsesDynamicMacAddress(LegacyDynamic)) return 97;
+
+                auto BadMode = Before;
+                BadMode.MacAddressMode = "Automatic";
+                if (!Invalid([&] { NanaBox::ValidateNetworkMacConfiguration(BadMode); })) return 97;
+                auto JsonAdapter = NanaBox::FromNetworkAdapterConfiguration(Before);
+                JsonAdapter["MacAddressMode"] = 7;
+                if (!Invalid([&] { (void)NanaBox::ToNetworkAdapterConfiguration(JsonAdapter); })) return 97;
+                JsonAdapter["MacAddressMode"] = "";
+                if (!Invalid([&] { (void)NanaBox::ToNetworkAdapterConfiguration(JsonAdapter); })) return 97;
+
+                for (auto const& BadMac : {std::string("01-00-5E-00-00-01"), std::string("00-00-00-00-00-00"),
+                    std::string("GG-15-5D-12-34-56"), std::string("00-15:5D-12-34-56")})
+                {
+                    auto Bad = Static;
+                    Bad.MacAddress = BadMac;
+                    if (!Invalid([&] { NanaBox::ValidateNetworkMacConfiguration(Bad); }) ||
+                        !Invalid([&] { (void)NanaBox::RequestedEndpointMacAddress(Bad); })) return 97;
+                }
+
+                for (std::uint32_t Version : {1u, 2u, 3u})
+                {
+                    auto LegacyConfig = Config;
+                    LegacyConfig.Version = Version;
+                    LegacyConfig.NetworkAdapters = {LegacyDynamic};
+                    auto Text = NanaBox::SerializeConfiguration(LegacyConfig);
+                    auto Serialized = nlohmann::json::parse(Text);
+                    if (Serialized["NanaBox"]["Version"] != Version ||
+                        NanaBox::DeserializeConfiguration(Text).Version != Version) return 97;
+                }
+                auto MacConfig = Config;
+                MacConfig.Version = 1;
+                MacConfig.NetworkAdapters = {Static};
+                auto MacText = NanaBox::SerializeConfiguration(MacConfig);
+                auto MacJson = nlohmann::json::parse(MacText);
+                auto MacRoundTrip = NanaBox::DeserializeConfiguration(MacText);
+                if (MacJson["NanaBox"]["Version"] != 4 || MacRoundTrip.Version != 4 ||
+                    MacRoundTrip.NetworkAdapters.size() != 1 ||
+                    MacRoundTrip.NetworkAdapters[0].MacAddressMode != "Static" ||
+                    NanaBox::RequestedEndpointMacAddress(MacRoundTrip.NetworkAdapters[0]) != "00-15-5D-12-34-56") return 97;
+                MacJson["NanaBox"]["Version"] = 5;
+                if (!Invalid([&] { (void)NanaBox::DeserializeConfiguration(MacJson.dump()); })) return 97;
+
+                auto ActualDynamic = Before;
+                ActualDynamic.EndpointId = "dynamic-mac-self-test";
+                ActualDynamic.MacAddressMode = "Dynamic";
+                ActualDynamic.MacAddress = "00-15-5D-11-22-33";
+                auto DesiredDynamic = ActualDynamic;
+                DesiredDynamic.MacAddress = "00-15-5D-44-55-66";
+                unsigned DeviceChanges = 0;
+                auto DynamicResult = NanaBox::ReconcileNetworkAdapters(
+                    std::vector{ActualDynamic}, std::vector{DesiredDynamic},
+                    [&](auto&) { ++DeviceChanges; }, [&](auto&) { ++DeviceChanges; },
+                    [](auto const&, char const*) {});
+                if (!NanaBox::SameNetworkAdapter(ActualDynamic, DesiredDynamic) || DeviceChanges ||
+                    DynamicResult.size() != 1 || DynamicResult[0].MacAddress != ActualDynamic.MacAddress) return 97;
+            }
+
+            {
+                auto Invalid = [](auto&& Action)
+                {
+                    try { Action(); }
+                    catch (...) { return true; }
+                    return false;
+                };
+                using NanaBox::CheckpointTreeEntry;
+                auto Entry = [](std::string Id, std::string ParentId, std::string Name,
+                    std::string Created, std::string Mode = "Standard")
+                {
+                    return CheckpointTreeEntry{std::move(Id), std::move(ParentId),
+                        std::move(Name), std::move(Created), std::move(Mode)};
+                };
+                constexpr auto A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+                constexpr auto B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+                constexpr auto C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+                constexpr auto D = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+                constexpr auto E = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+                constexpr auto F = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+                auto Tree = NanaBox::BuildCheckpointTree({
+                    Entry(A, "", "root-a", "2026-01-01"),
+                    Entry(B, A, "branch-a1", "2026-01-02"),
+                    Entry(C, A, "branch-a2", "2026-01-03"),
+                    Entry(D, B, "leaf-a1", "2026-01-04"),
+                    Entry(E, "", "root-b", "2026-01-05", "Production"),
+                    Entry(F, E, "leaf-b", "2026-01-06")}, D);
+                if (Tree.Entries.size() != 6 || Tree.Roots.size() != 2 ||
+                    Tree.Children.at(A).size() != 2 || Tree.Children.at(B).size() != 1 ||
+                    Tree.Children.at(E).size() != 1 || Tree.CurrentParentId != D ||
+                    Tree.Entries.at(E).Mode != "Production") return 98;
+
+                auto Normalized = NanaBox::BuildCheckpointTree({
+                    Entry("{BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB}",
+                        "{AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA}", "child", "1"),
+                    Entry("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "", "root", "0")},
+                    "{BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB}");
+                if (!Normalized.Entries.count(B) || !Normalized.Entries.at(B).ParentId.size() ||
+                    Normalized.Entries.at(B).ParentId != A || Normalized.CurrentParentId != B) return 98;
+
+                auto RejectTree = [&](std::vector<CheckpointTreeEntry> Entries)
+                {
+                    return Invalid([&] { (void)NanaBox::BuildCheckpointTree(Entries); });
+                };
+                if (!RejectTree({Entry(A, "", "one", "1"),
+                        Entry("{AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA}", "", "duplicate", "2")}) ||
+                    !RejectTree({Entry(A, A, "self", "1")}) ||
+                    !RejectTree({Entry(A, B, "dangling", "1")}) ||
+                    !RejectTree({Entry(A, B, "cycle-a", "1"), Entry(B, A, "cycle-b", "2")}) ||
+                    !Invalid([&] { (void)NanaBox::BuildCheckpointTree({Entry(A, "", "root", "1")}, B); })) return 98;
+
+                auto SingleRemoval = NanaBox::PlanCheckpointRemoval(Tree, B, false);
+                auto SingleTree = NanaBox::BuildCheckpointTree(SingleRemoval.Remaining, SingleRemoval.CurrentParentId);
+                if (SingleRemoval.Removed.size() != 1 || SingleRemoval.Removed[0] != B ||
+                    SingleTree.Entries.size() != 5 || SingleTree.Entries.at(D).ParentId != A ||
+                    SingleRemoval.CurrentParentId != D || SingleTree.Entries.count(C) != 1 ||
+                    SingleTree.Entries.count(E) != 1 || SingleTree.Entries.count(F) != 1) return 98;
+                auto SubtreeRemoval = NanaBox::PlanCheckpointRemoval(Tree, B, true);
+                auto Subtree = NanaBox::BuildCheckpointTree(SubtreeRemoval.Remaining, SubtreeRemoval.CurrentParentId);
+                if (SubtreeRemoval.Removed.size() != 2 || Subtree.Entries.size() != 4 ||
+                    Subtree.Entries.count(B) || Subtree.Entries.count(D) ||
+                    Subtree.Entries.count(C) != 1 || Subtree.Entries.count(E) != 1 ||
+                    Subtree.Entries.count(F) != 1 || SubtreeRemoval.CurrentParentId != A) return 98;
+                auto RemoveCurrentSingle = NanaBox::PlanCheckpointRemoval(Tree, D, false);
+                if (RemoveCurrentSingle.CurrentParentId != B ||
+                    NanaBox::BuildCheckpointTree(RemoveCurrentSingle.Remaining, RemoveCurrentSingle.CurrentParentId)
+                        .Entries.size() != 5 ||
+                    !Invalid([&] { (void)NanaBox::PlanCheckpointRemoval(Tree, "not-present", false); })) return 98;
+
+                auto Parsed = NanaBox::ParseCheckpointTreeEntries(nlohmann::json::array({
+                    {{"Id", A}, {"ParentId", ""}, {"Name", "root"}, {"CreatedUtc", "now"}, {"Mode", "Standard"}},
+                    {{"Id", B}, {"ParentId", A}, {"Name", "child"}, {"CreatedUtc", "later"}, {"Mode", "Production"}}}));
+                if (Parsed.size() != 2 || Parsed[1].Mode != "Production" ||
+                    !Invalid([&] { (void)NanaBox::ParseCheckpointTreeEntries(nlohmann::json::object()); }) ||
+                    !Invalid([&] { (void)NanaBox::ParseCheckpointTreeEntries(nlohmann::json::array({{{"Id", 7}}})); }) ||
+                    !Invalid([&] { (void)NanaBox::ParseCheckpointTreeEntries(nlohmann::json::array({
+                        {{"Id", A}, {"Mode", "Automatic"}}})); }) ||
+                    !Invalid([&] { (void)NanaBox::ParseCheckpointTreeEntries(nlohmann::json::array({
+                        {{"Id", A}, {"ParentId", 3}}})); })) return 98;
+
+                using NanaBox::CheckpointMode;
+                using NanaBox::CheckpointPolicy;
+                using NanaBox::CheckpointCaptureCapabilities;
+                auto StoppedStandard = CheckpointPolicy{};
+                StoppedStandard.Mode = CheckpointMode::Standard;
+                auto Plan = NanaBox::PlanCheckpointCapture(StoppedStandard, false, {});
+                if (Plan.ActualMode != CheckpointMode::Standard || Plan.CaptureMemory || Plan.QuiesceGuest) return 98;
+                auto StoppedProduction = CheckpointPolicy{};
+                StoppedProduction.Mode = CheckpointMode::Production;
+                Plan = NanaBox::PlanCheckpointCapture(StoppedProduction, false, {});
+                if (Plan.ActualMode != CheckpointMode::Production || Plan.CaptureMemory || Plan.QuiesceGuest) return 98;
+
+                auto RunningStandard = StoppedStandard;
+                if (!Invalid([&] { (void)NanaBox::PlanCheckpointCapture(RunningStandard, true, {}); })) return 98;
+                Plan = NanaBox::PlanCheckpointCapture(RunningStandard, true, {true, false});
+                if (Plan.ActualMode != CheckpointMode::Standard || !Plan.CaptureMemory || Plan.QuiesceGuest) return 98;
+
+                Plan = NanaBox::PlanCheckpointCapture(StoppedProduction, true, {false, true});
+                if (Plan.ActualMode != CheckpointMode::Production || Plan.CaptureMemory || !Plan.QuiesceGuest) return 98;
+                auto Fallback = StoppedProduction;
+                Fallback.FallbackToStandard = true;
+                Plan = NanaBox::PlanCheckpointCapture(Fallback, true, {true, false});
+                if (Plan.RequestedMode != CheckpointMode::Production || Plan.ActualMode != CheckpointMode::Standard ||
+                    !Plan.FellBackToStandard || !Plan.CaptureMemory || Plan.QuiesceGuest) return 98;
+                Fallback.FallbackToStandard = false;
+                if (!Invalid([&] { (void)NanaBox::PlanCheckpointCapture(Fallback, true, {true, false}); }) ||
+                    !Invalid([&] { (void)NanaBox::PlanCheckpointCapture(Fallback, true, {false, false}); })) return 98;
+                auto Disabled = RunningStandard;
+                Disabled.Enabled = false;
+                if (!Invalid([&] { (void)NanaBox::PlanCheckpointCapture(Disabled, false, {}); })) return 98;
+
+                if (!Invalid([&] { (void)NanaBox::ParseCheckpointPolicy(nlohmann::json::array()); }) ||
+                    !Invalid([&] { (void)NanaBox::ParseCheckpointPolicy({{"Mode", 1}}); }) ||
+                    !Invalid([&] { (void)NanaBox::ParseCheckpointPolicy({{"Mode", "Unknown"}}); }) ||
+                    !Invalid([&] { (void)NanaBox::ParseCheckpointPolicy({{"Enabled", "yes"}}); })) return 98;
             }
 
             if (!NanaBox::IsEndpointOwnedBy(LR"({"Owner":"SelfTest"})", "SelfTest") ||

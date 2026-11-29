@@ -52,6 +52,9 @@
     <ClCompile Include="ConfigurationManager.cpp" />
     <ClCompile Include="VirtualMachineRuntime.cpp" />
     <ClCompile Include="RuntimeControl.cpp" />
+    <ClCompile Include="CheckpointConfirmation.cpp" />
+    <ClCompile Include="CheckpointDisk.cpp" />
+    <ClCompile Include="CheckpointCatalog.cpp" />
     <ClCompile Include="RuntimeService.cpp" />
     <ClCompile Include="HostCompute.cpp" />
     <ClCompile Include="MirroredNetworking.cpp" />
@@ -210,6 +213,11 @@
     <ClInclude Include="WorkspaceCatalog.h" />
     <ClInclude Include="ScsiTopology.h" />
     <ClInclude Include="NetworkPortSettings.h" />
+    <ClInclude Include="CheckpointTree.h" />
+    <ClInclude Include="CheckpointPolicy.h" />
+    <ClInclude Include="CheckpointConfirmation.h" />
+    <ClInclude Include="CheckpointDisk.h" />
+    <ClInclude Include="CheckpointCatalog.h" />
     <ClInclude Include="ScsiReconciliation.h" />
     <ClInclude Include="RuntimeControl.h" />
     <ClInclude Include="RuntimeService.h" />
