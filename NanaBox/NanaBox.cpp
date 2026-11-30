@@ -26,6 +26,7 @@
 #include "RuntimeService.h"
 #include "GuestFilesystemHost.h"
 #include "GuestFilesystemDesktopLaunch.h"
+#include "GuestFilesystemInventoryRpc.h"
 #include "PowerTransition.h"
 #include "Plan9Reconciliation.h"
 #include "CheckpointTree.h"
@@ -122,13 +123,17 @@ int WINAPI wWinMain(
     UNREFERENCED_PARAMETER(lpCmdLine);
     // Apply the same loader policy to service/worker and test entry points.
     if (!::SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return static_cast<int>(::GetLastError());
-
+    bool RunSelfTest=false,RunDiskSelfTest=false;
 
     {
         int Count = 0;
         auto Arguments = ::CommandLineToArgvW(::GetCommandLineW(), &Count);
         if (!Arguments) return static_cast<int>(::GetLastError());
         auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Arguments); });
+        if(Count>1&&0==::_wcsicmp(Arguments[1],L"--self-test"))
+        {if(Count!=2)return ERROR_INVALID_PARAMETER;RunSelfTest=true;}
+        if(Count>1&&0==::_wcsicmp(Arguments[1],L"--disk-self-test"))
+        {if(Count!=2)return ERROR_INVALID_PARAMETER;RunDiskSelfTest=true;}
         if (Count > 1 && 0 == ::wcscmp(Arguments[1], L"--guest-broker-host"))
             return NanaBox::RunGuestFilesystemHost(Count,Arguments);
         if (Count > 1 && 0 == ::wcscmp(Arguments[1], L"--guest-files-desktop-start"))
@@ -453,6 +458,36 @@ int WINAPI wWinMain(
             if (Count != 4) return ERROR_INVALID_PARAMETER;
             return NanaBox::RunRuntimeService(Arguments[2], Arguments[3]);
         }
+        if (Count > 1 && (0 == ::_wcsicmp(Arguments[1], L"--guest-files-discover") ||
+            0 == ::_wcsicmp(Arguments[1], L"--guest-files-list")))
+        {
+            if (Count != 4) return ERROR_INVALID_PARAMETER;
+            try
+            {
+                bool All=0 == ::_wcsicmp(Arguments[1], L"--guest-files-list");
+                auto Text=::ReadAllTextFromUtf8TextFile(Arguments[2]);
+                if(Text.size()>65536)throw winrt::hresult_invalid_argument();
+                auto Request=nlohmann::json::parse(Text);
+                if(!Request.is_object())throw winrt::hresult_invalid_argument();
+                for(auto const& Item:Request.items())
+                    if(Item.key()!="ServiceName"&&(All||Item.key()!="Offset"))throw winrt::hresult_invalid_argument();
+                auto Service=winrt::to_hstring(Request.value("ServiceName",std::string("NanaBox.Runtime")));
+                auto Offset=Request.value("Offset",nlohmann::json(0));
+                if(!(Offset.is_number_unsigned()||Offset.is_number_integer())||
+                    (Offset.is_number_integer()&&Offset.get<std::int64_t>()<0)||Offset.get<std::uint64_t>()>UINT32_MAX)
+                    throw winrt::hresult_invalid_argument();
+                auto Response=All?NanaBox::GuestFilesystemInventoryRpc::RequestAll(Service.c_str()):
+                    NanaBox::GuestFilesystemInventoryRpc::RequestPage(Service.c_str(),Offset.get<std::uint32_t>());
+                ::WriteAllTextToUtf8TextFile(Arguments[3],Response.dump(2));return ERROR_SUCCESS;
+            }
+            catch(...)
+            {
+                auto Error=Mile::WinRT::ToHResultError();
+                try{::WriteAllTextToUtf8TextFile(Arguments[3],nlohmann::json{{"Success",false},
+                    {"HResult",static_cast<std::uint32_t>(Error.code())},{"Message",winrt::to_string(Error.message())}}.dump(2));}catch(...){}
+                return static_cast<int>(Error.code());
+            }
+        }
         if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--runtime-service-action"))
         {
             if (Count != 4) return ERROR_INVALID_PARAMETER;
@@ -543,11 +578,46 @@ int WINAPI wWinMain(
         }
     }
 
-    if (0 == ::_wcsicmp(lpCmdLine, L"--self-test"))
+    if (RunSelfTest)
     {
         try
         {
+            // Optional self-test-only breadcrumbs for diagnosing failures in a
+            // test block. Normal startup never reads this variable or writes a
+            // log. The existing JSON failure report remains unchanged.
+            auto SelfTestPhase = [](char const* Phase) noexcept
             {
+                try
+                {
+                    wchar_t ConfiguredPath[32768]{};
+                    auto Length = ::GetEnvironmentVariableW(L"NANABOX_SELF_TEST_LOG",
+                        ConfiguredPath, ARRAYSIZE(ConfiguredPath));
+                    if (!Length || Length >= ARRAYSIZE(ConfiguredPath) || !Phase) return;
+                    std::wstring LogPath(ConfiguredPath, Length);
+                    LogPath += L".phases.log";
+                    auto File = ::CreateFileW(LogPath.c_str(), FILE_APPEND_DATA,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                    if (File == INVALID_HANDLE_VALUE) return;
+                    char Line[128] = "phase=";
+                    std::size_t Position = 6;
+                    while (Phase[Position - 6] && Position < ARRAYSIZE(Line) - 3)
+                    {
+                        Line[Position] = Phase[Position - 6];
+                        ++Position;
+                    }
+                    Line[Position++] = '\r';
+                    Line[Position++] = '\n';
+                    DWORD Written = 0;
+                    ::WriteFile(File, Line, static_cast<DWORD>(Position), &Written, nullptr);
+                    ::FlushFileBuffers(File);
+                    ::CloseHandle(File);
+                }
+                catch (...) {}
+            };
+            SelfTestPhase("begin");
+            {
+                SelfTestPhase("command-line-text");
                 std::wstring Application, Path;
                 std::map<std::wstring, std::wstring> Options;
                 const std::vector<std::wstring> Prefixes{L"-", L"/", L"--"};
@@ -577,6 +647,7 @@ int WINAPI wWinMain(
                 }
             }
             {
+                SelfTestPhase("keyboard-text");
                 auto Batches = NanaBox::EncodeKeyboardText(L"aA\r\n\t");
                 if (Batches.size() != 1 || Batches[0].size() != 10 ||
                     Batches[0][0].ScanCode != 0x1e || Batches[0][2].ScanCode != 0x2a ||
@@ -630,6 +701,7 @@ int WINAPI wWinMain(
                 if (!Rejected) return 51;
             }
             {
+                SelfTestPhase("wddm-mapping");
                 auto M = NanaBox::Wddm::MakeMapping(L"gpu.inf_amd64_123", {L"sub\\x.dll", L"y.dll"}, true, true);
                 if (!M || M->Source != L"gpu.inf_amd64_123\\sub\\x.dll" ||
                     M->Destination != L"y.dll" || M->Directory != L"SysWOW64" || !M->WhenNewer) return 52;
@@ -640,15 +712,21 @@ int WINAPI wWinMain(
                     if (NanaBox::Wddm::MakeMapping(L"gpu", {Bad}, false, false)) return 52;
                 if (NanaBox::Wddm::MakeMapping(L"gpu", {L"a.dll", L"..\\x.dll"}, false, false)) return 52;
             }
+            SelfTestPhase("runtime-service");
             if (!NanaBox::RuntimeServiceSelfTest()) return 74;
+            SelfTestPhase("runtime-control");
             if (!NanaBox::RuntimeControlSelfTest()) return 73;
+            SelfTestPhase("guest-tools");
             if (!NanaBox::GuestToolsSelfTest()) return 33;
+            SelfTestPhase("host-management");
             if (!NanaBox::HostManagementSelfTest()) return 36;
+            SelfTestPhase("configuration-roundtrip");
             NanaBox::VirtualMachineConfiguration Config;
             Config.Name = "SelfTest";
             Config.GuestType = NanaBox::GuestType::Windows;
             Config.ProcessorCount = 2;
             Config.MemorySize = 2048;
+            SelfTestPhase("scsi-topology");
             {
                 auto Storage = Config;
                 Storage.ScsiDevices = {
@@ -760,6 +838,7 @@ int WINAPI wWinMain(
                 try { (void)NanaBox::DeserializeConfiguration(Saved.dump()); } catch (...) { Rejected = true; }
                 if (!Rejected) return 72;
             }
+            SelfTestPhase("keyboard-config-roundtrip");
             {
                 auto InputConfig = Config;
                 InputConfig.Keyboard.ClipboardWindowsUnicode = true;
@@ -779,6 +858,7 @@ int WINAPI wWinMain(
             if (!DefaultResources.AllowMemoryOvercommit || DefaultResources.EnableDeferredCommit ||
                 DefaultResources.ProcessorLimit || DefaultResources.ProcessorWeight ||
                 DefaultResources.StorageIopsMaximum || DefaultResources.StorageBandwidthMaximum) return 29;
+            SelfTestPhase("extended-hcs-settings");
             {
                 auto Extended = Config;
                 Extended.HcsSchemaMinor = 5;
@@ -803,10 +883,13 @@ int WINAPI wWinMain(
                     if (!Rejected) return 35;
                 }
             }
+            SelfTestPhase("hcs-boot-configuration");
             {
+                SelfTestPhase("uefi-default-configuration");
                 auto DefaultBoot = nlohmann::json::parse(NanaBox::MakeHcsConfiguration(Config));
                 if (!DefaultBoot.at("VirtualMachine").at("Chipset").contains("Uefi")) return 99;
 
+                SelfTestPhase("linux-direct-boot-configuration");
                 auto Direct = Config;
                 Direct.GuestType = NanaBox::GuestType::Linux;
                 Direct.HcsSchemaMinor = 1;
@@ -839,7 +922,9 @@ int WINAPI wWinMain(
                 InvalidDirect.AdditionalHcsSettings = R"({"Chipset":{"LinuxKernelDirect":{}}})";
                 if (!RejectDirect(InvalidDirect)) return 99;
             }
+            SelfTestPhase("plan9-share-validation");
             {
+                SelfTestPhase("plan9-share-model");
                 auto Shared = Config;
                 NanaBox::Plan9ShareConfiguration Share;
                 Share.Name = "Projects";
@@ -920,6 +1005,7 @@ int WINAPI wWinMain(
                 try { NanaBox::ValidatePlan9Shares(Shared); } catch (...) { Rejected = true; }
                 if (!Rejected) return 42;
             }
+            SelfTestPhase("plan9-share-reconciliation");
             {
                 NanaBox::Plan9ShareConfiguration Old, New, Added;
                 Old.Name = "Old"; Old.Path = "C:\\Old";
@@ -950,7 +1036,9 @@ int WINAPI wWinMain(
                         Adds != (Mode == 3 ? 3u : (Mode ? 1u : 2u)) || Reports != (Mode ? 1u : 0u)) return 44;
                 }
             }
+            SelfTestPhase("smb-share-reconciliation");
             {
+                SelfTestPhase("smb-share-model");
                 NanaBox::VirtualSmbShareConfiguration Old, Changed, Added, Removed;
                 Old.Name = "Projects"; Old.Path = "C:\\Projects";
                 Changed = Old; Changed.AutoMount = false;
@@ -986,6 +1074,7 @@ int WINAPI wWinMain(
                     2);
                 if (Actual.size() != 2 || Adds || Limits != 1 || Actual[0].AutoMount) return 53;
             }
+            SelfTestPhase("extended-configuration-model");
             Config.ProcessorLimit = 75000;
             Config.ProcessorWeight = 250;
             Config.EnableDeferredCommit = true;
@@ -1013,6 +1102,7 @@ int WINAPI wWinMain(
                 Vm.at("ComputeTopology").at("Memory").at("EnableDeferredCommit") != true ||
                 Vm.at("StorageQoS").at("IopsMaximum") != 1000 ||
                 Vm.at("StorageQoS").at("BandwidthMaximum") != 10485760) return 31;
+            SelfTestPhase("configuration-invalid-inputs");
             for (auto const& Invalid : {nlohmann::json{{"ProcessorLimit", 100001}},
                 nlohmann::json{{"ProcessorWeight", -1}}, nlohmann::json{{"StorageIopsMaximum", 1.5}},
                 nlohmann::json{{"AllowMemoryOvercommit", "true"}},
@@ -1047,6 +1137,7 @@ int WINAPI wWinMain(
             std::wstring File = std::wstring(Temp) + ::FromGuid(Id).c_str() + L".7b";
             auto Cleanup = Mile::ScopeExitTaskHandler([&]() { ::DeleteFileW(File.c_str()); });
             std::string Original = NanaBox::SerializeConfiguration(Config);
+            SelfTestPhase("configuration-file-persistence");
             ::WriteAllTextToUtf8TextFile(File, Original);
             auto Expected = ::ReadAllTextFromUtf8TextFile(File);
             Config.Name = "Updated";
@@ -1114,6 +1205,7 @@ int WINAPI wWinMain(
             DifferentNetwork.NetworkId = "different";
             if (NanaBox::SameNetworkAdapter(Before, DifferentNetwork)) return 23;
             {
+                SelfTestPhase("network-port-settings");
                 NanaBox::NetworkPortConfiguration Port;
                 Port.Configured = true; Port.AllowMacSpoofing = true; Port.AllowDhcpServer = false;
                 Port.RouterGuard = true; Port.VlanId = 4094; Port.MinimumBandwidth = 1000000;
@@ -1149,6 +1241,7 @@ int WINAPI wWinMain(
                     catch (...) { return true; }
                     return false;
                 };
+                SelfTestPhase("network-mac-configuration");
                 auto Dynamic = Before;
                 Dynamic.MacAddressMode = "Dynamic";
                 Dynamic.MacAddress = "00-15-5D-12-34-56";
@@ -1310,6 +1403,7 @@ int WINAPI wWinMain(
                     !Invalid([&] { (void)NanaBox::ParseCheckpointTreeEntries(nlohmann::json::array({
                         {{"Id", A}, {"ParentId", 3}}})); })) return 98;
 
+                SelfTestPhase("checkpoint-policy-and-tree");
                 using NanaBox::CheckpointMode;
                 using NanaBox::CheckpointPolicy;
                 using NanaBox::CheckpointCaptureCapabilities;
@@ -1347,6 +1441,7 @@ int WINAPI wWinMain(
                     !Invalid([&] { (void)NanaBox::ParseCheckpointPolicy({{"Enabled", "yes"}}); })) return 98;
             }
 
+            SelfTestPhase("network-identity-and-stop-model");
             if (!NanaBox::IsEndpointOwnedBy(LR"({"Owner":"SelfTest"})", "SelfTest") ||
                 NanaBox::IsEndpointOwnedBy(LR"({"Owner":"Another"})", "SelfTest") ||
                 NanaBox::IsEndpointOwnedBy(LR"({})", "SelfTest")) return 24;
@@ -1357,6 +1452,7 @@ int WINAPI wWinMain(
             try { NanaBox::NormalizeNetworkAdapterIds(Duplicate); }
             catch (winrt::hresult_error const&) { RejectedDuplicate = true; }
             if (!RejectedDuplicate) return 25;
+            SelfTestPhase("power-stop-state-machine");
             for (bool Pending : {false, true})
             for (bool Restarting : {false, true})
             for (bool Restart : {false, true})
@@ -1376,6 +1472,7 @@ int WINAPI wWinMain(
                 if (Calls != 1 || Caught != Fail || P != (Fail ? Pending : true) ||
                     R != (Fail ? Restarting : Restart)) return 28;
             }
+            SelfTestPhase("power-save-transaction");
             // Fault injection covers every forward operation in the save transaction.
             for (auto InitiallyPaused : {false, true})
             for (int Fail = 0; Fail <= 7; ++Fail)
@@ -1407,6 +1504,7 @@ int WINAPI wWinMain(
                 if (!Paused || Gpu || Network || !Saved || !Published || !Terminated) return 27;
             }
             {
+                SelfTestPhase("workspace-catalog");
                 namespace Catalog = NanaBox::WorkspaceCatalog;
                 namespace History = NanaBox::WorkspaceHistory;
                 GUID WorkspaceId{};
@@ -1458,6 +1556,7 @@ int WINAPI wWinMain(
                 Require(Catalog::Read(Key).empty() && std::filesystem::exists(First) && std::filesystem::exists(Second),
                     L"Workspace removal changed its configuration files.");
             }
+            SelfTestPhase("complete");
             return 0;
         }
         catch (...)
@@ -1478,7 +1577,7 @@ int WINAPI wWinMain(
         }
     }
 
-    if (0 == ::_wcsicmp(lpCmdLine, L"--disk-self-test"))
+    if (RunDiskSelfTest)
     {
         try
         {

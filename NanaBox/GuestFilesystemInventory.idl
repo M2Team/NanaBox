@@ -1,0 +1,32 @@
+// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
+import "wtypes.idl";
+[
+    uuid(54ef1561-1b15-4f4b-b32d-3fb78374342c),
+    version(1.0),
+    pointer_default(unique)
+]
+interface NanaBoxGuestInventoryRpc
+{
+    typedef struct NBGFI_ENTRY
+    {
+        GUID ManagedId;
+        GUID RuntimeId;
+        unsigned hyper Generation;
+        unsigned long OwnerProcessId;
+        unsigned hyper OwnerCreationTime;
+        unsigned hyper ApprovalRevision;
+        [range(0,1)] unsigned long ReadOnly;
+        wchar_t Alias[201];
+    } NBGFI_ENTRY;
+    typedef struct NBGFI_PAGE
+    {
+        unsigned long Version;
+        unsigned long ServiceProcessId;
+        unsigned hyper ServiceCreationTime;
+        [range(0,8)] unsigned long Count;
+        unsigned long NextOffset;
+        [range(0,1)] unsigned long Complete;
+        NBGFI_ENTRY Entries[8];
+    } NBGFI_PAGE;
+    error_status_t EnumerateGuests([in] handle_t Binding,[in] unsigned long Offset,[out] NBGFI_PAGE* Page);
+}

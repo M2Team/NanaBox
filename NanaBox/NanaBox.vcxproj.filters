@@ -27,6 +27,8 @@
     <ClCompile Include="RuntimeControl.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="RuntimeControlClient.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="GuestFilesystemHost.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemInventoryRpcServer.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemInventoryRpcClient.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcServer.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcMemory.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="AbsolutePath.cpp" />
@@ -74,8 +76,13 @@
     <ClInclude Include="RuntimeControl.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeControlProtocol.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemHost.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemHostStatus.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemDesktopLaunch.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemManagement.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemInventoryModel.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemInventoryCollection.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemInventoryRpc.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemInventoryRpcShared.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeStorageTrust.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemRuntimeBinding.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="AbsolutePath.h" />

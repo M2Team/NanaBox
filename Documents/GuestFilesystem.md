@@ -105,6 +105,46 @@ A server-root provider must obtain that catalog from authenticated host policy,
 while continuing to use WinFsp for the actual per-VM filesystem. Provider
 enumeration is discovery, not authorization to connect to a replacement runtime.
 
+The runtime service now has a separate read-only local RPC discovery interface.
+It authenticates an ordinary interactive Windows account, rejects service,
+elevated, restricted and AppContainer tokens, and derives the account SID from
+the retained Windows token. Requests cannot choose an identity or runtime store.
+The server returns at most eight approved running entries per page, verifies
+their actual worker/epoch through the existing runtime reader, and rereads
+protected approval before publishing the page. A page that loses authorization
+fails as a whole. Pagination counts only that account's visible entries, so
+hidden registrations do not change its cursor. Results contain aliases and
+runtime bindings, not configuration paths or other accounts' approvals.
+
+The client uses authenticated packet-private `ncalrpc`, pins the SYSTEM server
+identity, and checks the authenticated server's reported process against SCM
+before and after the request. It does not require ordinary users to open the
+SYSTEM process or weaken that process's permissions. Each reply carries its
+service process/creation identity; callers combining pages must restart if
+`ServiceInstance` changes. Generated MIDL stubs carry fixed-size pages; guest file
+data does not pass through this endpoint. Async cancellation retains buffers
+through completion. Discovery registration failure is recorded in runtime
+service health without disabling VM startup/shutdown supervision.
+
+The internal `NanaBox.exe --guest-files-discover REQUEST_JSON RESPONSE_JSON`
+command invokes one page as the current ordinary Windows user. The request
+accepts only optional `ServiceName` (default `NanaBox.Runtime`) and unsigned
+`Offset` (initially zero). Continue with `NextOffset` until `Complete` is true.
+This management interface does not itself register a Windows network provider,
+create a mount, or implement the complete `\\vm$` browsing surface. Discovery
+is advisory; mounting still reauthorizes the exact live runtime epoch.
+
+`NanaBox.exe --guest-files-list REQUEST_JSON RESPONSE_JSON` assembles a complete
+bounded browse for the current ordinary account. Its request accepts only
+optional `ServiceName`; callers cannot choose an offset or account. It keeps
+all pages private until completion, rejects service process/creation changes,
+duplicate managed identities and Windows ordinal case-insensitive alias
+collisions, and fails without a partial result on any page error. It limits
+collection to 4096 entries with a 30-second browse budget checked between calls
+and entries; an in-flight RPC retains its own cancellation/completion rules.
+This is a browse across independently validated pages, not an atomic catalog
+snapshot or permission to mount a stale runtime.
+
 The existing WinFsp network provider is not a server-root inventory API: its [NPOpenEnum implementation](https://github.com/winfsp/winfsp/blob/master/src/dll/np.c) supports `RESOURCE_CONNECTED` and `RESOURCE_CONTEXT`, and rejects other scopes including `RESOURCE_GLOBALNET`. Its volume enumeration must not be treated as an authorization-filtered list of running VMs. NanaBox server-root browsing therefore still needs an authorized inventory and appropriate Windows namespace integration; mounting individual UNC aliases alone does not satisfy that requirement.
 
 Enabled approvals reserve their alias within the protected runtime-service

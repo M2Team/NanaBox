@@ -63,6 +63,10 @@
     <ClCompile Include="RuntimeControlClient.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="AbsolutePath.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="GuestFilesystemHost.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="GuestFilesystemInventoryRpcServer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="GuestFilesystemInventoryRpcClient.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_s.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_c.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcServer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcMemory.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc_s.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs></ClCompile>
@@ -244,8 +248,13 @@
     <ClInclude Include="GuestFilesystemUsers.h" />
     <ClInclude Include="RuntimeService.h" />
     <ClInclude Include="GuestFilesystemHost.h" />
+    <ClInclude Include="GuestFilesystemHostStatus.h" />
     <ClInclude Include="GuestFilesystemDesktopLaunch.h" />
     <ClInclude Include="GuestFilesystemManagement.h" />
+    <ClInclude Include="GuestFilesystemInventoryModel.h" />
+    <ClInclude Include="GuestFilesystemInventoryCollection.h" />
+    <ClInclude Include="GuestFilesystemInventoryRpc.h" />
+    <ClInclude Include="GuestFilesystemInventoryRpcShared.h" />
     <ClInclude Include="ExitConfirmationPage.h">
       <DependentUpon>ExitConfirmationPage.xaml</DependentUpon>
       <SubType>Code</SubType>
@@ -329,6 +338,19 @@
       <FileWrites Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc_s.c" />
     </ItemGroup>
   </Target>
+  <Target Name="GenerateGuestFilesystemInventoryRpc" BeforeTargets="ClCompile"
+    Inputs="$(MSBuildProjectDirectory)\GuestFilesystemInventory.idl;$(MSBuildProjectDirectory)\GuestFilesystemInventory.acf;$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\midl.exe"
+    Outputs="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_s.c;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_c.c">
+    <MakeDir Directories="$(GuestFilesystemRpcDir)" />
+    <Exec Command="&quot;$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\midl.exe&quot; /nologo /env $(GuestFilesystemRpcEnvironment) /robust /Oicf /acf &quot;$(MSBuildProjectDirectory)\GuestFilesystemInventory.acf&quot; /client stub /server stub /prefix client NbgfiClient_ /prefix server NbgfiServer_ /h NanaBox.GuestFilesystemInventory.h /cstub NanaBox.GuestFilesystemInventory_c.c /sstub NanaBox.GuestFilesystemInventory_s.c /out &quot;$(GuestFilesystemRpcDir).&quot; &quot;$(MSBuildProjectDirectory)\GuestFilesystemInventory.idl&quot;" />
+    <ItemGroup>
+      <FileWrites Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_s.c;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_c.c" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <None Include="GuestFilesystemInventory.idl" />
+    <None Include="GuestFilesystemInventory.acf" />
+  </ItemGroup>
   <Target Name="BuildGuestFilesystemDesktopHost" BeforeTargets="Link"
     Inputs="$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemDesktopHost.c;$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemDesktopProtocol.h"
     Outputs="$(OutDir)NanaBox.DesktopHost.exe">

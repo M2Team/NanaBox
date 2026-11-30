@@ -1,0 +1,4 @@
+interface NanaBoxGuestInventoryRpc
+{
+    [async] EnumerateGuests();
+}

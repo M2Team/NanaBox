@@ -9,6 +9,7 @@
 #include "../GuestTool/GuestFilesystemHosted.h"
 #include "GuestFilesystemHost.h"
 #include "RuntimeService.h"
+#include "GuestFilesystemHostStatus.h"
 #include <winrt/base.h>
 #include <optional>
 #include <cstdio>
@@ -25,28 +26,19 @@ namespace
     }
     NBGFS_STATUS State(nlohmann::json const& value)
     {
-        NBGFS_STATUS result{};auto const& instance=value.at("Instance");
-        auto text=winrt::to_hstring(instance.at("RuntimeId").get<std::string>());
-        if(FAILED(::CLSIDFromString(text.c_str(),&result.Instance.RuntimeId)))throw Failure("Invalid approved runtime");
-        result.Instance.Generation=instance.at("Generation").get<std::uint64_t>();
-        result.Instance.OwnerProcessId=instance.at("ProcessId").get<DWORD>();
-        result.Instance.OwnerCreationTime=instance.at("ProcessCreationTime").get<std::uint64_t>();
-        result.ApprovalRevision=value.at("ApprovalRevision").get<std::uint64_t>();
-        result.Ready=value.at("Ready").get<bool>()?1:0;result.ReadOnly=value.at("ReadOnly").get<bool>()?1:0;
-        auto alias=winrt::to_hstring(value.at("Alias").get<std::string>());
-        if(alias.empty()||alias.size()>200)throw Failure("Invalid approved alias");
-        std::copy(alias.begin(),alias.end(),result.Alias);Broker::ValidateApproved(result);return result;
+        auto result=NanaBox::GuestFilesystemStatusFromBinding(value);
+        Broker::ValidateApproved(result);return result;
     }
 }
 int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
 {
-    char const* stage="argument validation";
+    std::atomic<char const*> stage{"argument validation"};
     auto failed=[&](DWORD code)noexcept
     {
         if(!code)code=ERROR_GEN_FAILURE;
         // Fixed stage names and numeric codes only. Do not log the profile,
         // account, guest alias, filesystem path, or request contents.
-        std::fprintf(stderr,"Guest filesystem host failed at %s: 0x%08lX\n",stage,code);
+        std::fprintf(stderr,"Guest filesystem host failed at %s: 0x%08lX\n",stage.load(),code);
         std::fflush(stderr);
         return static_cast<int>(code);
     };
@@ -104,7 +96,10 @@ int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
             // Rearm before reading. A change during the read remains signaled;
             // acknowledging after reading could erase a new revocation wakeup.
             if(!::FindNextChangeNotification(changes.Value))throw Failure("Cannot rearm runtime policy observation",::GetLastError());
-            return State(ReadRuntimeGuestFilesystemState(args.Root,args.Service,winrt::to_string(args.Managed),identity.Token.Value));
+            auto value=ReadRuntimeGuestFilesystemState(args.Root,args.Service,winrt::to_string(args.Managed),identity.Token.Value,
+                [&](char const* Value){stage.store(Value);});
+            stage="approved runtime status conversion";
+            return State(value);
         };
         stage="initial runtime authorization";
         auto approved=read();

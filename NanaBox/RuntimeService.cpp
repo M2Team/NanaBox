@@ -6,6 +6,8 @@
 #include "Utils.h"
 #include "GuestFilesystemApproval.h"
 #include "GuestFilesystemRuntimeBinding.h"
+#include "GuestFilesystemInventoryModel.h"
+#include "GuestFilesystemInventoryRpc.h"
 #include "GuestFilesystemUsers.h"
 #include <Mile.Helpers.h>
 #include <ShlObj.h>
@@ -696,7 +698,16 @@ namespace
         {
             winrt::init_apartment(winrt::apartment_type::multi_threaded);
             auto Uninitialize = Mile::ScopeExitTaskHandler([]() { winrt::uninit_apartment(); });
-            State.Store.Check(); Supervise(State); State.Report(SERVICE_STOPPED);
+            State.Store.Check();
+            std::unique_ptr<NanaBox::GuestFilesystemInventoryRpc::Server> Inventory;
+            HRESULT InventoryError=S_OK;
+            try{Inventory=std::make_unique<NanaBox::GuestFilesystemInventoryRpc::Server>(State.Store.Root.wstring(),State.Store.Name);}
+            catch(...){InventoryError=Mile::WinRT::ToHResultError().code();}
+            // Discovery failure must not prevent VM startup/shutdown management.
+            // A squatted endpoint is not permission to replace another listener.
+            State.Store.Edit([&](Json& Data)
+            {Data["GuestFilesystemDiscovery"]={{"Available",bool(Inventory)}, {"HResult",static_cast<std::uint32_t>(InventoryError)}};});
+            Supervise(State);Inventory.reset();State.Report(SERVICE_STOPPED);
         }
         catch (...) { State.Report(SERVICE_STOPPED, static_cast<DWORD>(Mile::WinRT::ToHResultError().code())); }
     }
@@ -715,8 +726,11 @@ int NanaBox::RunRuntimeService(std::wstring const& Root, std::wstring const& Nam
 }
 
 nlohmann::json NanaBox::ReadRuntimeGuestFilesystemState(std::wstring const& Root,
-    std::wstring const& Name, std::string const& ManagedId, HANDLE CallerToken)
+    std::wstring const& Name, std::string const& ManagedId, HANDLE CallerToken,
+    std::function<void(char const*)> const& Trace)
 {
+    auto Stage=[&](char const* Value){if(Trace)Trace(Value);};
+    Stage("runtime authorization caller");
     if (!::IsUserAnAdmin()) throw winrt::hresult_access_denied();
     if ((ManagedId.size() != 36 && ManagedId.size() != 38) || winrt::guid(ManagedId) == winrt::guid{})
         throw winrt::hresult_invalid_argument(L"Invalid managed virtual machine identifier.");
@@ -735,6 +749,7 @@ nlohmann::json NanaBox::ReadRuntimeGuestFilesystemState(std::wstring const& Root
     auto Sid = winrt::to_string(SidText);
     if (!IsGuestFilesystemAccountSid(Sid)) throw winrt::hresult_access_denied();
 
+    Stage("runtime service ownership");
     Catalog Store(Root, Name);
     auto Service = OpenService(Store, SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS);
     auto RequireService = [&]()
@@ -760,17 +775,21 @@ nlohmann::json NanaBox::ReadRuntimeGuestFilesystemState(std::wstring const& Root
         if (Count != 1) throw winrt::hresult_access_denied(L"The managed virtual machine identity is ambiguous or missing.");
         return Selected;
     };
+    Stage("runtime approved policy");
     auto Entry = ReadEntry();
     auto Approval = Entry.at("GuestFilesystemApproval");
     (void)RequireApprovedGuestFilesystemAccess(Approval, Sid);
+    Stage("runtime approved snapshot");
     auto Snapshot = Store.Root / (winrt::to_hstring(Entry.at("Id").get<std::string>()).c_str() + std::wstring(L".7b"));
     if (Entry.at("SnapshotPath").get<std::string>() != winrt::to_string(Snapshot.wstring()))
         throw winrt::hresult_access_denied(L"The approved configuration is outside this service.");
     auto SnapshotGuard = RequireProtectedStorage(Snapshot);
     auto Configuration = DeserializeConfiguration(RuntimeStorage::ReadProtectedText(Snapshot, 16 * 1024 * 1024));
     if (Entry.at("Name") != Configuration.Name) throw winrt::hresult_access_denied(L"The approved configuration identity changed.");
+    Stage("runtime owner adoption");
     Worker Vm;
     if (!Adopt(Store, Entry, Vm, PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE) || !Alive(Vm)) throw winrt::hresult_access_denied(L"The managed runtime is unavailable.");
+    Stage("runtime owner image");
     auto Image = Fs::path(winrt::to_hstring(Vm.Profile.at("ImagePath").get<std::string>()).c_str());
     auto HostId = Image.parent_path().filename().wstring();
     if (HostId.size() <= 5 || winrt::guid(std::wstring_view(HostId).substr(5)) == winrt::guid{})
@@ -781,17 +800,73 @@ nlohmann::json NanaBox::ReadRuntimeGuestFilesystemState(std::wstring const& Root
     winrt::check_bool(::GetProcessTimes(Vm.Process.get(), &Created, &Exited, &Kernel, &UserTime));
     RuntimeControlOwner Owner{::GetProcessId(Vm.Process.get()),
         (static_cast<std::uint64_t>(Created.dwHighDateTime) << 32) | Created.dwLowDateTime};
+    Stage("runtime live status");
     auto Status = Control(Vm, "Status", 1000);
     if (Status.at("Name") != Configuration.Name) throw winrt::hresult_access_denied(L"The live runtime does not match its approved configuration.");
+    Stage("runtime instance binding");
     auto Bound = BindGuestFilesystemRuntime(Approval, Status, Owner, Sid);
     auto Result = ConfirmGuestFilesystemRuntime(Entry, Bound, Owner, Sid, [&]()
     {
+        Stage("runtime final epoch");
         return RequestRuntimeControlFromOwner(Snapshot.wstring(),
             {{"Version", 1}, {"Command", "Status"}, {"ExpectedInstance", Bound.at("Instance")}}, Owner, 1000);
-    }, ReadEntry);
+    }, [&](){Stage("runtime final approval");return ReadEntry();});
+    Stage("runtime final owner lifetime");
     if (!Alive(Vm)) throw winrt::hresult_access_denied(L"The approved runtime exited.");
+    Stage("runtime final service status");
     RequireService();
     return Result;
+}
+
+nlohmann::json NanaBox::ReadRuntimeGuestFilesystemInventory(std::wstring const& Root,
+    std::wstring const& Name,HANDLE CallerToken,std::uint32_t Offset,
+    std::function<void()> const& CheckCancellation)
+{
+    if(!::IsUserAnAdmin())throw winrt::hresult_access_denied();
+    TOKEN_TYPE Type{};TOKEN_ELEVATION Elevation{};DWORD Bytes=0,Session=0,AppContainer=0;
+    winrt::check_bool(::GetTokenInformation(CallerToken,TokenType,&Type,sizeof(Type),&Bytes));
+    winrt::check_bool(::GetTokenInformation(CallerToken,TokenElevation,&Elevation,sizeof(Elevation),&Bytes));
+    winrt::check_bool(::GetTokenInformation(CallerToken,TokenSessionId,&Session,sizeof(Session),&Bytes));
+    winrt::check_bool(::GetTokenInformation(CallerToken,TokenIsAppContainer,&AppContainer,sizeof(AppContainer),&Bytes));
+    if(Type!=TokenPrimary||Elevation.TokenIsElevated||!Session||AppContainer||::IsTokenRestricted(CallerToken))
+        throw winrt::hresult_access_denied();
+    ::GetTokenInformation(CallerToken,TokenUser,nullptr,0,&Bytes);
+    if(::GetLastError()!=ERROR_INSUFFICIENT_BUFFER||Bytes<sizeof(TOKEN_USER)||Bytes>65536)
+        throw winrt::hresult_access_denied();
+    std::vector<BYTE> User(Bytes);
+    winrt::check_bool(::GetTokenInformation(CallerToken,TokenUser,User.data(),Bytes,&Bytes));
+    LPWSTR SidText=nullptr;
+    winrt::check_bool(::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(User.data())->User.Sid,&SidText));
+    auto FreeSid=Mile::ScopeExitTaskHandler([&](){::LocalFree(SidText);});
+    auto Sid=winrt::to_string(SidText);
+    if(!IsGuestFilesystemAccountSid(Sid))throw winrt::hresult_access_denied();
+
+    auto Deadline=::GetTickCount64()+5000;
+    auto Check=[&]()
+    {
+        if(CheckCancellation)CheckCancellation();
+        if(::GetTickCount64()>=Deadline)winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    };
+    Catalog Store(Root,Name);
+    auto Service=OpenService(Store,SERVICE_QUERY_CONFIG|SERVICE_QUERY_STATUS);
+    auto RequireRunning=[&]()
+    {
+        SERVICE_STATUS Status{};winrt::check_bool(::QueryServiceStatus(Service.get(),&Status));
+        if(Status.dwCurrentState!=SERVICE_RUNNING)throw winrt::hresult_access_denied();
+    };
+    RequireRunning();auto DirectoryGuard=Store.Check();
+    Json Machines;
+    Store.Edit([&](Json& Data){Machines=Data.at("Machines");},false,1000);
+    Check();
+    auto Page=BuildGuestFilesystemInventoryPage(Machines,Sid,Offset,[&](std::string const& Id)
+    {
+        // Reuse the existing protected snapshot, SCM, actual owner PID/FILETIME,
+        // final epoch and final approval checks. Catalog Phase is not proof.
+        return ReadRuntimeGuestFilesystemState(Root,Name,Id,CallerToken);
+    },Check);
+    Store.Edit([&](Json& Data){ConfirmGuestFilesystemInventoryPolicy(Data.at("Machines"),Sid,Page);},false,1000);
+    RequireRunning();Check();
+    return Page;
 }
 
 nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
