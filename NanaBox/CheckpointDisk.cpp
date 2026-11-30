@@ -1,5 +1,6 @@
 ﻿#include "pch.h"
 #include "CheckpointDisk.h"
+#include "CheckpointArtifactFile.h"
 #include "Utils.h"
 #include <Mile.Helpers.h>
 #include <virtdisk.h>
@@ -105,7 +106,7 @@ NanaBox::CheckpointDiskInformation NanaBox::QueryCheckpointDisk(std::wstring con
 }
 
 NanaBox::CheckpointDiskInformation NanaBox::CreateCheckpointDiskChild(
-    std::wstring const& ParentPath, std::wstring const& NewChildPath)
+    std::wstring const& ParentPath, std::wstring const& NewChildPath,bool ProtectedArtifact)
 {
     auto Parent = ::GetAbsolutePath(ParentPath);
     auto Child = ::GetAbsolutePath(NewChildPath);
@@ -122,15 +123,16 @@ NanaBox::CheckpointDiskInformation NanaBox::CreateCheckpointDiskChild(
     Parameters.Version2.ParentVirtualStorageType = Type;
     Parameters.Version2.SectorSizeInBytes = Before.SectorSize;
     HANDLE Raw = nullptr;
+    CheckpointArtifacts::CreationSecurity Security;
     auto Error = ::CreateVirtualDisk(&Type, Child.c_str(), VIRTUAL_DISK_ACCESS_NONE,
-        nullptr, CREATE_VIRTUAL_DISK_FLAG_NONE, 0, &Parameters, nullptr, &Raw);
+        ProtectedArtifact?Security.Descriptor:nullptr, CREATE_VIRTUAL_DISK_FLAG_NONE, 0, &Parameters, nullptr, &Raw);
     winrt::check_hresult(HRESULT_FROM_WIN32(Error));
     winrt::handle Created(Raw);
     bool Verified = false;
     auto Cleanup = Mile::ScopeExitTaskHandler([&]()
     {
         Created.close();
-        if (!Verified) ::DeleteFileW(Child.c_str());
+        if (!Verified && !ProtectedArtifact) ::DeleteFileW(Child.c_str());
     });
     BackingFile ChildBacking(Child);
     auto After = ReadInformation(Created.get());

@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "VirtualMachineSettingsPage.h"
+#include "CheckpointArtifactRequest.h"
 #include <Mile.Json.h>
 #include <map>
 #include <mutex>
@@ -34,11 +35,31 @@ namespace NanaBox
             std::string RuntimeMachineId = "00000000-0000-0000-0000-000000000001";
             std::string RuntimeMachineName = "Synthetic guest filesystem approval fixture";
             Json GuestFilesystemApproval = nullptr;
+            std::uint64_t ArtifactRevision=1;
+            bool ArtifactPresent=true;
         };
         auto Data = std::make_shared<State>();
         if (!RuntimeConfigurationPath.empty())
             Data->RuntimeConfigurationPath = winrt::to_string(winrt::hstring(RuntimeConfigurationPath));
         auto Operations = std::make_shared<SettingsHostOperations>();
+        Operations->CheckpointArtifactAction=[Data](std::string const& input)
+        {
+            auto request=ParseCheckpointArtifactRequest(Json::parse(input));std::lock_guard lock(Data->Mutex);
+            constexpr char id[]="00000000-0000-0000-0000-000000000026";
+            if(request.Action==CheckpointArtifactAction::Analyze)
+                return Json{{"Version",1},{"Success",true},{"Synthetic",true},{"LedgerRevision",Data->ArtifactRevision},{"CensusComplete",true},
+                    {"IncompleteReasons",Json::array()},{"ReclaimableCount",Data->ArtifactPresent?1:0},{"EstimatedBytes",Data->ArtifactPresent?1048576:0},
+                    {"Candidates",Data->ArtifactPresent?Json::array({Json{{"Id",id},{"Kind","VirtualDisk"},{"Bytes",1048576}}}):Json::array()},
+                    {"Retained",Json::array()}}.dump();
+            Json results=Json::array();
+            if(request.Action==CheckpointArtifactAction::Reclaim)
+            {
+                if(request.ExpectedLedgerRevision!=Data->ArtifactRevision)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+                if(request.Artifacts.size()!=1||request.Artifacts.front()!=id)throw winrt::hresult_invalid_argument();
+                results.push_back({{"Id",id},{"Outcome",Data->ArtifactPresent?"Deleted":"AlreadyDeleted"}});Data->ArtifactPresent=false;++Data->ArtifactRevision;
+            }
+            return Json{{"Version",1},{"Success",true},{"Synthetic",true},{"LedgerRevision",Data->ArtifactRevision},{"Results",results},{"RefreshRequired",true}}.dump();
+        };
         Operations->GuestFilesystemMaintenance=[](std::string const& action)
         {
             if(action!="Repair"&&action!="Uninstall")throw winrt::hresult_invalid_argument();

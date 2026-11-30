@@ -24,7 +24,8 @@ namespace NanaBox
     // The coordinator must hold VM ownership and confirm the VM is stopped.
     // This creates a new child only; it never changes or deletes the parent.
     CheckpointDiskInformation CreateCheckpointDiskChild(
-        std::wstring const& ParentPath, std::wstring const& NewChildPath);
+        std::wstring const& ParentPath, std::wstring const& NewChildPath,
+        bool ProtectedArtifact = false);
 
     enum class CheckpointDiskMergeResult { Complete, WaitingForSpace };
 

@@ -7,6 +7,7 @@
 #include "CheckpointStorageLocation.h"
 #include "HcsConfigurationOptions.h"
 #include "NativeCheckpointListing.h"
+#include "CheckpointArtifactNative.h"
 #include <Mile.Helpers.h>
 #include <bcrypt.h>
 #include <array>
@@ -65,6 +66,13 @@ nlohmann::json NanaBox::VirtualMachineRuntime::CaptureNativeCheckpoint(std::stri
         catch(...){if(!policy.FallbackToStandard)throw;}
     }
     auto plan=PlanCheckpointCapture(policy,running,capabilities);
+    if(running)
+    {
+        if(this->m_Configuration.MemorySize>UINT64_MAX/(1024ull*1024))throw winrt::hresult_invalid_argument();
+        // Saving continuation RAM follows immediately after production freeze.
+        // Fail for insufficient space before asking the guest to quiesce.
+        RequireCheckpointAvailableSpace(::GetAbsolutePath(L"NanaBox.CheckpointSpaceProbe.vmrs"),this->m_Configuration.MemorySize*1024ull*1024);
+    }
     std::unique_ptr<CheckpointGuestLease> lease;
     bool thawRequired=false;
     auto thaw=[&]()
@@ -189,7 +197,8 @@ nlohmann::json NanaBox::VirtualMachineRuntime::CaptureNativeCheckpoint(std::stri
     }
     return {{"Success",true},{"Id",result.Id},{"RequestedMode",CheckpointModeName(plan.RequestedMode)},
         {"ActualMode",CheckpointModeName(plan.ActualMode)},{"FellBackToStandard",plan.FellBackToStandard},
-        {"CapturedMemory",plan.CaptureMemory},{"GuestQuiesced",plan.QuiesceGuest},{"Catalog",std::move(result.Catalog)}};
+        {"CapturedMemory",plan.CaptureMemory},{"GuestQuiesced",plan.QuiesceGuest},
+        {"ArtifactMaintenancePending",result.Catalog.value("ArtifactMaintenancePending",false)},{"Catalog",std::move(result.Catalog)}};
 }
 
 nlohmann::json NanaBox::VirtualMachineRuntime::RestoreNativeCheckpoint(std::string const& id,std::optional<std::uint64_t> revision)
@@ -199,7 +208,7 @@ nlohmann::json NanaBox::VirtualMachineRuntime::RestoreNativeCheckpoint(std::stri
     auto result=NativeCheckpointCoordinator(this->m_ConfigurationFilePath).RestoreStopped(id,revision);
     this->m_Configuration=std::move(result.Configuration);
     this->m_PersistedConfigurationContent=::ReadAllTextFromUtf8TextFile(this->m_ConfigurationFilePath);
-    return {{"Success",true},{"Id",result.Id},{"Catalog",std::move(result.Catalog)},{"Started",false}};
+    return {{"Success",true},{"Id",result.Id},{"ArtifactMaintenancePending",result.Catalog.value("ArtifactMaintenancePending",false)},{"Catalog",std::move(result.Catalog)},{"Started",false}};
 }
 
 nlohmann::json NanaBox::VirtualMachineRuntime::RemoveNativeCheckpointLeaf(std::string const& id,std::optional<std::uint64_t> revision)
@@ -209,7 +218,7 @@ nlohmann::json NanaBox::VirtualMachineRuntime::RemoveNativeCheckpointLeaf(std::s
     auto result=NativeCheckpointCoordinator(this->m_ConfigurationFilePath).RemoveCurrentLeafStopped(id,revision);
     this->m_Configuration=std::move(result.Configuration);
     this->m_PersistedConfigurationContent=::ReadAllTextFromUtf8TextFile(this->m_ConfigurationFilePath);
-    return {{"Success",true},{"Id",result.Id},{"Catalog",std::move(result.Catalog)},{"DetachedFilesRetained",true}};
+    return {{"Success",true},{"Id",result.Id},{"ArtifactMaintenancePending",result.Catalog.value("ArtifactMaintenancePending",false)},{"Catalog",std::move(result.Catalog)},{"DetachedFilesRetained",true}};
 }
 
 nlohmann::json NanaBox::VirtualMachineRuntime::ExecuteNativeCheckpointRequest(nlohmann::json const& value,
@@ -262,7 +271,7 @@ nlohmann::json NanaBox::VirtualMachineRuntime::ExecuteNativeCheckpointRequest(nl
         if(raw!=std::string("\xEF\xBB\xBF")+SerializeConfiguration(result.Configuration))
             throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The published checkpoint graph configuration changed before adoption.");
         this->m_Configuration=std::move(result.Configuration);this->m_PersistedConfigurationContent=std::move(raw);
-        return summary({{"Success",true},{"Id",result.Id},{"Catalog",std::move(result.Catalog)},
+        return summary({{"Success",true},{"Id",result.Id},{"ArtifactMaintenancePending",result.Catalog.value("ArtifactMaintenancePending",false)},{"Catalog",std::move(result.Catalog)},
             {"IncludeDescendants",request.IncludeDescendants},{"DetachedFilesRetained",true},{"Started",false}});
     }
     return summary(this->RemoveNativeCheckpointLeaf(request.Id,request.ExpectedRevision));

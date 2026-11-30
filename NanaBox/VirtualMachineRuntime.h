@@ -73,5 +73,6 @@ namespace NanaBox
         winrt::handle m_VmMutex;
         std::string m_LockedVmName;
         std::string m_PersistedConfigurationContent;
+        std::string m_CheckpointArtifactRuntimeLease;
     };
 }

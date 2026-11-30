@@ -1130,4 +1130,5 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="NetworkMacDynamicPlaceholder" xml:space="preserve"><value>Assigned when the adapter is connected</value></data>
   <data name="NetworkMacStaticPlaceholder" xml:space="preserve"><value>Example: 02-00-00-00-00-01</value></data>
   <data name="NetworkMacInvalid" xml:space="preserve"><value>Enter a nonzero unicast MAC address containing six hexadecimal octets.</value></data>
+  <data name="CheckpointArtifactsButton.Text" xml:space="preserve"><value>Review checkpoint storage reclamation</value></data>
 </root>

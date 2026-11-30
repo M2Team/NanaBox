@@ -1,6 +1,7 @@
 ﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #pragma once
 #include "CheckpointDisk.h"
+#include "CheckpointArtifactFile.h"
 #include "Utils.h"
 #include <virtdisk.h>
 #include <filesystem>
@@ -109,7 +110,8 @@ namespace NanaBox::CheckpointConsolidation
         CREATE_VIRTUAL_DISK_PARAMETERS parameters{};parameters.Version=CREATE_VIRTUAL_DISK_VERSION_2;
         parameters.Version2.UniqueId=expected.Identifier;parameters.Version2.SourcePath=source.c_str();
         parameters.Version2.SourceVirtualStorageType=type;parameters.Version2.SectorSizeInBytes=expected.SectorSize;
-        HANDLE raw=nullptr;auto status=::CreateVirtualDisk(&type,target.c_str(),VIRTUAL_DISK_ACCESS_NONE,nullptr,
+        CheckpointArtifacts::CreationSecurity security;
+        HANDLE raw=nullptr;auto status=::CreateVirtualDisk(&type,target.c_str(),VIRTUAL_DISK_ACCESS_NONE,security.Descriptor,
             CREATE_VIRTUAL_DISK_FLAG_NONE,0,&parameters,nullptr,&raw);
         winrt::check_hresult(HRESULT_FROM_WIN32(status));winrt::handle created(raw);
         if(Information(created.get(),GET_VIRTUAL_DISK_INFO_PROVIDER_SUBTYPE).ProviderSubtype!=3)

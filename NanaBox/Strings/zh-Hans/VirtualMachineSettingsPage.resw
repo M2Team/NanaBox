@@ -1130,4 +1130,5 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="NetworkMacDynamicPlaceholder" xml:space="preserve"><value>连接网卡后分配</value></data>
   <data name="NetworkMacStaticPlaceholder" xml:space="preserve"><value>例如：02-00-00-00-00-01</value></data>
   <data name="NetworkMacInvalid" xml:space="preserve"><value>请输入包含六组十六进制数的非零单播 MAC 地址。</value></data>
+  <data name="CheckpointArtifactsButton.Text" xml:space="preserve"><value>审查检查点存储回收</value></data>
 </root>

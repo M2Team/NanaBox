@@ -7,6 +7,7 @@
 #include "NativeCheckpointRequest.h"
 #include "RuntimeControl.h"
 #include "ScsiTopology.h"
+#include "CheckpointArtifactNative.h"
 #include <computecore.h>
 
 namespace
@@ -95,7 +96,7 @@ namespace
         auto removal=NanaBox::PlanNativeCheckpointGraphRemoval(catalog,id,subtree);
         Json payload={{"CheckpointId",id},{"IncludeDescendants",subtree},{"ExpectedConfigurationContent",content},
             {"RemovedIds",removal.Removed},{"Outputs",Json::array()},{"RetainedExecutionState",Json::array()},
-            {"RetainedPartialOutputs",Json::array()},{"NextCatalog",std::move(removal.Catalog)}};
+            {"RetainedPartialOutputs",Json::array()},{"NextCatalog",std::move(removal.Catalog)},{"ArtifactReferenceProtocol",1}};
         std::map<std::string,std::size_t> outputs;Pins preparation;
         auto bind=[&](std::string const& source,Json binding)
         {
@@ -157,7 +158,7 @@ namespace
         if(operation.Value.at("Kind")!="RemoveGraph")throw winrt::hresult_access_denied();
         auto payload=operation.Value.at("Payload");auto id=payload.at("CheckpointId").get<std::string>();
         if(catalog.Value.value("LastOperationId",std::string())==operation.Value.at("Id").get<std::string>())
-        {store.CompleteOperation(operation);return {id,catalog.Value,NanaBox::DeserializeConfiguration(content)};}
+        {NanaBox::CheckpointArtifactStore::Guard publication;store.CompleteOperation(operation);NanaBox::CompleteCheckpointArtifactPublication(path,operation);return {id,catalog.Value,NanaBox::DeserializeConfiguration(content)};}
         if(operation.Value.at("BaseRevision")!=catalog.Value.at("Revision"))throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
         auto original=NanaBox::DeserializeConfiguration(payload.at("ExpectedConfigurationContent").get<std::string>());
         auto next=original;Pins pins;
@@ -179,7 +180,8 @@ namespace
             if(content!=payload.at("ExpectedConfigurationContent").get<std::string>())throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
             NanaBox::CheckpointStorageLocation storage(path,original.HasCheckpointSettings?original.CheckpointSettings.Location:std::string(),store.Directory());
             auto directory=storage.Path+L"\\RemoveGraph-"+winrt::to_hstring(operation.Value.at("Id").get<std::string>()).c_str();
-            if(!::CreateDirectoryW(directory.c_str(),nullptr)&&::GetLastError()!=ERROR_ALREADY_EXISTS)winrt::throw_last_error();
+            NanaBox::CheckpointArtifacts::CreationSecurity security;
+            if(!::CreateDirectoryW(directory.c_str(),&security.Attributes)&&::GetLastError()!=ERROR_ALREADY_EXISTS)winrt::throw_last_error();
             // Pin the output directory against replacement while the virtual
             // disk API consumes child filenames.
             winrt::file_handle outputDirectory(::CreateFileW(directory.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
@@ -198,7 +200,10 @@ namespace
                 output["Target"]=winrt::to_string(target);operation=store.AdvanceOperation(operation,"CopyingGraphDisks",payload);
                 try
                 {
-                    output["TargetInfo"]=Describe(NanaBox::CheckpointConsolidation::CreateStandalone(Absolute(output.at("Source").get<std::string>()),target,info));
+                    auto source=Absolute(output.at("Source").get<std::string>());NanaBox::RequireCheckpointDiskCopySpace(source,target);NanaBox::CheckpointArtifactRegistry artifacts;
+                    auto creation=artifacts.BeginCreation(path,operation.Value.at("Id").get<std::string>(),storage.Path,target,NanaBox::CheckpointArtifactKind::VirtualDisk,{{source,NanaBox::CheckpointArtifactKind::VirtualDisk}});
+                    auto created=NanaBox::CheckpointConsolidation::CreateStandalone(source,target,info);
+                    (void)NanaBox::AcknowledgeNativeCheckpointFile(artifacts,creation,target,created.BackingIdentity);output["TargetInfo"]=Describe(created);
                     output["TargetChain"]=pins.Add(output.at("Target").get<std::string>());
                     operation=store.AdvanceOperation(operation,"GraphDiskCopied",payload);
                 }
@@ -245,9 +250,10 @@ namespace
         auto nextContent=std::string("\xEF\xBB\xBF")+NanaBox::SerializeConfiguration(next);
         if(content!=payload.at("ExpectedConfigurationContent").get<std::string>()&&content!=nextContent)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
         Current(path,content);
+        NanaBox::CheckpointArtifactStore::Guard publication;
         if(content!=nextContent)::WriteAllTextToUtf8TextFile(path,NanaBox::SerializeConfiguration(next),&content);
         Current(path,nextContent);operation=store.AdvanceOperation(operation,"GraphConfigurationPublished",payload);
-        auto published=store.PublishOperation(catalog,operation,payload.at("NextCatalog"));store.CompleteOperation(operation);
+        auto published=NanaBox::PublishCheckpointArtifactOperation(path,store,catalog,operation,payload.at("NextCatalog"));
         return {id,published.Value,std::move(next)};
     }
 }
@@ -256,7 +262,7 @@ NanaBox::NativeCheckpointResult NanaBox::RemoveNativeCheckpointGraphStopped(std:
     std::string const& requested,bool subtree,std::uint64_t revision)
 {
     auto path=::GetAbsolutePath(configurationPath);auto content=::ReadAllTextFromUtf8TextFile(path);auto configuration=DeserializeConfiguration(content);
-    Owner owner(configuration.Name);Current(path,content);CheckpointCatalogStore store(path);auto catalog=store.Read();Revision(catalog,revision);
+    Owner owner(configuration.Name);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());Current(path,content);CheckpointCatalogStore store(path);auto catalog=store.Read();Revision(catalog,revision);
     if(store.ReadOperation().Exists)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),L"Recover the pending checkpoint operation first.");
     auto id=CanonicalNativeCheckpointId(requested);auto payload=Prepare(content,catalog.Value,id,subtree);Current(path,content);
     auto operation=store.BeginOperation(catalog,"RemoveGraph",std::move(payload));return Continue(path,store,catalog,std::move(operation),content);
@@ -264,7 +270,7 @@ NanaBox::NativeCheckpointResult NanaBox::RemoveNativeCheckpointGraphStopped(std:
 NanaBox::NativeCheckpointResult NanaBox::RecoverNativeCheckpointGraphStopped(std::wstring const& configurationPath,std::uint64_t revision)
 {
     auto path=::GetAbsolutePath(configurationPath);auto content=::ReadAllTextFromUtf8TextFile(path);auto current=DeserializeConfiguration(content);
-    Owner owner(current.Name);Current(path,content);CheckpointCatalogStore store(path);auto catalog=store.Read();Revision(catalog,revision);auto operation=store.ReadOperation();
+    Owner owner(current.Name);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());Current(path,content);CheckpointCatalogStore store(path);auto catalog=store.Read();Revision(catalog,revision);auto operation=store.ReadOperation();
     if(!operation.Exists||operation.Value.at("Kind")!="RemoveGraph")throw winrt::hresult_illegal_method_call(L"No checkpoint graph removal is pending.");
     if(DeserializeConfiguration(operation.Value.at("Payload").at("ExpectedConfigurationContent").get<std::string>()).Name!=current.Name)throw winrt::hresult_access_denied();
     return Continue(path,store,catalog,std::move(operation),content);

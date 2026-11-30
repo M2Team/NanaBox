@@ -16,6 +16,8 @@
 
 #include <Mile.Json.h>
 #include "NetworkPortSettings.h"
+#include "CheckpointArtifactRegistry.h"
+#include "CheckpointVmmsExposure.h"
 #include "Utils.h"
 #include "../GuestTool/WddmMapping.h"
 #include <functional>
@@ -1708,15 +1710,19 @@ try {
         $selected = [string]$vm.Id
     } elseif ($a.Action -in @('VmmsImportRegister','VmmsImportCopy')) {
         $config = RequireConfiguration $a.Path
+        $sourceReport = Compare-VM -Path $config -Register -ErrorAction Stop
+        Assert-NanaBoxVmmsExposure @(Get-NanaBoxVmmsExposure $sourceReport.VM) @($a.CheckpointExposureDisks)
         if ($a.Action -eq 'VmmsImportCopy') {
             $destination = RequireDirectory $a.Destination
             if (@(Get-ChildItem -LiteralPath $destination -Force).Count) { throw 'Choose an empty destination directory for the imported copy.' }
-            $vm = Import-VM -Path $config -Copy -GenerateNewId -VirtualMachinePath $destination -VhdDestinationPath $destination -SnapshotFilePath $destination -SmartPagingFilePath $destination -Confirm:$false
-        } else { $vm = Import-VM -Path $config -Register -Confirm:$false }
+            $report = New-NanaBoxVmmsImportReport $a
+            $vm = Import-VM -CompatibilityReport $report -Confirm:$false
+        } else { $vm = Import-VM -CompatibilityReport $sourceReport -Confirm:$false }
 )PS"
         LR"PS(        $selected = [string]$vm.Id
     } elseif ($a.Action -ne 'VmmsList') {
         $vm = Get-SelectedVM $a.Id
+        if ($null -ne $a.CheckpointExposureDisks) { Assert-NanaBoxVmmsExposure @(Get-NanaBoxVmmsExposure $vm) @($a.CheckpointExposureDisks) }
         $selected = [string]$vm.Id
         switch ($a.Action) {
             'VmmsInspect' {}
@@ -2656,6 +2662,38 @@ winrt::hstring NanaBox::RunHostManagement(winrt::hstring const& Action, winrt::h
     auto Data = nlohmann::json::parse(winrt::to_string(Arguments));
     if (!Data.is_object()) throw winrt::hresult_invalid_argument();
     Data["Action"] = winrt::to_string(Action);
+    if(Action==L"VmmsDiskAttach")
+    {
+        auto path=Data.at("Path").get<std::string>();if(path.empty()||path.size()>131072||path.find('\0')!=path.npos)throw winrt::hresult_invalid_argument();
+        // VMMS is an external publisher relative to the native artifact tree.
+        // A failed attachment leaves this exposure sticky and conservative.
+        (void)RegisterCheckpointExternalDiskIfOwned(::GetAbsolutePath(winrt::to_hstring(path).c_str()));
+    }
+    if(Action==L"VmmsReferenceInventory")
+    {
+        struct Scm{SC_HANDLE Value=nullptr;~Scm(){if(Value)::CloseServiceHandle(Value);}} manager,service;
+        manager.Value=::OpenSCManagerW(nullptr,nullptr,SC_MANAGER_CONNECT);winrt::check_bool(manager.Value!=nullptr);
+        service.Value=::OpenServiceW(manager.Value,L"vmms",SERVICE_QUERY_STATUS);
+        if(!service.Value)
+        {
+            auto error=::GetLastError();if(error!=ERROR_SERVICE_DOES_NOT_EXIST)winrt::throw_hresult(HRESULT_FROM_WIN32(error));
+            return winrt::to_hstring(nlohmann::json{{"Version",1},{"Success",true},{"NoVmmsServiceInstalled",true},{"DiskPaths",nlohmann::json::array()}}.dump());
+        }
+        SERVICE_STATUS_PROCESS status{};DWORD size=0;winrt::check_bool(::QueryServiceStatusEx(service.Value,SC_STATUS_PROCESS_INFO,reinterpret_cast<BYTE*>(&status),sizeof(status),&size));
+        if(status.dwCurrentState!=SERVICE_RUNNING)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_SERVICE_NOT_ACTIVE),L"Start the installed VMMS service before verifying its persistent storage references.");
+        auto observation=nlohmann::json::parse(RunHostScript(BuildCheckpointVmmsExposureQuery(Data),30000));
+        auto paths=PublishCheckpointVmmsExposure(observation);return winrt::to_hstring(nlohmann::json{{"Version",1},{"Success",true},{"DiskPaths",std::move(paths)}}.dump());
+    }
+    if(CheckpointVmmsStorageAction(std::wstring_view(Action.c_str())))
+    {
+        auto observation=nlohmann::json::parse(RunHostScript(BuildCheckpointVmmsExposureQuery(Data),30000));
+        Data["CheckpointExposureDisks"]=PublishCheckpointVmmsExposure(observation);
+        if(Action==L"VmmsImportRegister"||Action==L"VmmsImportCopy")
+        {
+            auto config=::GetAbsolutePath(winrt::to_hstring(Data.at("Path").get<std::string>()).c_str());
+            CheckpointArtifactRegistry().RegisterDirectoryExposure(std::filesystem::path(config).parent_path().wstring());
+        }
+    }
     if (std::wstring_view(Action.c_str()).starts_with(L"Hcn"))
         return winrt::to_hstring(HcnManagement(winrt::to_string(Action), Data).dump());
     if (Action == L"SwitchDelete")
@@ -2717,6 +2755,7 @@ winrt::hstring NanaBox::RunHostManagement(winrt::hstring const& Action, winrt::h
     Script += L"')));";
     bool HostNetwork = std::wstring_view(Action.c_str()).starts_with(L"HostNic") || Action == L"HostSwitchRename" || Action == L"SwitchDelete" || Action == L"HostSwitchUplinks";
     if (!Vmms) Script += NetworkSelectionScript;
+    if(Vmms)Script+=CheckpointVmmsReferenceFunctions;
     Script += Vmms ? VmmsManagementScript : HostNetwork ? HostNetworkScript : ManagementScript;
     return winrt::to_hstring(nlohmann::json::parse(RunHostScript(Script, Vmms ? 30u * 60u * 1000u :
         (Action == L"SwitchCreate" || Action == L"HostSwitchUplinks") ? 180000u : 60000u)).dump());

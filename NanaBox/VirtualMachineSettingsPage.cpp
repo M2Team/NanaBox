@@ -19,6 +19,8 @@
 #include "GuestFilesystemHostMaintenance.h"
 #include "NativeCheckpointManagement.h"
 #include "NativeCheckpointListing.h"
+#include "CheckpointArtifactManagement.h"
+#include "CheckpointArtifactManagerView.h"
 #include "NativeCheckpointPolicyView.h"
 #include "HcsComputeOptionsView.h"
 #include "HcsGuestServicesOptionsView.h"
@@ -3644,6 +3646,23 @@ namespace winrt::NanaBox::implementation
             }
             else actions=::NanaBox::CreateNativeCheckpointManagementOperations(this->m_ConfigurationFilePath);
             co_await ::NanaBox::ShowNativeCheckpointManager(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(actions));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::CheckpointArtifactsClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->CheckpointArtifactsButton();if(!button.IsEnabled())co_return;button.IsEnabled(false);
+        auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            auto operations=this->m_HostOperations;std::function<nlohmann::json(nlohmann::json const&)> execute;
+            if(operations->CheckpointArtifactAction)
+            {auto callback=operations->CheckpointArtifactAction;execute=[callback](auto const& request){return nlohmann::json::parse(callback(request.dump()));};}
+            else if(operations->RuntimeServiceAction)
+                throw winrt::hresult_illegal_method_call(L"The settings test backend requires an explicit checkpoint storage operation.");
+            else execute=[](auto const& request){return ::NanaBox::ExecuteCheckpointArtifactRequest(request);};
+            co_await ::NanaBox::ShowCheckpointArtifactManager(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(execute));
         }
         catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }

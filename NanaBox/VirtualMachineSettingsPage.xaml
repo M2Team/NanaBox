@@ -1515,6 +1515,9 @@
                 <Button x:Name="NativeCheckpointsButton" Click="NativeCheckpointsClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" AutomationProperties.AutomationId="NativeCheckpointsButton">
                   <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE81C;" /><TextBlock x:Name="NativeCheckpointsButtonText" Text="Manage NanaBox checkpoints" /></StackPanel>
                 </Button>
+                <Button x:Name="CheckpointArtifactsButton" Click="CheckpointArtifactsClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" AutomationProperties.AutomationId="CheckpointArtifactsButton">
+                  <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE74D;" /><TextBlock x:Name="CheckpointArtifactsButtonText" x:Uid="/VirtualMachineSettingsPage/CheckpointArtifactsButton" Text="Review checkpoint storage reclamation" /></StackPanel>
+                </Button>
               </StackPanel>
             </Border>
             <TextBlock x:Name="SettingsLabel144" x:Uid="/VirtualMachineSettingsPage/VmmsTitle" Text="Hyper-V virtual machine manager" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />

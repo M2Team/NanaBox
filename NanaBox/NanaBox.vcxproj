@@ -416,4 +416,27 @@
     <ClInclude Include="..\GuestTool\GuestFilesystemDesktopProtocol.h" />
   </ItemGroup>
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.targets" />
+  <ItemGroup>
+    <ClInclude Include="CheckpointArtifactGraph.h" />
+    <ClInclude Include="CheckpointArtifactStore.h" />
+    <ClInclude Include="CheckpointArtifactFile.h" />
+    <ClInclude Include="CheckpointArtifactRegistry.h" />
+    <ClInclude Include="CheckpointArtifactCensus.h" />
+    <ClInclude Include="CheckpointArtifactIdentity.h" />
+    <ClInclude Include="CheckpointArtifactSelection.h" />
+    <ClInclude Include="CheckpointArtifactSpace.h" />
+    <ClInclude Include="CheckpointArtifactConfiguration.h" />
+    <ClInclude Include="CheckpointArtifactNative.h" />
+    <ClInclude Include="CheckpointArtifactRequest.h" />
+    <ClInclude Include="CheckpointArtifactManagement.h" />
+    <ClInclude Include="CheckpointArtifactManagerView.h" />
+    <ClCompile Include="CheckpointArtifactStore.cpp" />
+    <ClCompile Include="CheckpointArtifactRegistry.cpp" />
+    <ClCompile Include="CheckpointArtifactCensus.cpp" />
+    <ClCompile Include="CheckpointArtifactTransactions.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="CheckpointVmmsExposure.h" />
+    <ClInclude Include="CheckpointArtifactReferenceRecovery.h" />
+  </ItemGroup>
 </Project>

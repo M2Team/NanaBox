@@ -5,6 +5,7 @@
 #include "CheckpointStorageLocation.h"
 #include "CheckpointDisk.h"
 #include "CheckpointTree.h"
+#include "CheckpointArtifactNative.h"
 #include "ConfigurationManager.h"
 #include "RuntimeControl.h"
 #include "ScsiTopology.h"
@@ -50,7 +51,8 @@ namespace
         winrt::handle Guard;
         explicit Directory(std::wstring path):Path(std::move(path))
         {
-            winrt::check_bool(::CreateDirectoryW(Path.c_str(),nullptr));
+            NanaBox::CheckpointArtifacts::CreationSecurity security;
+            winrt::check_bool(::CreateDirectoryW(Path.c_str(),&security.Attributes));
             Guard.attach(::CreateFileW(Path.c_str(),FILE_READ_ATTRIBUTES|READ_CONTROL,FILE_SHARE_READ|FILE_SHARE_WRITE,
                 nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
             winrt::check_bool(Guard.get()!=INVALID_HANDLE_VALUE);
@@ -75,7 +77,8 @@ namespace
             current.VirtualSize!=saved.VirtualSize||current.StorageType!=saved.StorageType||current.SectorSize!=saved.SectorSize)
             throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"Checkpoint disk identity changed.");
     }
-    std::string CopyState(std::string const& source,Directory const& target,wchar_t const* leaf)
+    std::string CopyState(std::string const& source,Directory const& target,wchar_t const* leaf,
+        std::wstring const& configuration,std::string const& operation,std::wstring const& storageRoot,NanaBox::CheckpointArtifactKind kind)
     {
         if(source.empty())return {};
         auto original=Absolute(source),destination=target.File(leaf);
@@ -86,7 +89,10 @@ namespace
         winrt::check_bool(::GetFileInformationByHandleEx(file.get(),FileStandardInfo,&standard,sizeof(standard)));
         if((attributes.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||standard.Directory||standard.NumberOfLinks!=1)
             throw winrt::hresult_access_denied(L"Checkpoint state must be a regular unlinked file.");
+        NanaBox::RequireCheckpointStateCopySpace(original,destination);NanaBox::CheckpointArtifactRegistry registry;
+        auto intent=registry.BeginCreation(configuration,operation,storageRoot,destination,kind,{{original,kind}});
         winrt::check_bool(::CopyFileW(original.c_str(),destination.c_str(),TRUE));
+        (void)NanaBox::AcknowledgeNativeCheckpointFile(registry,intent,destination);
         return winrt::to_string(destination);
     }
     void ValidateStorage(NanaBox::VirtualMachineConfiguration& config)
@@ -136,6 +142,7 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::CaptureSto
     if(expectedConfigurationContent&&expected!=*expectedConfigurationContent)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed before checkpoint capture. Reload it before retrying.");
     Ownership owner(original.Name);
+    CheckpointArtifactRegistry().EnrollConfiguration(ConfigurationPath,CheckpointArtifactWorkingDirectory());
     if(::ReadAllTextFromUtf8TextFile(ConfigurationPath)!=expected)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed while acquiring checkpoint ownership.");
     EnsureNoPending(Store);ValidateStorage(original);
@@ -150,18 +157,24 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::CaptureSto
     auto id=Guid();
     Json payload={{"CheckpointId",id},{"OriginalConfiguration",Json::parse(expected)},{"ExpectedConfigurationContent",expected},
         {"Consistency",consistency==NativeCheckpointConsistency::Offline?"Offline":consistency==NativeCheckpointConsistency::SavedExecutionState?"SavedExecutionState":"GuestQuiesced"},
-        {"CreatedDisks",Json::array()}};
+        {"CreatedDisks",Json::array()},{"ArtifactReferenceProtocol",1}};
     CheckpointStorageLocation storage(ConfigurationPath,policy.Location,Store.Directory());
     auto operation=Store.BeginOperation(catalog,"Create",payload);
     Directory directory(storage.Path+L"\\Capture-"+winrt::to_hstring(id).c_str());
     auto frozen=original,next=original;
-    frozen.GuestStateFile=CopyState(original.GuestStateFile,directory,L"Guest.vmgs");
-    frozen.RuntimeStateFile=CopyState(original.RuntimeStateFile,directory,L"Runtime.vmrs");
+    auto operationId=operation.Value.at("Id").get<std::string>();CheckpointArtifactRegistry artifacts;
+    try
+    {
+    frozen.GuestStateFile=CopyState(original.GuestStateFile,directory,L"Guest.vmgs",ConfigurationPath,operationId,storage.Path,CheckpointArtifactKind::GuestState);
+    frozen.RuntimeStateFile=CopyState(original.RuntimeStateFile,directory,L"Runtime.vmrs",ConfigurationPath,operationId,storage.Path,CheckpointArtifactKind::RuntimeState);
     // A production cut may use temporary RAM solely to continue the original
     // running guest. Its retained checkpoint configuration never contains RAM.
     // The active next configuration keeps the temporary source until Start()
     // consumes it; that is not a production restore payload.
-    frozen.SaveStateFile=policy.Mode==CheckpointMode::Production?std::string():CopyState(original.SaveStateFile,directory,L"Memory.vmrs");
+    frozen.SaveStateFile=policy.Mode==CheckpointMode::Production?std::string():CopyState(original.SaveStateFile,directory,L"Memory.vmrs",ConfigurationPath,operationId,storage.Path,CheckpointArtifactKind::MemoryState);
+    }
+    catch(winrt::hresult_error const& error)
+    {if(error.code()==HRESULT_FROM_WIN32(ERROR_DISK_FULL)||error.code()==HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL))(void)Store.AdvanceOperation(operation,"WaitingForSpace",payload);throw;}
     Json disks=Json::array();
     for(std::size_t i=0;i<original.ScsiDevices.size();++i)
     {
@@ -171,7 +184,14 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::CaptureSto
         Json intent={{"ControllerId",device.ControllerId},{"Location",device.Location},{"Parent",winrt::to_string(parent)},
             {"ParentInfo",DiskInfo(information)},{"Child",winrt::to_string(child)}};
         payload["CreatedDisks"].push_back(intent);operation=Store.AdvanceOperation(operation,"CreatingDisks",payload);
-        auto created=CreateCheckpointDiskChild(parent,child);intent["ChildInfo"]=DiskInfo(created);
+        try
+        {
+            RequireCheckpointAvailableSpace(child,64ull*1024*1024);
+            auto creation=artifacts.BeginCreation(ConfigurationPath,operationId,storage.Path,child,CheckpointArtifactKind::VirtualDisk,{{parent,CheckpointArtifactKind::VirtualDisk}});
+            auto created=CreateCheckpointDiskChild(parent,child,true);(void)AcknowledgeNativeCheckpointFile(artifacts,creation,child,created.BackingIdentity);intent["ChildInfo"]=DiskInfo(created);
+        }
+        catch(winrt::hresult_error const& error)
+        {if(error.code()==HRESULT_FROM_WIN32(ERROR_DISK_FULL)||error.code()==HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL))(void)Store.AdvanceOperation(operation,"WaitingForSpace",payload);throw;}
         payload["CreatedDisks"].back()=intent;operation=Store.AdvanceOperation(operation,"DisksCreated",payload);
         frozen.ScsiDevices[i].Path=winrt::to_string(parent);next.ScsiDevices[i].Path=winrt::to_string(child);disks.push_back(intent);
     }
@@ -180,10 +200,11 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::CaptureSto
         {"Configuration",Json::parse(SerializeConfiguration(frozen))},{"Disks",disks}};
     payload["NextConfiguration"]=Json::parse(SerializeConfiguration(next));payload["Checkpoint"]=record;
     operation=Store.AdvanceOperation(operation,"PublishingConfiguration",payload);
+    CheckpointArtifactStore::Guard publication;
     PublishConfiguration(ConfigurationPath,expected,next);
     operation=Store.AdvanceOperation(operation,"ConfigurationPublished",payload);
     auto updated=catalog.Value;updated["Checkpoints"].push_back(record);updated["CurrentParentId"]=id;updated["ActiveDisks"]=disks;
-    auto published=Store.PublishOperation(catalog,operation,updated);Store.CompleteOperation(operation);
+    auto published=PublishCheckpointArtifactOperation(ConfigurationPath,Store,catalog,operation,std::move(updated));
     return {id,published.Value,std::move(next)};
 }
 
@@ -191,19 +212,26 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::RestoreSto
 {
     auto id=NormalizeCheckpointTreeId(requested);auto expected=::ReadAllTextFromUtf8TextFile(ConfigurationPath);
     auto current=DeserializeConfiguration(expected);Ownership owner(current.Name);EnsureNoPending(Store);
+    CheckpointArtifactRegistry().EnrollConfiguration(ConfigurationPath,CheckpointArtifactWorkingDirectory());
     auto catalog=Store.Read();
     if(revision&&catalog.Value.at("Revision").get<std::uint64_t>()!=*revision)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The checkpoint catalog changed; refresh before continuing.");
     auto record=Find(catalog.Value,id);auto frozen=DeserializeConfiguration(record.at("Configuration").dump());ValidateStorage(frozen);
     if(frozen.Name!=current.Name)throw winrt::hresult_access_denied(L"Checkpoint identity does not match this VM.");
     CheckpointStorageLocation storage(ConfigurationPath,current.HasCheckpointSettings?current.CheckpointSettings.Location:std::string(),Store.Directory());
-    auto operation=Store.BeginOperation(catalog,"Restore",{{"CheckpointId",id},{"ExpectedConfigurationContent",expected},{"CreatedDisks",Json::array()}});
+    auto operation=Store.BeginOperation(catalog,"Restore",{{"CheckpointId",id},{"ExpectedConfigurationContent",expected},{"CreatedDisks",Json::array()},{"ArtifactReferenceProtocol",1}});
     auto payload=operation.Value.at("Payload");
     Directory directory(storage.Path+L"\\Restore-"+winrt::to_hstring(Guid()).c_str());
     auto next=frozen;next.HasCheckpointSettings=current.HasCheckpointSettings;next.CheckpointSettings=current.CheckpointSettings;Json active=Json::array();
-    next.GuestStateFile=CopyState(frozen.GuestStateFile,directory,L"Guest.vmgs");
-    next.RuntimeStateFile=CopyState(frozen.RuntimeStateFile,directory,L"Runtime.vmrs");
-    next.SaveStateFile=CopyState(frozen.SaveStateFile,directory,L"Memory.vmrs");
+    auto operationId=operation.Value.at("Id").get<std::string>();CheckpointArtifactRegistry artifacts;
+    try
+    {
+    next.GuestStateFile=CopyState(frozen.GuestStateFile,directory,L"Guest.vmgs",ConfigurationPath,operationId,storage.Path,CheckpointArtifactKind::GuestState);
+    next.RuntimeStateFile=CopyState(frozen.RuntimeStateFile,directory,L"Runtime.vmrs",ConfigurationPath,operationId,storage.Path,CheckpointArtifactKind::RuntimeState);
+    next.SaveStateFile=CopyState(frozen.SaveStateFile,directory,L"Memory.vmrs",ConfigurationPath,operationId,storage.Path,CheckpointArtifactKind::MemoryState);
+    }
+    catch(winrt::hresult_error const& error)
+    {if(error.code()==HRESULT_FROM_WIN32(ERROR_DISK_FULL)||error.code()==HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL))(void)Store.AdvanceOperation(operation,"WaitingForSpace",payload);throw;}
     for(auto const& disk:record.at("Disks"))
     {
         auto parent=disk.at("Parent").get<std::string>();VerifyDisk(parent,disk.at("ParentInfo"));bool found=false;
@@ -215,14 +243,22 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::RestoreSto
             auto info=ParseDisk(disk.at("ParentInfo"));auto child=directory.File(L"Current-"+std::to_wstring(i)+(info.StorageType==VIRTUAL_STORAGE_TYPE_DEVICE_VHD?L".vhd":L".vhdx"));
             payload["CreatedDisks"].push_back({{"Parent",parent},{"Child",winrt::to_string(child)}});
             operation=Store.AdvanceOperation(operation,"CreatingDisks",payload);
-            auto created=CreateCheckpointDiskChild(Absolute(parent),child);device.Path=winrt::to_string(child);
-            auto binding=disk;binding["Child"]=device.Path;binding["ChildInfo"]=DiskInfo(created);active.push_back(binding);found=true;break;
+            try
+            {
+                RequireCheckpointAvailableSpace(child,64ull*1024*1024);
+                auto creation=artifacts.BeginCreation(ConfigurationPath,operationId,storage.Path,child,CheckpointArtifactKind::VirtualDisk,{{Absolute(parent),CheckpointArtifactKind::VirtualDisk}});
+                auto created=CreateCheckpointDiskChild(Absolute(parent),child,true);(void)AcknowledgeNativeCheckpointFile(artifacts,creation,child,created.BackingIdentity);device.Path=winrt::to_string(child);
+                auto binding=disk;binding["Child"]=device.Path;binding["ChildInfo"]=DiskInfo(created);active.push_back(binding);found=true;break;
+            }
+            catch(winrt::hresult_error const& error)
+            {if(error.code()==HRESULT_FROM_WIN32(ERROR_DISK_FULL)||error.code()==HRESULT_FROM_WIN32(ERROR_HANDLE_DISK_FULL))(void)Store.AdvanceOperation(operation,"WaitingForSpace",payload);throw;}
         }
         if(!found)throw winrt::hresult_access_denied(L"Checkpoint disk address is missing from its saved configuration.");
     }
     payload["NextConfiguration"]=Json::parse(SerializeConfiguration(next));payload["ActiveDisks"]=active;operation=Store.AdvanceOperation(operation,"PublishingConfiguration",payload);
+    CheckpointArtifactStore::Guard publication;
     PublishConfiguration(ConfigurationPath,expected,next);operation=Store.AdvanceOperation(operation,"ConfigurationPublished",payload);
-    auto updated=catalog.Value;updated["CurrentParentId"]=id;updated["ActiveDisks"]=active;auto published=Store.PublishOperation(catalog,operation,updated);Store.CompleteOperation(operation);
+    auto updated=catalog.Value;updated["CurrentParentId"]=id;updated["ActiveDisks"]=active;auto published=PublishCheckpointArtifactOperation(ConfigurationPath,Store,catalog,operation,std::move(updated));
     return {id,published.Value,std::move(next)};
 }
 
@@ -237,6 +273,7 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::RecoverSto
     if(expectedCaptureConfigurationContent&&DeserializeConfiguration(*expectedCaptureConfigurationContent).Name!=current.Name)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The saved runtime configuration belongs to another VM identity.");
     Ownership owner(current.Name);
+    CheckpointArtifactRegistry().EnrollConfiguration(ConfigurationPath,CheckpointArtifactWorkingDirectory());
     if(::ReadAllTextFromUtf8TextFile(ConfigurationPath)!=content)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed while acquiring checkpoint recovery ownership.");
     auto catalog=Store.Read();auto operation=Store.ReadOperation();
@@ -268,7 +305,7 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::RecoverSto
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed outside the pending checkpoint transaction.");
     if(next.Name!=current.Name)throw winrt::hresult_access_denied(L"Recovered checkpoint configuration changed the VM identity.");
     if(catalog.Value.value("LastOperationId",std::string())==operation.Value.at("Id").get<std::string>())
-    {Store.CompleteOperation(operation);return {id,catalog.Value,std::move(current)};}
+    {CheckpointArtifactStore::Guard publication;Store.CompleteOperation(operation);CompleteCheckpointArtifactPublication(ConfigurationPath,operation);return {id,catalog.Value,std::move(current)};}
     auto updated=catalog.Value;
     if(kind=="Delete")
         throw winrt::hresult_not_implemented(
@@ -294,8 +331,9 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::RecoverSto
         if(kind!="Create"&&kind!="Restore")throw winrt::hresult_access_denied();
         next=beforeConfig;
     }
+    CheckpointArtifactStore::Guard publication;
     if(content!=std::string("\xEF\xBB\xBF")+SerializeConfiguration(next))PublishConfiguration(ConfigurationPath,content,next);
     operation=Store.AdvanceOperation(operation,"ConfigurationPublished",payload);
-    auto published=Store.PublishOperation(catalog,operation,updated);Store.CompleteOperation(operation);
+    auto published=PublishCheckpointArtifactOperation(ConfigurationPath,Store,catalog,operation,std::move(updated));
     return {id,published.Value,std::move(next)};
 }

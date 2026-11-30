@@ -23,6 +23,7 @@ on:
       - 'NanaBox/GuestFilesystem*'
       - 'NanaBox/CheckpointGuestLease.h'
       - 'NanaBox/CheckpointArtifactGraph.h'
+      - 'NanaBox/CheckpointArtifactSelection.h'
       - 'NanaBox/NativeCheckpointRequest.h'
       - 'NanaBox/NanaBox.Configuration.Parser.*'
       - 'NanaBox/NanaBox.Configuration.Specification.h'
@@ -70,6 +71,8 @@ on:
       - 'Tests/GuestFilesystemStartupRemoval.Tests.*'
       - 'Tests/CheckpointArtifactGraph.Tests.*'
       - 'Tests/CheckpointArtifactGraphTests.cpp'
+      - 'Tests/CheckpointArtifactSelection.Tests.ps1'
+      - 'Tests/CheckpointArtifactSelectionTests.cpp'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
       - '.gitattributes'
@@ -95,6 +98,7 @@ on:
       - 'NanaBox/GuestFilesystem*'
       - 'NanaBox/CheckpointGuestLease.h'
       - 'NanaBox/CheckpointArtifactGraph.h'
+      - 'NanaBox/CheckpointArtifactSelection.h'
       - 'NanaBox/NativeCheckpointRequest.h'
       - 'NanaBox/NanaBox.Configuration.Parser.*'
       - 'NanaBox/NanaBox.Configuration.Specification.h'
@@ -142,6 +146,8 @@ on:
       - 'Tests/GuestFilesystemStartupRemoval.Tests.*'
       - 'Tests/CheckpointArtifactGraph.Tests.*'
       - 'Tests/CheckpointArtifactGraphTests.cpp'
+      - 'Tests/CheckpointArtifactSelection.Tests.ps1'
+      - 'Tests/CheckpointArtifactSelectionTests.cpp'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
       - '.gitattributes'
@@ -200,6 +206,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./Tests/CheckpointArtifactGraph.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'CheckpointArtifactGraphTests')
+      - name: Test checkpoint artifact selection batch
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./Tests/CheckpointArtifactSelection.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'CheckpointArtifactSelectionTests')
       - name: Test WinFsp startup policy removal delta
         if: runner.os == 'Windows'
         shell: pwsh

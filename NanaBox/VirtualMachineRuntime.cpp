@@ -8,6 +8,7 @@
 #include "ScsiReconciliation.h"
 #include "NativeCheckpointCoordinator.h"
 #include "HcsConfigurationOptions.h"
+#include "CheckpointArtifactNative.h"
 #include <map>
 #include <Mile.Helpers.h>
 #include <Shlwapi.h>
@@ -73,6 +74,20 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
         this->m_Configuration=std::move(captured.Configuration);
     }
     NanaBox::NormalizeNetworkAdapterIds(this->m_Configuration.NetworkAdapters);
+    CheckpointArtifactRegistry artifactRegistry;auto artifactWorkingDirectory=CheckpointArtifactWorkingDirectory();
+    if(!this->m_CheckpointArtifactRuntimeLease.empty())
+    {artifactRegistry.ReleaseStoppedReferences(this->m_CheckpointArtifactRuntimeLease);this->m_CheckpointArtifactRuntimeLease.clear();}
+    artifactRegistry.EnrollConfiguration(this->m_ConfigurationFilePath,artifactWorkingDirectory);
+    RegisterCheckpointConfigurationImports(artifactRegistry,this->m_ConfigurationFilePath,this->m_Configuration,artifactWorkingDirectory);
+    RegisterCheckpointConfigurationExposures(artifactRegistry,this->m_Configuration,artifactWorkingDirectory);
+    this->m_CheckpointArtifactRuntimeLease=artifactRegistry.AcquireReferences(this->m_ConfigurationFilePath,
+        ExistingCheckpointConfigurationReferences(this->m_Configuration,artifactWorkingDirectory),"Runtime",this->m_Configuration.Name);
+    bool artifactLeaseTransferred=false;
+    auto artifactLeaseRollback=Mile::ScopeExitTaskHandler([&]()
+    {
+        if(!artifactLeaseTransferred&&!this->m_CheckpointArtifactRuntimeLease.empty())try
+        {artifactRegistry.ReleaseStoppedReferences(this->m_CheckpointArtifactRuntimeLease);this->m_CheckpointArtifactRuntimeLease.clear();}catch(...){}
+    });
 
     for (NanaBox::ScsiDeviceConfiguration& ScsiDevice
         : this->m_Configuration.ScsiDevices)
@@ -180,11 +195,15 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
             auto Attributes = ::GetFileAttributesW(Path.c_str());
             if (Attributes == INVALID_FILE_ATTRIBUTES || !(Attributes & FILE_ATTRIBUTE_DIRECTORY))
                 throw winrt::hresult_invalid_argument(L"Each Plan 9 share must refer to an existing host directory.");
+            artifactRegistry.RegisterDirectoryExposure(Path.c_str());
         }
     }
     for (auto const& Share : this->m_Configuration.VirtualSmbShares)
         NanaBox::ValidateVirtualSmbHostDirectory(Share);
+    if(Devices.contains("VirtualSmb"))for(auto const& share:Devices.at("VirtualSmb").at("Shares"))
+        artifactRegistry.RegisterDirectoryExposure(winrt::to_hstring(share.at("Path").get<std::string>()).c_str());
     Report("Creating compute system");
+    artifactRegistry.ExtendReferences(this->m_CheckpointArtifactRuntimeLease,ExistingCheckpointConfigurationReferences(this->m_Configuration,artifactWorkingDirectory));
     this->m_VirtualMachine = winrt::make_self<NanaBox::ComputeSystem>(
         HcsVmId, winrt::to_hstring(HcsConfiguration));
 
@@ -213,6 +232,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     nlohmann::json Properties = nlohmann::json::parse(
         winrt::to_string(this->m_VirtualMachine->GetProperties()));
     this->m_VirtualMachineGuid = Properties["RuntimeId"];
+    artifactRegistry.ActivateRuntimeReferences(this->m_CheckpointArtifactRuntimeLease,this->m_VirtualMachineGuid);
     Report("Preparing guest services");
     this->m_Plan9Builtins = nlohmann::json::array();
     for (auto const& Entry : NanaBox::MakePlan9GuestManifest(this->m_Configuration, HcsDocument))
@@ -250,14 +270,19 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
         this->m_Configuration.SaveStateFile.clear();
     }
     auto UpdatedContent = NanaBox::SerializeConfiguration(this->m_Configuration);
-    ::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, UpdatedContent, &ConfigurationFileContent);
+    {CheckpointArtifactStore::Guard publication;::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, UpdatedContent, &ConfigurationFileContent);}
     this->m_PersistedConfigurationContent = std::string("\xEF\xBB\xBF") + UpdatedContent;
     this->m_OwnsVmResources = true;
     this->m_VirtualMachinePaused = false;
     this->m_PowerTransitionPending = false;
     Report("Ready");
     Initialized = true;
-    if (!RestoredPath.empty()) ::MileDeleteFileIgnoreReadonlyAttribute(RestoredPath.c_str());
+    artifactLeaseTransferred=true;
+    // An acknowledged checkpoint object follows the protected retirement and
+    // reclamation transaction. Starting a saved guest is not deletion authority.
+    if (!RestoredPath.empty())try
+    {if(!IsAcknowledgedCheckpointArtifact(RestoredPath))::MileDeleteFileIgnoreReadonlyAttribute(RestoredPath.c_str());}
+    catch(...){::OutputDebugStringW(L"Saved-state cleanup remains pending verified artifact ownership.\n");}
 }
 
 void NanaBox::VirtualMachineRuntime::PublishPlan9Inventory()
@@ -292,6 +317,14 @@ void NanaBox::VirtualMachineRuntime::ReleaseExitedResources()
     if (this->m_MirroredNetworking) this->m_MirroredNetworking->VmExited();
     this->m_MirroredNetworking.reset();
     this->m_VirtualMachine = nullptr;
+    if(!this->m_CheckpointArtifactRuntimeLease.empty())try
+    {
+        CheckpointArtifactRegistry registry;registry.ReleaseStoppedReferences(this->m_CheckpointArtifactRuntimeLease);this->m_CheckpointArtifactRuntimeLease.clear();
+        auto catalog=NativeCheckpointCoordinator(this->m_ConfigurationFilePath).List();
+        auto operation=catalog.value("LastOperationId",std::string());
+        if(!operation.empty())registry.ReconcilePublishedRetirement(this->m_ConfigurationFilePath,operation,CheckpointArtifactWorkingDirectory());
+    }
+    catch(...){::OutputDebugStringW(L"Checkpoint artifact references remain retained pending verified stopped-owner maintenance.\n");}
     if (this->m_OwnsVmResources)
     {
         for (auto const& Adapter : this->m_Configuration.NetworkAdapters)
@@ -339,6 +372,8 @@ void NanaBox::VirtualMachineRuntime::SaveAndStop()
     winrt::check_hresult(::CoCreateGuid(&Id));
     Saved.SaveStateFile = "NanaBox.SaveState-" + winrt::to_string(::FromGuid(Id)) + ".vmrs";
     auto Path = ::GetAbsolutePath(winrt::to_hstring(Saved.SaveStateFile).c_str());
+    if(Original.MemorySize>UINT64_MAX/(1024ull*1024))throw winrt::hresult_invalid_argument();
+    RequireCheckpointAvailableSpace(Path,Original.MemorySize*1024ull*1024);
     if (::PathFileExistsW(Path.c_str())) throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
     nlohmann::json Options = {{"SaveType", "ToFile"}, {"SaveStateFilePath", winrt::to_string(Path)}};
     auto SavedContent = NanaBox::SerializeConfiguration(Saved);
@@ -352,6 +387,7 @@ void NanaBox::VirtualMachineRuntime::SaveAndStop()
         if (!SaveFileTransferred) ::DeleteFileW(Path.c_str());
     });
     winrt::check_hresult(::HcsGrantVmAccess(winrt::to_hstring(Original.Name).c_str(), Path.c_str()));
+    if(!this->m_CheckpointArtifactRuntimeLease.empty())CheckpointArtifactRegistry().ExtendReferences(this->m_CheckpointArtifactRuntimeLease,{{Path,CheckpointArtifactKind::MemoryState}});
     bool InitiallyPaused = this->m_VirtualMachinePaused;
     std::wstring RecoveryErrors;
     NanaBox::SaveStateOperations Operations;
@@ -378,12 +414,14 @@ void NanaBox::VirtualMachineRuntime::SaveAndStop()
     };
     Operations.Publish = [&]()
     {
+        CheckpointArtifactStore::Guard publication;
         ::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, SavedContent, &Expected);
         this->m_Configuration = Saved;
         this->m_PersistedConfigurationContent = PublishedContent;
     };
     Operations.Unpublish = [&]()
     {
+        CheckpointArtifactStore::Guard publication;
         ::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, Expected.substr(3), &PublishedContent);
         this->m_Configuration = Original;
         this->m_PersistedConfigurationContent = Expected;
@@ -593,6 +631,11 @@ void NanaBox::VirtualMachineRuntime::ApplyDeviceConfiguration(VirtualMachineConf
     if(!NanaBox::SameRunningHcsCreationOptions(this->m_Configuration,Configuration))
         throw winrt::hresult_illegal_method_call(
             L"These HCS device, processor or memory options require a full VM shutdown and startup. The live devices were not changed.");
+    if(this->m_CheckpointArtifactRuntimeLease.empty())throw winrt::hresult_illegal_method_call(L"Restart this runtime before changing tracked storage references.");
+    CheckpointArtifactRegistry artifactRegistry;auto workingDirectory=CheckpointArtifactWorkingDirectory();
+    RegisterCheckpointConfigurationImports(artifactRegistry,this->m_ConfigurationFilePath,Configuration,workingDirectory);
+    artifactRegistry.ExtendReferences(this->m_CheckpointArtifactRuntimeLease,ExistingCheckpointConfigurationReferences(Configuration,workingDirectory));
+    RegisterCheckpointConfigurationExposures(artifactRegistry,Configuration,workingDirectory);
     if (this->m_Configuration.MemorySize != Configuration.MemorySize)
     {
         try
@@ -929,7 +972,7 @@ void NanaBox::VirtualMachineRuntime::ReloadConfiguration()
     Video.EnableContentResizing = Desired.VideoMonitor.EnableContentResizing;
     Video.ShowFullScreenModeConnectionBar = Desired.VideoMonitor.ShowFullScreenModeConnectionBar;
     auto Actual = NanaBox::SerializeConfiguration(this->m_Configuration);
-    ::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, Actual, &Expected);
+    {CheckpointArtifactStore::Guard publication;::WriteAllTextToUtf8TextFile(this->m_ConfigurationFilePath, Actual, &Expected);}
     this->m_PersistedConfigurationContent = std::string("\xEF\xBB\xBF") + Actual;
     if (!Errors.empty()) throw winrt::hresult_error(E_FAIL, winrt::hstring(Errors));
 }

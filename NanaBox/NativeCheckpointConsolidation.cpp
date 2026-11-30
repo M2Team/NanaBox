@@ -8,6 +8,7 @@
 #include "RuntimeControl.h"
 #include "ScsiTopology.h"
 #include "HostCompute.h"
+#include "CheckpointArtifactNative.h"
 #include <computecore.h>
 
 namespace
@@ -64,7 +65,8 @@ namespace
         std::wstring Path;winrt::file_handle Guard;
         explicit OutputDirectory(std::wstring path):Path(std::move(path))
         {
-            if(!::CreateDirectoryW(Path.c_str(),nullptr)&&::GetLastError()!=ERROR_ALREADY_EXISTS)winrt::throw_last_error();
+            NanaBox::CheckpointArtifacts::CreationSecurity security;
+            if(!::CreateDirectoryW(Path.c_str(),&security.Attributes)&&::GetLastError()!=ERROR_ALREADY_EXISTS)winrt::throw_last_error();
             Guard.attach(::CreateFileW(Path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,
                 nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
             if(!Guard)winrt::throw_last_error();FILE_ATTRIBUTE_TAG_INFO value{};
@@ -89,7 +91,7 @@ namespace
         if(operation.Value.at("Kind")!="Consolidate")throw winrt::hresult_access_denied();
         auto original=NanaBox::DeserializeConfiguration(payload.at("ExpectedConfigurationContent").get<std::string>());
         if(catalog.Value.value("LastOperationId",std::string())==operation.Value.at("Id").get<std::string>())
-        {store.CompleteOperation(operation);return {id,catalog.Value,NanaBox::DeserializeConfiguration(content)};}
+        {NanaBox::CheckpointArtifactStore::Guard publication;store.CompleteOperation(operation);NanaBox::CompleteCheckpointArtifactPublication(path,operation);return {id,catalog.Value,NanaBox::DeserializeConfiguration(content)};}
         if(operation.Value.at("BaseRevision")!=catalog.Value.at("Revision"))
             throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
         auto leaf=Leaf(catalog.Value,id);ValidateConfiguration(original);
@@ -112,7 +114,11 @@ namespace
                 intent["Target"]=winrt::to_string(target);operation=store.AdvanceOperation(operation,"CopyingDisks",payload);
                 try
                 {
-                    auto created=NanaBox::CheckpointConsolidation::CreateStandalone(Absolute(intent.at("Source").get<std::string>()),target,information);
+                    auto source=Absolute(intent.at("Source").get<std::string>());
+                    NanaBox::RequireCheckpointDiskCopySpace(source,target);NanaBox::CheckpointArtifactRegistry artifacts;
+                    auto creation=artifacts.BeginCreation(path,operation.Value.at("Id").get<std::string>(),storage.Path,target,NanaBox::CheckpointArtifactKind::VirtualDisk,{{source,NanaBox::CheckpointArtifactKind::VirtualDisk}});
+                    auto created=NanaBox::CheckpointConsolidation::CreateStandalone(source,target,information);
+                    (void)NanaBox::AcknowledgeNativeCheckpointFile(artifacts,creation,target,created.BackingIdentity);
                     intent["TargetInfo"]=Describe(created);operation=store.AdvanceOperation(operation,"DiskCopied",payload);
                 }
                 catch(winrt::hresult_error const& error)
@@ -146,9 +152,10 @@ namespace
         auto nextContent=std::string("\xEF\xBB\xBF")+NanaBox::SerializeConfiguration(next);
         if(content!=payload.at("ExpectedConfigurationContent").get<std::string>()&&content!=nextContent)
             throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed outside the consolidation journal.");
+        NanaBox::CheckpointArtifactStore::Guard publication;
         if(content!=nextContent)::WriteAllTextToUtf8TextFile(path,NanaBox::SerializeConfiguration(next),&content);
         operation=store.AdvanceOperation(operation,"ConfigurationPublished",payload);
-        auto published=store.PublishOperation(catalog,operation,payload.at("NextCatalog"));store.CompleteOperation(operation);
+        auto published=NanaBox::PublishCheckpointArtifactOperation(path,store,catalog,operation,payload.at("NextCatalog"));
         return {id,published.Value,std::move(next)};
     }
 }
@@ -158,6 +165,7 @@ NanaBox::NativeCheckpointResult NanaBox::ConsolidateCurrentNativeCheckpointStopp
 {
     auto path=::GetAbsolutePath(configurationPath);auto content=::ReadAllTextFromUtf8TextFile(path);
     auto configuration=DeserializeConfiguration(content);Owner owner(configuration.Name);ValidateConfiguration(configuration);
+    CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());
     CheckpointCatalogStore store(path);auto catalog=store.Read();RequireRevision(catalog,revision);
     if(store.ReadOperation().Exists)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),L"Recover the pending checkpoint operation first.");
     auto id=CanonicalNativeCheckpointId(requested);(void)Leaf(catalog.Value,id);Json outputs=Json::array();
@@ -169,7 +177,7 @@ NanaBox::NativeCheckpointResult NanaBox::ConsolidateCurrentNativeCheckpointStopp
     }
     if(outputs.empty())throw winrt::hresult_invalid_argument(L"There are no virtual disks to consolidate.");
     auto operation=store.BeginOperation(catalog,"Consolidate",{{"CheckpointId",id},{"ExpectedConfigurationContent",content},
-        {"Outputs",std::move(outputs)},{"RetainedPartialOutputs",Json::array()}});
+        {"Outputs",std::move(outputs)},{"RetainedPartialOutputs",Json::array()},{"ArtifactReferenceProtocol",1}});
     return Continue(path,store,catalog,std::move(operation),content);
 }
 
@@ -177,7 +185,7 @@ NanaBox::NativeCheckpointResult NanaBox::RecoverNativeCheckpointConsolidationSto
     std::optional<std::uint64_t> revision)
 {
     auto path=::GetAbsolutePath(configurationPath);auto content=::ReadAllTextFromUtf8TextFile(path);auto current=DeserializeConfiguration(content);
-    Owner owner(current.Name);CheckpointCatalogStore store(path);auto catalog=store.Read();RequireRevision(catalog,revision);auto operation=store.ReadOperation();
+    Owner owner(current.Name);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());CheckpointCatalogStore store(path);auto catalog=store.Read();RequireRevision(catalog,revision);auto operation=store.ReadOperation();
     if(!operation.Exists)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_FOUND),L"No consolidation journal is pending.");
     if(operation.Value.at("Kind")!="Consolidate")throw winrt::hresult_access_denied(L"A legacy operation cannot become a consolidation operation.");
     auto before=DeserializeConfiguration(operation.Value.at("Payload").at("ExpectedConfigurationContent").get<std::string>());

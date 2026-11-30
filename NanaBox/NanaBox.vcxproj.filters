@@ -251,4 +251,27 @@
     <ClInclude Include="GuestFilesystemSessionClient.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="..\GuestTool\GuestFilesystemSessionSupport.h"><Filter>HostCompute</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="CheckpointArtifactGraph.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactStore.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactFile.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactRegistry.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactCensus.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactIdentity.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactSelection.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactSpace.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactConfiguration.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactNative.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactRequest.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactManagement.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactManagerView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClCompile Include="CheckpointArtifactStore.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="CheckpointArtifactRegistry.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="CheckpointArtifactCensus.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="CheckpointArtifactTransactions.cpp"><Filter>HostCompute</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="CheckpointVmmsExposure.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointArtifactReferenceRecovery.h"><Filter>HostCompute</Filter></ClInclude>
+  </ItemGroup>
 </Project>

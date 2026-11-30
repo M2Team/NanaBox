@@ -140,7 +140,8 @@ namespace NanaBox
                 if(!state->Closed)
                 {
                     state->Fill(std::move(catalog));
-                    state->Result.Text(result.value("FellBackToStandard",false)?state->Text(L"Created using Standard fallback; RAM was captured.",L"已回退为标准检查点，并保存了内存。"):
+                    state->Result.Text(result.value("ArtifactMaintenancePending",false)?state->Text(L"The checkpoint operation completed. Storage retirement remains pending verification; review checkpoint storage maintenance.",L"检查点操作已完成。存储退役仍待验证，请审查检查点存储维护。"):
+                        result.value("FellBackToStandard",false)?state->Text(L"Created using Standard fallback; RAM was captured.",L"已回退为标准检查点，并保存了内存。"):
                         state->Text(L"Operation completed.",L"操作已完成。"));
                 }
             }

@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "RuntimeService.h"
 #include "NativeCheckpointRequest.h"
+#include "CheckpointArtifactNative.h"
 #include "VirtualMachineRuntime.h"
 #include "RuntimeControl.h"
 #include "RuntimeControlProtocol.h"
@@ -953,10 +954,19 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
     }
     if (Action == "Register")
     {
+        // Publish source/snapshot references under the same global lifetime
+        // used by reclamation. Never acquire VM ownership under this lock.
+        CheckpointArtifactStore::Guard artifactPublication;
         auto Source = ::GetAbsolutePath(winrt::to_hstring(Request.at("ConfigurationPath").get<std::string>()).c_str());
         auto Policy = NormalizePolicy(Request.value("Policy", Json::object()));
         auto Content = ::ReadAllTextFromUtf8TextFile(Source);
         auto Configuration = NanaBox::DeserializeConfiguration(Content);
+        CheckpointArtifactRegistry artifactRegistry;auto workingDirectory=Fs::path(Source).parent_path().wstring();
+        artifactRegistry.EnrollConfiguration(Source,workingDirectory);
+        RegisterCheckpointConfigurationImports(artifactRegistry,Source,Configuration,workingDirectory);
+        RegisterCheckpointConfigurationExposures(artifactRegistry,Configuration,workingDirectory);
+        auto sourceLease=artifactRegistry.AcquireReferences(Source,ExistingCheckpointConfigurationReferences(Configuration,workingDirectory),"Creation");
+        auto releaseReferences=Mile::ScopeExitTaskHandler([&](){try{artifactRegistry.ReleaseStoppedReferences(sourceLease);}catch(...){}});
         std::string Id;
         Store.Edit([&](Json& Data)
         {
@@ -973,6 +983,7 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
                 {"WorkingDirectory", winrt::to_string(Fs::path(Source).parent_path().wstring())}, {"Policy", Policy},
                 {"PendingAction", ""}, {"RequestSequence", 0}, {"WasRunning", false}, {"Phase", "Stopped"}, {"ProcessId", 0}});
         });
+        artifactRegistry.EnrollConfiguration((Store.Root/(winrt::to_hstring(Id).c_str()+std::wstring(L".7b"))).wstring(),workingDirectory);
         return {{"Success", true}, {"Id", Id}};
     }
     if (Action == "ApproveGuestFilesystemAccess" || Action == "RevokeGuestFilesystemAccess")
