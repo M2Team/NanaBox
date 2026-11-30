@@ -1,5 +1,6 @@
 ﻿#include "pch.h"
 #include "RuntimeService.h"
+#include "HcsNamespaceConfiguration.h"
 #include "NativeCheckpointRequest.h"
 #include "CheckpointArtifactNative.h"
 #include "VirtualMachineRuntime.h"
@@ -470,7 +471,7 @@ namespace
     {
         auto Config = NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(
             winrt::to_hstring(Profile.at("SnapshotPath").get<std::string>()).c_str()));
-        auto Name = NanaBox::RuntimeVmMutexName(Config.Name);
+        auto Name = NanaBox::RuntimeVmMutexName(Config.HcsIdentity.KernelName(Config.Name));
         winrt::handle Mutex(::CreateMutexW(nullptr, FALSE, Name.c_str()));
         if (!Mutex) winrt::throw_last_error();
         auto Wait = ::WaitForSingleObject(Mutex.get(), 0);
@@ -817,7 +818,7 @@ nlohmann::json NanaBox::ReadRuntimeGuestFilesystemState(std::wstring const& Root
         (static_cast<std::uint64_t>(Created.dwHighDateTime) << 32) | Created.dwLowDateTime};
     Stage("runtime live status");
     auto Status = Control(Vm, "Status", 1000);
-    if (Status.at("Name") != Configuration.Name) throw winrt::hresult_access_denied(L"The live runtime does not match its approved configuration.");
+    RequireRuntimeHcsIdentity(Configuration,Status);
     Stage("runtime instance binding");
     auto Bound = BindGuestFilesystemRuntime(Approval, Status, Owner, Sid);
     auto Result = ConfirmGuestFilesystemRuntime(Entry, Bound, Owner, Sid, [&]()
@@ -936,7 +937,7 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
         if(Adopt(Store,profile,worker,PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE)&&Alive(worker))
         {
             auto status=Control(worker,"Status",(std::min)(1000UL,remaining()));auto instance=RuntimeInstanceFromStatus(status);
-            if(status.at("Name")!=configuration.Name)throw winrt::hresult_access_denied();
+            RequireRuntimeHcsIdentity(configuration,status);
             if(statusOnly){status["Success"]=true;status["Instance"]=instance;return status;}
             if(!Request.contains("ExpectedInstance"))
                 throw winrt::hresult_invalid_argument(L"Refresh the exact live runtime instance before process work.");
@@ -972,7 +973,7 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
         if(Adopt(Store,profile,worker,PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE)&&Alive(worker))
         {
             auto status=Control(worker,"Status",(std::min)(1000UL,remaining()));auto instance=RuntimeInstanceFromStatus(status);
-            if(status.at("Name")!=configuration.Name)throw winrt::hresult_access_denied();
+            RequireRuntimeHcsIdentity(configuration,status);
             if(command.Action!=NativeCheckpointAction::List&&!Request.contains("ExpectedInstance"))
                 throw winrt::hresult_invalid_argument(L"Refresh the exact live runtime instance before checkpoint work.");
             if(Request.contains("ExpectedInstance"))RuntimeControlDetail::RequireInstance(Request.at("ExpectedInstance"),instance);
@@ -1010,10 +1011,22 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
         {
             for (auto& Entry : Data["Machines"])
                 if (::_wcsicmp(winrt::to_hstring(Entry.at("SourcePath").get<std::string>()).c_str(), Source.c_str()) == 0)
-                { Id = Entry.at("Id"); Entry["Policy"] = Policy; return; }
+                {
+                    auto registered=NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(
+                        winrt::to_hstring(Entry.at("SnapshotPath").get<std::string>()).c_str()));
+                    if(registered.HcsIdentity.KernelName(registered.Name)!=Configuration.HcsIdentity.KernelName(Configuration.Name)||
+                        !NanaBox::SameHcsNamespaceIdentity(registered.HcsIdentity,Configuration.HcsIdentity))
+                        throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"Unregister the old worker identity before registering a different HCS identity at this path.");
+                    Id = Entry.at("Id"); Entry["Policy"] = Policy; return;
+                }
             for (auto const& Entry : Data["Machines"])
-                if (NanaBox::RuntimeVmMutexName(Entry.value("Name", "")) == NanaBox::RuntimeVmMutexName(Configuration.Name))
-                    throw winrt::hresult_invalid_argument(L"A virtual machine with this name is already registered.");
+            {
+                auto registered=NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(
+                    winrt::to_hstring(Entry.at("SnapshotPath").get<std::string>()).c_str()));
+                if (NanaBox::RuntimeVmMutexName(registered.HcsIdentity.KernelName(registered.Name)) ==
+                    NanaBox::RuntimeVmMutexName(Configuration.HcsIdentity.KernelName(Configuration.Name)))
+                    throw winrt::hresult_invalid_argument(L"This persistent HCS kernel identity is already registered.");
+            }
             GUID Guid{}; winrt::check_hresult(::CoCreateGuid(&Guid)); Id = winrt::to_string(::FromGuid(Guid));
             auto Snapshot = Store.Root / (winrt::to_hstring(Id).c_str() + std::wstring(L".7b"));
             ::WriteAllTextToUtf8TextFile(Snapshot.wstring(), Content.substr(3)); Protect(Snapshot);

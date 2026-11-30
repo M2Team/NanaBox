@@ -36,7 +36,8 @@ namespace NanaBox
         // Leases protect active/in-flight references until an explicit stopped
         // owner or the corresponding published transaction releases them.
         std::string AcquireReferences(std::wstring const& configuration,std::vector<CheckpointArtifactReference> const& files,
-            std::string const& role,std::string const& kernelId={},std::optional<std::string> runtimeId={});
+            std::string const& role,std::string const& kernelId={},std::optional<std::string> runtimeId={},
+            std::string const& namespaceId={});
         void ActivateRuntimeReferences(std::string const& lease,std::string const& runtimeId);
         // Extend before live attachment; old references remain until HCS proves
         // the exact owner absent, so failed/partial detach cannot release data.

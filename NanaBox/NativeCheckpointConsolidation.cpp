@@ -10,26 +10,12 @@
 #include "HostCompute.h"
 #include "CheckpointArtifactNative.h"
 #include <computecore.h>
+#include "HcsStoppedOwnership.h"
 
 namespace
 {
     using Json=nlohmann::json;
-    struct Owner
-    {
-        winrt::handle Mutex;
-        explicit Owner(std::string const& name)
-        {
-            Mutex.attach(::CreateMutexW(nullptr,FALSE,NanaBox::RuntimeVmMutexName(name).c_str()));winrt::check_pointer(Mutex.get());
-            auto wait=::WaitForSingleObject(Mutex.get(),0);
-            if(wait==WAIT_TIMEOUT)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),L"The VM is owned by another runtime.");
-            if(wait!=WAIT_OBJECT_0&&wait!=WAIT_ABANDONED)winrt::throw_last_error();
-            NanaBox::HcsSystem system;auto status=::HcsOpenComputeSystem(winrt::to_hstring(name).c_str(),GENERIC_ALL,system.put());
-            if(SUCCEEDED(status))
-            {::ReleaseMutex(Mutex.get());Mutex.close();throw winrt::hresult_illegal_method_call(L"Release the HCS runtime before consolidating checkpoints.");}
-            if(status!=HCS_E_SYSTEM_NOT_FOUND){::ReleaseMutex(Mutex.get());Mutex.close();winrt::check_hresult(status);}
-        }
-        ~Owner(){if(Mutex)::ReleaseMutex(Mutex.get());}
-    };
+    using Owner=NanaBox::HcsStoppedOwnership;
     std::string NewId()
     {GUID value{};winrt::check_hresult(::CoCreateGuid(&value));return winrt::to_string(::FromGuid(value));}
     Json Describe(NanaBox::CheckpointDiskInformation const& value)
@@ -164,7 +150,7 @@ NanaBox::NativeCheckpointResult NanaBox::ConsolidateCurrentNativeCheckpointStopp
     std::string const& requested,std::optional<std::uint64_t> revision)
 {
     auto path=::GetAbsolutePath(configurationPath);auto content=::ReadAllTextFromUtf8TextFile(path);
-    auto configuration=DeserializeConfiguration(content);Owner owner(configuration.Name);ValidateConfiguration(configuration);
+    auto configuration=DeserializeConfiguration(content);Owner owner(configuration);ValidateConfiguration(configuration);
     CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());
     CheckpointCatalogStore store(path);auto catalog=store.Read();RequireRevision(catalog,revision);
     if(store.ReadOperation().Exists)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),L"Recover the pending checkpoint operation first.");
@@ -185,10 +171,12 @@ NanaBox::NativeCheckpointResult NanaBox::RecoverNativeCheckpointConsolidationSto
     std::optional<std::uint64_t> revision)
 {
     auto path=::GetAbsolutePath(configurationPath);auto content=::ReadAllTextFromUtf8TextFile(path);auto current=DeserializeConfiguration(content);
-    Owner owner(current.Name);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());CheckpointCatalogStore store(path);auto catalog=store.Read();RequireRevision(catalog,revision);auto operation=store.ReadOperation();
+    Owner owner(current);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());CheckpointCatalogStore store(path);auto catalog=store.Read();RequireRevision(catalog,revision);auto operation=store.ReadOperation();
     if(!operation.Exists)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_FOUND),L"No consolidation journal is pending.");
     if(operation.Value.at("Kind")!="Consolidate")throw winrt::hresult_access_denied(L"A legacy operation cannot become a consolidation operation.");
     auto before=DeserializeConfiguration(operation.Value.at("Payload").at("ExpectedConfigurationContent").get<std::string>());
-    if(before.Name!=current.Name)throw winrt::hresult_access_denied(L"The consolidation VM identity changed.");
+    if(before.HcsIdentity.KernelName(before.Name)!=current.HcsIdentity.KernelName(current.Name)||
+        !SameHcsNamespaceIdentity(before.HcsIdentity,current.HcsIdentity))
+        throw winrt::hresult_access_denied(L"The consolidation HCS identity changed.");
     return Continue(path,store,catalog,std::move(operation),content);
 }

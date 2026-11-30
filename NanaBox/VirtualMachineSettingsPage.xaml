@@ -2212,6 +2212,7 @@
             </StackPanel>
             <StackPanel x:Name="HcsExtensionsSection" Spacing="8">
               <Button x:Name="HostCpuGroupsButton" x:Uid="/VirtualMachineSettingsPage/HostCpuGroupsButton" Content="Manage host CPU groups and VM assignment" Click="HostCpuGroupsClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="HostCpuGroupsButton" />
+              <Button x:Name="HcsNamespacesButton" x:Uid="/VirtualMachineSettingsPage/HcsNamespacesButton" Content="Manage HCS namespaces and VM identity" Click="HcsNamespacesClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="HcsNamespacesButton" />
               <StackPanel x:Name="HcsTypedOptionsContainer" Spacing="12" AutomationProperties.AutomationId="HcsTypedOptionsContainer" />
               <TextBlock x:Name="SettingsLabel235" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsTitle" Text="Advanced HCS creation settings" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
               <TextBox x:Name="HcsSchemaMinorTextBox" x:Uid="/VirtualMachineSettingsPage/HcsSchemaMinor" Header="HCS schema minor version (major 2)" Text="1" AutomationProperties.AutomationId="HcsSchemaMinorTextBox" />

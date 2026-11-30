@@ -23,6 +23,7 @@
 #include "Utils.h"
 #include "../GuestTool/WddmMapping.h"
 #include "GpuDeploymentManagement.h"
+#include "HcsNamespaceManagement.h"
 #include <functional>
 #include <wbemidl.h>
 #include <oleauto.h>
@@ -152,6 +153,12 @@ namespace
 NanaBox::ComputeSystem::ComputeSystem(
     winrt::hstring const& Id,
     winrt::hstring const& Configuration)
+    : ComputeSystem(Id, Configuration, std::string())
+{
+}
+
+NanaBox::ComputeSystem::ComputeSystem(winrt::hstring const& Id,
+    winrt::hstring const& Configuration, std::string const& NamespaceId)
 {
     this->m_Operation.attach(::HcsCreateOperation(
         nullptr,
@@ -159,11 +166,10 @@ NanaBox::ComputeSystem::ComputeSystem(
     winrt::check_pointer(
         this->m_Operation.get());
 
-    winrt::check_hresult(::HcsCreateComputeSystem(
-        Id.c_str(),
+    winrt::check_hresult(HcsNamespaceApi::Instance().Create(
+        NamespaceId, winrt::to_string(Id),
         Configuration.c_str(),
         this->m_Operation.get(),
-        nullptr,
         this->m_ComputeSystem.put()));
 
     ::WaitForOperationResult(
@@ -178,6 +184,11 @@ NanaBox::ComputeSystem::ComputeSystem(
 
 NanaBox::ComputeSystem::ComputeSystem(
     winrt::hstring const& Id)
+    : ComputeSystem(Id, std::string())
+{
+}
+
+NanaBox::ComputeSystem::ComputeSystem(winrt::hstring const& Id, std::string const& NamespaceId)
 {
     this->m_Operation.attach(::HcsCreateOperation(
         nullptr,
@@ -185,9 +196,8 @@ NanaBox::ComputeSystem::ComputeSystem(
     winrt::check_pointer(
         this->m_Operation.get());
 
-    winrt::check_hresult(::HcsOpenComputeSystem(
-        Id.c_str(),
-        GENERIC_ALL,
+    winrt::check_hresult(HcsNamespaceApi::Instance().Open(
+        NamespaceId, winrt::to_string(Id),
         this->m_ComputeSystem.put()));
 
     winrt::check_hresult(::HcsSetComputeSystemCallback(
@@ -2665,6 +2675,8 @@ winrt::hstring NanaBox::RunHostManagement(winrt::hstring const& Action, winrt::h
     auto Data = nlohmann::json::parse(winrt::to_string(Arguments));
     if (!Data.is_object()) throw winrt::hresult_invalid_argument();
     Data["Action"] = winrt::to_string(Action);
+    if(std::wstring_view(Action.c_str()).starts_with(L"HcsNamespace"))
+        return winrt::to_hstring(ExecuteHcsNamespaceManagement(Data).dump());
     if(Action==L"GpuDriverPackageAdapters"||Action==L"GpuDriverPackageInspect"||Action==L"GpuDriverPackageExport")
         return winrt::to_hstring(GpuDeployment::ExecuteGpuDeployment(Data).dump());
     if(std::wstring_view(Action.c_str()).starts_with(L"CpuGroup"))

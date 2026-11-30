@@ -19,6 +19,7 @@
 #include "Utils.h"
 #include "HcnGuestNetworkNotificationRelay.h"
 #include "NativeCheckpointRequest.h"
+#include "HcsNamespaceApi.h"
 
 #include <atomic>
 #include <charconv>
@@ -819,8 +820,7 @@ struct NanaBox::MirroredNetworking::Impl
         int Error = ::WSAStartup(MAKEWORD(2, 2), &Wsa);
         if (Error) winrt::throw_hresult(HRESULT_FROM_WIN32(Error));
         WsaStarted = true;
-        auto Name = winrt::to_hstring(Configuration.Name);
-        winrt::check_hresult(::HcsOpenComputeSystem(Name.c_str(), GENERIC_ALL, Vm.put()));
+        winrt::check_hresult(OpenScopedHcsSystem(Configuration.HcsIdentity,Configuration.Name,Vm.put()));
 
         // WSL's RPC registration component is installed under protected Program Files.
         auto Path = WslDependencyPath();
@@ -1037,7 +1037,7 @@ struct NanaBox::MirroredNetworking::Impl
         auto Info = QueryHostNetwork(Network);
         auto NetworkProperties = Json::parse(winrt::to_string(Info.Properties));
         Json Settings = {{"SchemaVersion", {{"Major", 2}, {"Minor", 0}}},
-            {"HostComputeNetwork", GuidString(Network)}, {"Owner", Configuration.Name}};
+            {"HostComputeNetwork", GuidString(Network)}, {"Owner", Configuration.HcsIdentity.KernelName(Configuration.Name)}};
         if (!Configuration.MirroredFirewallCreatorId.empty())
         {
             Settings["SchemaVersion"]["Minor"] = 16;
@@ -1079,7 +1079,7 @@ struct NanaBox::MirroredNetworking::Impl
                 Json{{"EndpointId", GuidString(Entry.Id)}, {"MacAddress", Entry.Mac}});
             Entry.Attached = false;
         }
-        NanaBox::HcnDeleteOwnedEndpoint(Entry.Id, Configuration.Name);
+        NanaBox::HcnDeleteOwnedEndpoint(Entry.Id, Configuration.HcsIdentity.KernelName(Configuration.Name));
     }
 
     std::set<PortKey> Synchronize(Endpoint& Entry, Json& Details)
@@ -1294,7 +1294,7 @@ struct NanaBox::MirroredNetworking::Impl
                 {
                     bool Present = Active.count(It->first) != 0 && It->second.Attached;
                     if (Present)
-                        Present = static_cast<bool>(NanaBox::HcnOpenOwnedEndpoint(It->second.Id, Configuration.Name));
+                        Present = static_cast<bool>(NanaBox::HcnOpenOwnedEndpoint(It->second.Id, Configuration.HcsIdentity.KernelName(Configuration.Name)));
                     if (!Present)
                     {
                         RemoveEndpoint(It->second);
@@ -1697,7 +1697,7 @@ struct NanaBox::Plan9MountManager::Impl
     std::uint64_t GpuRevision = UINT64_MAX;
     std::chrono::steady_clock::time_point LastGpuInventory{};
 
-    void AddGpuShare(std::string const& HcsId, Json const& Extra, bool Smb = false)
+    void AddGpuShare(std::string const& HcsId, Json const& Extra, bool Smb = false,std::string const& NamespaceId={})
     {
         auto Name = Extra.at("Name").get<std::string>();
         auto& Published = Smb ? PublishedGpuSmbShares : PublishedGpuShares;
@@ -1706,7 +1706,7 @@ struct NanaBox::Plan9MountManager::Impl
             throw winrt::hresult_error(E_BOUNDS, L"Too many GPU driver share generations; restart the virtual machine.");
         HcsSystem System;
         HcsOperation Operation;
-        winrt::check_hresult(::HcsOpenComputeSystem(winrt::to_hstring(HcsId).c_str(), GENERIC_ALL, System.put()));
+        winrt::check_hresult(HcsNamespaceApi::Instance().Open(NamespaceId,HcsId,System.put()));
         Operation.attach(::HcsCreateOperation(nullptr, nullptr));
         winrt::check_pointer(Operation.get());
         Json Request = {{"ResourcePath", "VirtualMachine/Devices/Plan9/Shares"}, {"RequestType", "Add"},
@@ -1793,7 +1793,7 @@ struct NanaBox::Plan9MountManager::Impl
                         if (Stop) break;
                         try
                         {
-                            AddGpuShare(Inventory.at("HcsId").get<std::string>(), Extra, NativeSmb);
+                            AddGpuShare(Inventory.at("HcsId").get<std::string>(), Extra, NativeSmb,Inventory.value("HcsNamespaceId",std::string()));
                             if (NativeSmb)
                                 SmbManifest.push_back({{"Name", Extra.at("Name")}, {"ReadOnly", true}});
                             else

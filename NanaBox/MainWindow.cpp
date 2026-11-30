@@ -1518,7 +1518,7 @@ void NanaBox::MainWindow::RdpClientConnect()
                 this->m_RdpClientMode == RdpClientMode::EnhancedSession
                 ? "\\\\.\\pipe\\%s.EnhancedSession"
                 : "\\\\.\\pipe\\%s.BasicSession",
-                this->m_Configuration.Name.c_str())).c_str()));
+                this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name).c_str())).c_str()));
 }
 
 NanaBox::RdpNamedPipeCallbacks::RdpNamedPipeCallbacks(

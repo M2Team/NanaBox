@@ -232,6 +232,14 @@
     <ClInclude Include="NativeCheckpointPolicyView.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcsConfigurationOptions.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcsComputeOptions.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNamespaceApi.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNamespaceIdentity.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNamespaceConfiguration.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNamespaceReference.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNamespaceProfiles.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNamespaceManagement.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNamespaceView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsStoppedOwnership.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcsComputeOptionsView.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcsGuestServicesOptions.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcsGuestServicesOptionsView.h"><Filter>HostCompute</Filter></ClInclude>

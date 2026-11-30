@@ -12,6 +12,7 @@
 #include "Utils.h"
 #include <filesystem>
 #include <computecore.h>
+#include "HcsStoppedOwnership.h"
 #include <virtdisk.h>
 #include <Mile.Helpers.h>
 
@@ -27,24 +28,7 @@ namespace
         sprintf_s(text,"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ",now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond,now.wMilliseconds);
         return text;
     }
-    struct Ownership
-    {
-        winrt::handle Mutex;
-        explicit Ownership(std::string const& name)
-        {
-            Mutex.attach(::CreateMutexW(nullptr,FALSE,NanaBox::RuntimeVmMutexName(name).c_str()));winrt::check_pointer(Mutex.get());
-            auto wait=::WaitForSingleObject(Mutex.get(),0);
-            if(wait==WAIT_TIMEOUT)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),L"The VM is owned by another runtime.");
-            if(wait!=WAIT_OBJECT_0&&wait!=WAIT_ABANDONED)winrt::throw_last_error();
-            NanaBox::HcsSystem system;
-            auto status=::HcsOpenComputeSystem(winrt::to_hstring(name).c_str(),GENERIC_ALL,system.put());
-            if(SUCCEEDED(status))
-            {::ReleaseMutex(Mutex.get());Mutex.close();throw winrt::hresult_illegal_method_call(L"Release the stopped HCS system before changing checkpoint storage.");}
-            if(status!=HCS_E_SYSTEM_NOT_FOUND)
-            {::ReleaseMutex(Mutex.get());Mutex.close();winrt::check_hresult(status);}
-        }
-        ~Ownership(){if(Mutex)::ReleaseMutex(Mutex.get());}
-    };
+    using Ownership=NanaBox::HcsStoppedOwnership;
     struct Directory
     {
         std::wstring Path;
@@ -141,7 +125,7 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::CaptureSto
     auto expected=::ReadAllTextFromUtf8TextFile(ConfigurationPath);auto original=DeserializeConfiguration(expected);
     if(expectedConfigurationContent&&expected!=*expectedConfigurationContent)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed before checkpoint capture. Reload it before retrying.");
-    Ownership owner(original.Name);
+    Ownership owner(original);
     CheckpointArtifactRegistry().EnrollConfiguration(ConfigurationPath,CheckpointArtifactWorkingDirectory());
     if(::ReadAllTextFromUtf8TextFile(ConfigurationPath)!=expected)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed while acquiring checkpoint ownership.");
@@ -211,18 +195,20 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::CaptureSto
 NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::RestoreStopped(std::string const& requested,std::optional<std::uint64_t> revision)
 {
     auto id=NormalizeCheckpointTreeId(requested);auto expected=::ReadAllTextFromUtf8TextFile(ConfigurationPath);
-    auto current=DeserializeConfiguration(expected);Ownership owner(current.Name);EnsureNoPending(Store);
+    auto current=DeserializeConfiguration(expected);Ownership owner(current);EnsureNoPending(Store);
     CheckpointArtifactRegistry().EnrollConfiguration(ConfigurationPath,CheckpointArtifactWorkingDirectory());
     auto catalog=Store.Read();
     if(revision&&catalog.Value.at("Revision").get<std::uint64_t>()!=*revision)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The checkpoint catalog changed; refresh before continuing.");
     auto record=Find(catalog.Value,id);auto frozen=DeserializeConfiguration(record.at("Configuration").dump());ValidateStorage(frozen);
-    if(frozen.Name!=current.Name)throw winrt::hresult_access_denied(L"Checkpoint identity does not match this VM.");
+    if(frozen.HcsIdentity.KernelName(frozen.Name)!=current.HcsIdentity.KernelName(current.Name)||
+        !SameHcsNamespaceIdentity(frozen.HcsIdentity,current.HcsIdentity))
+        throw winrt::hresult_access_denied(L"Checkpoint identity does not match this VM.");
     CheckpointStorageLocation storage(ConfigurationPath,current.HasCheckpointSettings?current.CheckpointSettings.Location:std::string(),Store.Directory());
     auto operation=Store.BeginOperation(catalog,"Restore",{{"CheckpointId",id},{"ExpectedConfigurationContent",expected},{"CreatedDisks",Json::array()},{"ArtifactReferenceProtocol",1}});
     auto payload=operation.Value.at("Payload");
     Directory directory(storage.Path+L"\\Restore-"+winrt::to_hstring(Guid()).c_str());
-    auto next=frozen;next.HasCheckpointSettings=current.HasCheckpointSettings;next.CheckpointSettings=current.CheckpointSettings;Json active=Json::array();
+    auto next=frozen;next.Name=current.Name;next.HasCheckpointSettings=current.HasCheckpointSettings;next.CheckpointSettings=current.CheckpointSettings;Json active=Json::array();
     auto operationId=operation.Value.at("Id").get<std::string>();CheckpointArtifactRegistry artifacts;
     try
     {
@@ -270,9 +256,10 @@ NanaBox::NativeCheckpointResult NanaBox::NativeCheckpointCoordinator::RecoverSto
     std::optional<std::string> expectedCaptureConfigurationContent)
 {
     auto content=::ReadAllTextFromUtf8TextFile(ConfigurationPath);auto current=DeserializeConfiguration(content);
-    if(expectedCaptureConfigurationContent&&DeserializeConfiguration(*expectedCaptureConfigurationContent).Name!=current.Name)
+    if(expectedCaptureConfigurationContent&&(DeserializeConfiguration(*expectedCaptureConfigurationContent).Name!=current.Name||
+        !SameHcsNamespaceIdentity(DeserializeConfiguration(*expectedCaptureConfigurationContent).HcsIdentity,current.HcsIdentity)))
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The saved runtime configuration belongs to another VM identity.");
-    Ownership owner(current.Name);
+    Ownership owner(current);
     CheckpointArtifactRegistry().EnrollConfiguration(ConfigurationPath,CheckpointArtifactWorkingDirectory());
     if(::ReadAllTextFromUtf8TextFile(ConfigurationPath)!=content)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed while acquiring checkpoint recovery ownership.");

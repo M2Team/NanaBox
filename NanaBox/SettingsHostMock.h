@@ -25,6 +25,8 @@ namespace NanaBox
             Json HostNics = Json::array();
             Json Creators = Json::array();
             Json Machines = Json::array();
+            Json HcsNamespaceProfiles = Json::array();
+            std::uint64_t HcsNamespaceRevision = 0;
             std::map<std::string, Json> HcnObjects;
             std::map<std::string, Json> Checkpoints;
             std::map<std::string, Json> Firewall;
@@ -263,6 +265,37 @@ namespace NanaBox
             std::lock_guard Lock(Data->Mutex);
             auto A = Json::parse(winrt::to_string(Arguments));
             auto Action = winrt::to_string(Command);
+            if(Action.starts_with("HcsNamespace"))
+            {
+                auto capabilities=Json{{"ScopedWorkflowExportsPresent",true},{"HostOperationVerified",false},
+                    {"NamespaceIsSecurityBoundary",false},{"GlobalFallbackForScopedRequests",false}};
+                if(Action=="HcsNamespaceCapabilities")return winrt::to_hstring(Json{{"Version",1},{"Success",true},{"Synthetic",true},{"Capabilities",capabilities}}.dump());
+                bool list=Action=="HcsNamespaceProfiles",inventory=Action=="HcsNamespaceInventory";
+                if(!list)
+                {
+                    if(A.at("ExpectedRevision").get<std::uint64_t>()!=Data->HcsNamespaceRevision)
+                        throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+                    if(Action=="HcsNamespaceCreateProfile")
+                    {
+                        auto name=A.at("Name").get<std::string>();if(name.empty()||name.size()>128)throw winrt::hresult_invalid_argument();
+                        Data->HcsNamespaceProfiles.push_back({{"Id",CanonicalNativeCheckpointId(NewId())},{"Name",name}});
+                    }
+                    else
+                    {
+                        auto id=A.at("Id").get<std::string>();auto& entries=Data->HcsNamespaceProfiles;
+                        auto found=std::find_if(entries.begin(),entries.end(),[&](auto const& item){return item.at("Id")==id;});
+                        if((!inventory||!id.empty())&&found==entries.end())throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+                        if(Action=="HcsNamespaceRenameProfile")(*found)["Name"]=A.at("Name");
+                        else if(Action=="HcsNamespaceForgetProfile")entries.erase(found);
+                        else if(!inventory)throw winrt::hresult_invalid_argument();
+                    }
+                    if(!inventory)++Data->HcsNamespaceRevision;
+                }
+                if(inventory)return winrt::to_hstring(Json{{"Version",1},{"Success",true},{"Synthetic",true},{"Items",Json::array()},
+                    {"NamespaceId",A.at("Id")},{"ProfileRevision",Data->HcsNamespaceRevision},{"VirtualMachinesModified",false}}.dump());
+                return winrt::to_hstring(Json{{"Version",1},{"Success",true},{"Synthetic",true},{"Revision",Data->HcsNamespaceRevision},
+                    {"Profiles",Data->HcsNamespaceProfiles},{"HcsCapabilities",capabilities},{"HcsNamespaceObjectCreated",false},{"VirtualMachinesModified",false}}.dump());
+            }
             if(Action=="GpuDriverPackageAdapters"||Action=="GpuDriverPackageInspect"||Action=="GpuDriverPackageExport")
             {A["Action"]=Action;return winrt::to_hstring(ExecuteGpuDeploymentMock(A).dump());}
             auto Text = [&](char const* Key) { return A.at(Key).get<std::string>(); };

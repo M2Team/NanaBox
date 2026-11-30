@@ -2,6 +2,7 @@
 #pragma once
 #include "HcsProcessRequest.h"
 #include "HcsProcessStreams.h"
+#include "HcsNamespaceApi.h"
 
 namespace NanaBox::HcsWorkflows
 {
@@ -135,9 +136,9 @@ namespace NanaBox::HcsWorkflows
             return {{"ReadOnly",true},{"Inventory",after},{"Properties",document.Parse()},{"MutationAuthorized",false}};
         }
     public:
-        OwnedProcessManager(std::string const& ownedSystemName,std::string const& expectedRuntime):Runtime(CanonicalNativeCheckpointId(expectedRuntime))
+        OwnedProcessManager(std::string const& ownedSystemName,std::string const& expectedRuntime,std::string const& namespaceId={}):Runtime(CanonicalNativeCheckpointId(expectedRuntime))
         {
-            Text(ownedSystemName,1024,false);winrt::check_hresult(Functions.OpenSystem(winrt::to_hstring(ownedSystemName).c_str(),GENERIC_ALL,&System));
+            Text(ownedSystemName,1024,false);winrt::check_hresult(HcsNamespaceApi::Instance().Open(namespaceId,ownedSystemName,&System));
             try
             {
                 auto properties=CheckEpoch();auto os=properties.at("RuntimeOsType").get<std::string>();

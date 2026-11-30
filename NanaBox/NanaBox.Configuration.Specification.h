@@ -28,6 +28,7 @@
 #include "HcsNetworkAdapterOptions.h"
 #include "HcsComputeOptions.h"
 #include "HcsGuestServicesOptions.h"
+#include "HcsNamespaceIdentity.h"
 
 namespace NanaBox
 {
@@ -227,6 +228,7 @@ namespace NanaBox
         GuestType GuestType = GuestType::Unknown;
         std::string Name;
         std::uint32_t ProcessorCount = 0;
+        HcsNamespaceIdentity HcsIdentity;
         std::uint64_t MemorySize = 0;
         std::uint64_t ProcessorLimit = 0;
         std::uint64_t ProcessorWeight = 0;

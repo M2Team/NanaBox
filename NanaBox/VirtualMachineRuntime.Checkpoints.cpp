@@ -143,7 +143,8 @@ nlohmann::json NanaBox::VirtualMachineRuntime::CaptureNativeCheckpoint(std::stri
     {
         auto content=std::string("\xEF\xBB\xBF")+SerializeConfiguration(value.Configuration);
         if(value.Configuration.Name!=captureOwner||
-            (!this->m_LockedVmName.empty()&&value.Configuration.Name!=this->m_LockedVmName)||
+            (!this->m_LockedVmName.empty()&&(value.Configuration.HcsIdentity.KernelName(value.Configuration.Name)!=this->m_LockedVmName||
+                !SameHcsNamespaceIdentity(value.Configuration.HcsIdentity,this->m_LockedHcsIdentity)))||
             ::ReadAllTextFromUtf8TextFile(this->m_ConfigurationFilePath)!=content)
             throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),
                 L"The checkpoint configuration changed before saved-runtime continuation.");

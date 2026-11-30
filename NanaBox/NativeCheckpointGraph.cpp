@@ -9,27 +9,12 @@
 #include "ScsiTopology.h"
 #include "CheckpointArtifactNative.h"
 #include <computecore.h>
+#include "HcsStoppedOwnership.h"
 
 namespace
 {
     using Json=nlohmann::json;
-    struct Owner
-    {
-        winrt::handle Mutex;
-        explicit Owner(std::string const& name)
-        {
-            Mutex.attach(::CreateMutexW(nullptr,FALSE,NanaBox::RuntimeVmMutexName(name).c_str()));winrt::check_pointer(Mutex.get());
-            auto wait=::WaitForSingleObject(Mutex.get(),0);
-            if(wait==WAIT_TIMEOUT)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY));
-            if(wait!=WAIT_OBJECT_0&&wait!=WAIT_ABANDONED)winrt::throw_last_error();
-            NanaBox::HcsSystem system;auto status=::HcsOpenComputeSystem(winrt::to_hstring(name).c_str(),GENERIC_ALL,system.put());
-            if(status==HCS_E_SYSTEM_NOT_FOUND)return;
-            ::ReleaseMutex(Mutex.get());Mutex.close();
-            if(SUCCEEDED(status))throw winrt::hresult_illegal_method_call(L"Stop and release the VM before changing its checkpoint tree.");
-            winrt::check_hresult(status);
-        }
-        ~Owner(){if(Mutex)::ReleaseMutex(Mutex.get());}
-    };
+    using Owner=NanaBox::HcsStoppedOwnership;
     std::wstring Absolute(std::string const& path){return ::GetAbsolutePath(winrt::to_hstring(path).c_str());}
     std::string Id(){GUID value{};winrt::check_hresult(::CoCreateGuid(&value));return winrt::to_string(::FromGuid(value));}
     Json Describe(NanaBox::CheckpointDiskInformation const& value)
@@ -48,9 +33,11 @@ namespace
     {if(::ReadAllTextFromUtf8TextFile(path)!=expected)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The configuration changed outside the checkpoint graph operation.");}
     void Revision(NanaBox::CheckpointCatalogSnapshot const& catalog,std::uint64_t expected)
     {if(catalog.Value.at("Revision").get<std::uint64_t>()!=expected)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));}
-    void Validate(NanaBox::VirtualMachineConfiguration& configuration,std::string const& name)
+    void Validate(NanaBox::VirtualMachineConfiguration& configuration,NanaBox::VirtualMachineConfiguration const& owner)
     {
-        if(configuration.Name!=name)throw winrt::hresult_access_denied(L"A checkpoint belongs to another VM.");
+        if(configuration.HcsIdentity.KernelName(configuration.Name)!=owner.HcsIdentity.KernelName(owner.Name)||
+            !NanaBox::SameHcsNamespaceIdentity(configuration.HcsIdentity,owner.HcsIdentity))
+            throw winrt::hresult_access_denied(L"A checkpoint belongs to another HCS identity.");
         NanaBox::NormalizeScsiTopology(configuration);
         // No execution-state path, GPU binding or expert creation document is
         // rewritten here. Physical disks have no file-copy consolidation model.
@@ -92,7 +79,7 @@ namespace
     };
     Json Prepare(std::string const& content,Json const& catalog,std::string const& id,bool subtree)
     {
-        auto configuration=NanaBox::DeserializeConfiguration(content);Validate(configuration,configuration.Name);
+        auto configuration=NanaBox::DeserializeConfiguration(content);Validate(configuration,configuration);
         auto removal=NanaBox::PlanNativeCheckpointGraphRemoval(catalog,id,subtree);
         Json payload={{"CheckpointId",id},{"IncludeDescendants",subtree},{"ExpectedConfigurationContent",content},
             {"RemovedIds",removal.Removed},{"Outputs",Json::array()},{"RetainedExecutionState",Json::array()},
@@ -116,7 +103,7 @@ namespace
         };
         for(auto const& record:payload.at("NextCatalog").at("Checkpoints"))
         {
-            auto frozen=NanaBox::DeserializeConfiguration(record.at("Configuration").dump());Validate(frozen,configuration.Name);
+            auto frozen=NanaBox::DeserializeConfiguration(record.at("Configuration").dump());Validate(frozen,configuration);
             auto recordId=NanaBox::CanonicalNativeCheckpointId(record.at("Id").get<std::string>());
             if(!frozen.SaveStateFile.empty())
             {
@@ -262,7 +249,7 @@ NanaBox::NativeCheckpointResult NanaBox::RemoveNativeCheckpointGraphStopped(std:
     std::string const& requested,bool subtree,std::uint64_t revision)
 {
     auto path=::GetAbsolutePath(configurationPath);auto content=::ReadAllTextFromUtf8TextFile(path);auto configuration=DeserializeConfiguration(content);
-    Owner owner(configuration.Name);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());Current(path,content);CheckpointCatalogStore store(path);auto catalog=store.Read();Revision(catalog,revision);
+    Owner owner(configuration);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());Current(path,content);CheckpointCatalogStore store(path);auto catalog=store.Read();Revision(catalog,revision);
     if(store.ReadOperation().Exists)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),L"Recover the pending checkpoint operation first.");
     auto id=CanonicalNativeCheckpointId(requested);auto payload=Prepare(content,catalog.Value,id,subtree);Current(path,content);
     auto operation=store.BeginOperation(catalog,"RemoveGraph",std::move(payload));return Continue(path,store,catalog,std::move(operation),content);
@@ -270,8 +257,10 @@ NanaBox::NativeCheckpointResult NanaBox::RemoveNativeCheckpointGraphStopped(std:
 NanaBox::NativeCheckpointResult NanaBox::RecoverNativeCheckpointGraphStopped(std::wstring const& configurationPath,std::uint64_t revision)
 {
     auto path=::GetAbsolutePath(configurationPath);auto content=::ReadAllTextFromUtf8TextFile(path);auto current=DeserializeConfiguration(content);
-    Owner owner(current.Name);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());Current(path,content);CheckpointCatalogStore store(path);auto catalog=store.Read();Revision(catalog,revision);auto operation=store.ReadOperation();
+    Owner owner(current);CheckpointArtifactRegistry().EnrollConfiguration(path,CheckpointArtifactWorkingDirectory());Current(path,content);CheckpointCatalogStore store(path);auto catalog=store.Read();Revision(catalog,revision);auto operation=store.ReadOperation();
     if(!operation.Exists||operation.Value.at("Kind")!="RemoveGraph")throw winrt::hresult_illegal_method_call(L"No checkpoint graph removal is pending.");
-    if(DeserializeConfiguration(operation.Value.at("Payload").at("ExpectedConfigurationContent").get<std::string>()).Name!=current.Name)throw winrt::hresult_access_denied();
+    auto expected=DeserializeConfiguration(operation.Value.at("Payload").at("ExpectedConfigurationContent").get<std::string>());
+    if(expected.HcsIdentity.KernelName(expected.Name)!=current.HcsIdentity.KernelName(current.Name)||
+        !SameHcsNamespaceIdentity(expected.HcsIdentity,current.HcsIdentity))throw winrt::hresult_access_denied();
     return Continue(path,store,catalog,std::move(operation),content);
 }

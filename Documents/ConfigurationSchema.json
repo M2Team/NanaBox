@@ -29,6 +29,10 @@
           {"required": ["NetworkAdapters"], "properties": {"NetworkAdapters": {"contains": {"required": ["HcsOptions"]}}}}
         ]},
         "then": {"properties": {"Version": {"minimum": 5}}}
+      }, {
+        "if": {"required": ["HcsIdentity"]},
+        "then": {"properties": {"Version": {"const": 6}}},
+        "else": {"properties": {"Version": {"maximum": 5}}}
       }],
       "properties": {
         "Type": {
@@ -38,8 +42,8 @@
         },
         "Version": {
           "type": "number",
-          "description": "Configuration version: 1 legacy; 2 explicit SCSI topology; 3 explicit network port policies; 4 explicit MAC address assignment mode; 5 native checkpoint policy and typed HCS creation options.",
-          "enum": [1, 2, 3, 4, 5]
+          "description": "Configuration version: 1 legacy; 2 explicit SCSI topology; 3 explicit network port policies; 4 explicit MAC address assignment mode; 5 native checkpoint policy and typed HCS creation options; 6 explicit HCS namespace and persistent kernel identity.",
+          "enum": [1, 2, 3, 4, 5, 6]
         },
         "GuestType": {
           "type": "string",
@@ -48,8 +52,17 @@
         },
         "Name": {
           "type": "string",
-          "description": "The unique name of virtual machine.",
+          "description": "The VM's friendly name. In the global namespace this is also its HCS identity; a scoped VM uses the persistent KernelId instead.",
           "examples": ["TestVM"]
+        },
+        "HcsIdentity": {
+          "type": "object", "additionalProperties": false,
+          "description": "Explicit HCS naming scope and globally unique persistent kernel identity. A namespace is not an authorization boundary. Rename retains KernelId; explicit clone/import-as-new must regenerate it.",
+          "required": ["NamespaceId", "KernelId"],
+          "properties": {
+            "NamespaceId": {"type": "string", "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+            "KernelId": {"type": "string", "pattern": "^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          }
         },
         "ProcessorCount": {
           "type": "number",

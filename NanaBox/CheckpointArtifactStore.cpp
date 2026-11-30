@@ -1,6 +1,7 @@
 ﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #include "pch.h"
 #include "CheckpointArtifactStore.h"
+#include "HcsNamespaceReference.h"
 #include <ShlObj.h>
 #include <aclapi.h>
 #include <sddl.h>
@@ -126,9 +127,15 @@ std::vector<NanaBox::CheckpointArtifact> NanaBox::CheckpointArtifactStore::Artif
 }
 void NanaBox::CheckpointArtifactStore::Validate(Json const& ledger)
 {
-    if(!ledger.is_object()||ledger.value("ArtifactLedgerSchema",0)!=1||!ledger.at("Checkpoints").is_array()||!ledger.at("Checkpoints").empty()||
+    if(!ledger.is_object()||(ledger.value("ArtifactLedgerSchema",0)!=1&&ledger.value("ArtifactLedgerSchema",0)!=2)||!ledger.at("Checkpoints").is_array()||!ledger.at("Checkpoints").empty()||
         !ledger.value("CurrentParentId",std::string()).empty())throw winrt::hresult_access_denied(L"The global artifact store contains a foreign schema.");
     (void)Number(ledger.at("Revision"));(void)Artifacts(ledger);
     for(auto key:{"Configurations","ExternalConsumers","CreationIntents","ReferenceLeases"})
         if(!ledger.at(key).is_array()||ledger.at(key).size()>65536)throw winrt::hresult_invalid_argument();
+    for(auto const& lease:ledger.at("ReferenceLeases"))
+    {
+        auto target=HcsNamespaceReferenceTarget::Parse(lease);
+        if(!target.NamespaceId.empty()&&ledger.at("ArtifactLedgerSchema")!=2)
+            throw winrt::hresult_access_denied(L"A scoped reference requires the scoped artifact-store schema.");
+    }
 }

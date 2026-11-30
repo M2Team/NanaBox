@@ -11,6 +11,7 @@
 #include "NanaBox.Configuration.Parser.h"
 #include "NetworkPortSettings.h"
 #include "GuestFilesystemAccessSettings.h"
+#include "HcsNamespaceConfiguration.h"
 #include <stdexcept>
 
 nlohmann::json NanaBox::FromGuestType(
@@ -1065,6 +1066,8 @@ nlohmann::json NanaBox::FromVirtualMachineConfiguration(
 
     Result["Name"] = Value.Name;
 
+    NanaBox::WriteHcsNamespaceConfiguration(Result, Value.HcsIdentity);
+
     Result["ProcessorCount"] = Value.ProcessorCount;
 
     Result["MemorySize"] = Value.MemorySize;
@@ -1269,6 +1272,8 @@ NanaBox::VirtualMachineConfiguration NanaBox::ToVirtualMachineConfiguration(
 
     Result.Version = static_cast<std::uint32_t>(Mile::Json::ToUInt64(
         Mile::Json::GetSubKey(Value, "Version")));
+
+    Result.HcsIdentity = NanaBox::ParseHcsNamespaceConfiguration(Value);
 
     Result.GuestType = NanaBox::ToGuestType(
         Mile::Json::GetSubKey(Value, "GuestType"));

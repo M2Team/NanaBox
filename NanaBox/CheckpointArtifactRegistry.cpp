@@ -9,6 +9,8 @@
 #include "CheckpointDiskConsolidation.h"
 #include "HostCompute.h"
 #include "Utils.h"
+#include "HcsNamespaceApi.h"
+#include "HcsNamespaceReference.h"
 #include <computecore.h>
 #include <algorithm>
 
@@ -66,6 +68,8 @@ namespace
     }
     void Enroll(Json& ledger,std::wstring const& path)
     {
+        auto configuration=NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(Full(path)));
+        if(configuration.HcsIdentity.Scoped())ledger["ArtifactLedgerSchema"]=2;
         for(auto const& entry:ledger.at("Configurations"))if(Same(entry.at("Path").get<std::string>(),path))return;
         if(ledger.at("Configurations").size()>=4096)throw winrt::hresult_invalid_argument();
         ledger["Configurations"].push_back({{"Path",winrt::to_string(Full(path))},{"ReferenceProtocol",1}});
@@ -151,7 +155,7 @@ void NanaBox::CheckpointArtifactRegistry::RetirePublished(std::wstring const& co
     auto current=DeserializeConfiguration(content);
     auto requireStopped=[&]()
     {
-        HcsSystem system;auto status=::HcsOpenComputeSystem(winrt::to_hstring(current.Name).c_str(),GENERIC_ALL,system.put());
+        HcsSystem system;auto status=OpenScopedHcsSystem(current.HcsIdentity,current.Name,system.put());
         if(status!=HCS_E_SYSTEM_NOT_FOUND)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY));
         if(::ReadAllTextFromUtf8TextFile(configurationPath)!=content)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
     };
@@ -190,7 +194,7 @@ void NanaBox::CheckpointArtifactRegistry::RetirePublished(std::wstring const& co
             // The official API removes only the account derived from this
             // stopped compute-system ID. Never reset the DACL or revoke a
             // whole VM group; unrelated VM/user ACEs must remain observable.
-            winrt::check_hresult(::HcsRevokeVmAccess(winrt::to_hstring(current.Name).c_str(),canonical.c_str()));
+            winrt::check_hresult(::HcsRevokeVmAccess(winrt::to_hstring(current.HcsIdentity.KernelName(current.Name)).c_str(),canonical.c_str()));
             Files::PrivateAcl(file.get());
         }
         auto observed=Files::Inspect(file.get());
@@ -206,7 +210,7 @@ void NanaBox::CheckpointArtifactRegistry::ReconcilePublishedRetirement(std::wstr
 {
     auto id=CanonicalNativeCheckpointId(operation);CheckpointArtifactStore::Guard guard;auto snapshot=Store.Read(guard);
     auto path=Full(configuration);auto text=::ReadAllTextFromUtf8TextFile(path);auto current=DeserializeConfiguration(text);
-    HcsSystem system;auto status=::HcsOpenComputeSystem(winrt::to_hstring(current.Name).c_str(),GENERIC_ALL,system.put());
+    HcsSystem system;auto status=OpenScopedHcsSystem(current.HcsIdentity,current.Name,system.put());
     if(status!=HCS_E_SYSTEM_NOT_FOUND)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY));
     auto catalog=CheckpointCatalogStore(path).Read();
     if(!catalog.Exists||catalog.Value.value("LastOperationId",std::string())!=id)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
@@ -226,14 +230,21 @@ void NanaBox::CheckpointArtifactRegistry::ReconcilePublishedRetirement(std::wstr
     RetirePublished(path,id,retired);
 }
 std::string NanaBox::CheckpointArtifactRegistry::AcquireReferences(std::wstring const& configuration,std::vector<CheckpointArtifactReference> const& files,
-    std::string const& role,std::string const& kernelId,std::optional<std::string> runtimeId)
+    std::string const& role,std::string const& kernelId,std::optional<std::string> runtimeId,std::string const& namespaceId)
 {
     if(role!="Runtime"&&role!="Creation"&&role!="Export")throw winrt::hresult_invalid_argument();
     if(runtimeId)(void)CanonicalNativeCheckpointId(*runtimeId);if(role=="Runtime"&&(kernelId.empty()||kernelId.size()>4096||kernelId.find('\0')!=kernelId.npos))throw winrt::hresult_invalid_argument();
     CheckpointArtifactStore::Guard guard;auto snapshot=Store.Read(guard);auto references=References(files);AllowReferences(snapshot.Value,references);
     auto next=snapshot.Value;Enroll(next,configuration);auto id=Id();
-    next["ReferenceLeases"].push_back({{"Id",id},{"Configuration",winrt::to_string(Full(configuration))},{"Role",role},{"KernelId",kernelId},
-        {"RuntimeId",runtimeId?Json(*runtimeId):Json(nullptr)},{"References",references},{"ProcessId",::GetCurrentProcessId()},{"ProcessCreationTime",ProcessCreation()},{"ReferenceProtocol",1}});
+    auto persisted=DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(Full(configuration)));
+    auto actualKernel=persisted.HcsIdentity.KernelName(persisted.Name);
+    if(role=="Runtime"&&(kernelId!=actualKernel||namespaceId!=persisted.HcsIdentity.NamespaceId))
+        throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+    Json lease={{"Id",id},{"Configuration",winrt::to_string(Full(configuration))},{"Role",role},{"KernelId",kernelId},
+        {"RuntimeId",runtimeId?Json(*runtimeId):Json(nullptr)},{"References",references},{"ProcessId",::GetCurrentProcessId()},{"ProcessCreationTime",ProcessCreation()},{"ReferenceProtocol",1}};
+    HcsNamespaceReferenceTarget{persisted.HcsIdentity.Scoped()?persisted.HcsIdentity.NamespaceId:namespaceId,
+        persisted.HcsIdentity.Scoped()?actualKernel:kernelId}.Publish(next,lease);
+    next["ReferenceLeases"].push_back(std::move(lease));
     (void)Store.Commit(guard,snapshot,std::move(next));return id;
 }
 void NanaBox::CheckpointArtifactRegistry::ReleaseStoppedReferences(std::string const& requested)
@@ -244,7 +255,7 @@ void NanaBox::CheckpointArtifactRegistry::ReleaseStoppedReferences(std::string c
     {
         if(entry->at("Role")=="Runtime")
         {
-            HcsSystem system;auto status=::HcsOpenComputeSystem(winrt::to_hstring(entry->at("KernelId").get<std::string>()).c_str(),GENERIC_ALL,system.put());
+            auto target=HcsNamespaceReferenceTarget::Parse(*entry); HcsSystem system;auto status=HcsNamespaceApi::Instance().Open(target.NamespaceId,target.KernelId,system.put());
             if(status!=HCS_E_SYSTEM_NOT_FOUND)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),L"The stopped HCS identity has not been proved absent.");
         }
         else if(entry->at("ProcessId").get<DWORD>()!=::GetCurrentProcessId()||entry->at("ProcessCreationTime").get<std::uint64_t>()!=ProcessCreation())throw winrt::hresult_access_denied();
@@ -271,7 +282,7 @@ void NanaBox::CheckpointArtifactRegistry::ActivateRuntimeReferences(std::string 
     {
         if(lease.at("Role")!="Runtime"||lease.at("ProcessId").get<DWORD>()!=::GetCurrentProcessId()||
             lease.at("ProcessCreationTime").get<std::uint64_t>()!=ProcessCreation())throw winrt::hresult_access_denied();
-        HcsSystem system;winrt::check_hresult(::HcsOpenComputeSystem(winrt::to_hstring(lease.at("KernelId").get<std::string>()).c_str(),GENERIC_ALL,system.put()));
+        auto target=HcsNamespaceReferenceTarget::Parse(lease); HcsSystem system;winrt::check_hresult(HcsNamespaceApi::Instance().Open(target.NamespaceId,target.KernelId,system.put()));
         HcsOperation operation(::HcsCreateOperation(nullptr,nullptr));winrt::check_pointer(operation.get());
         winrt::check_hresult(::HcsGetComputeSystemProperties(system.get(),operation.get(),nullptr));struct OperationDocument {PWSTR Value=nullptr;~OperationDocument(){::LocalFree(Value);}} document;
         winrt::check_hresult(::HcsWaitForOperationResult(operation.get(),5000,&document.Value));if(!document.Value)throw winrt::hresult_access_denied();

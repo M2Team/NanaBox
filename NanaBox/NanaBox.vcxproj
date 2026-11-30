@@ -256,6 +256,14 @@
     <ClInclude Include="NativeCheckpointPolicyView.h" />
     <ClInclude Include="HcsConfigurationOptions.h" />
     <ClInclude Include="HcsComputeOptions.h" />
+    <ClInclude Include="HcsNamespaceApi.h" />
+    <ClInclude Include="HcsNamespaceIdentity.h" />
+    <ClInclude Include="HcsNamespaceConfiguration.h" />
+    <ClInclude Include="HcsNamespaceReference.h" />
+    <ClInclude Include="HcsNamespaceProfiles.h" />
+    <ClInclude Include="HcsNamespaceManagement.h" />
+    <ClInclude Include="HcsNamespaceView.h" />
+    <ClInclude Include="HcsStoppedOwnership.h" />
     <ClInclude Include="HcsComputeOptionsView.h" />
     <ClInclude Include="HcsGuestServicesOptions.h" />
     <ClInclude Include="HcsGuestServicesOptionsView.h" />

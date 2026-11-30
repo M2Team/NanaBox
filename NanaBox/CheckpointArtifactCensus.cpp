@@ -5,6 +5,8 @@
 #include "CheckpointDiskConsolidation.h"
 #include "ConfigurationManager.h"
 #include "HostCompute.h"
+#include "HcsNamespaceApi.h"
+#include "HcsNamespaceReference.h"
 #include <ShlObj.h>
 #include <computecore.h>
 
@@ -129,7 +131,7 @@ namespace
         }
         void Runtime(NanaBox::VirtualMachineConfiguration const& configuration,std::wstring const& source)
         {
-            NanaBox::HcsSystem system;auto status=::HcsOpenComputeSystem(winrt::to_hstring(configuration.Name).c_str(),GENERIC_ALL,system.put());
+            NanaBox::HcsSystem system;auto status=NanaBox::OpenScopedHcsSystem(configuration.HcsIdentity,configuration.Name,system.put());
             if(status==HCS_E_SYSTEM_NOT_FOUND)return;winrt::check_hresult(status);Check();
             NanaBox::HcsOperation operation(::HcsCreateOperation(nullptr,nullptr));winrt::check_pointer(operation.get());
             winrt::check_hresult(::HcsGetComputeSystemProperties(system.get(),operation.get(),nullptr));
@@ -139,9 +141,11 @@ namespace
             auto runtime=NanaBox::CanonicalNativeCheckpointId(properties.at("RuntimeId").get<std::string>());bool verified=false;
             for(auto const& lease:Ledger.at("ReferenceLeases"))
             {
-                if(lease.at("Role")!="Runtime"||lease.value("ReferenceProtocol",0)!=1||lease.at("RuntimeId").is_null())continue;
+                if(lease.at("Role")!="Runtime"||lease.at("RuntimeId").is_null())continue;
+                auto target=NanaBox::HcsNamespaceReferenceTarget::Parse(lease);
                 auto owner=::GetAbsolutePath(winrt::to_hstring(lease.at("Configuration").get<std::string>()).c_str());
-                if(!::_wcsicmp(owner.c_str(),source.c_str())&&lease.at("KernelId").get<std::string>()==configuration.Name&&
+                if(!::_wcsicmp(owner.c_str(),source.c_str())&&target.NamespaceId==configuration.HcsIdentity.NamespaceId&&
+                    target.KernelId==configuration.HcsIdentity.KernelName(configuration.Name)&&
                     NanaBox::CanonicalNativeCheckpointId(lease.at("RuntimeId").get<std::string>())==runtime)verified=true;
             }
             if(!verified)Issue("LiveOwnerLacksMatchingArtifactReferenceProtocol");

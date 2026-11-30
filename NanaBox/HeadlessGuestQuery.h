@@ -6,6 +6,7 @@
 #include "MirroredNetworking.h"
 #include "RuntimeControl.h"
 #include "RuntimeControlProtocol.h"
+#include "HcsNamespaceConfiguration.h"
 #include <aclapi.h>
 #include <cstdio>
 #include <vector>
@@ -210,10 +211,12 @@ inline nlohmann::json Query(Paths &paths, std::wstring const &configurationPath,
     RuntimeControlOwner owner{pid, RuntimeControlDetail::CreationTime(process.get())};
     auto status =
         RequestRuntimeControlFromOwner(configurationPath, {{"Version", 1}, {"Command", "Status"}}, owner, 3000);
+    RequireRuntimeHcsIdentity(configuration,status);
     if (status.value("State", std::string()) != "Running" || status.at("Name") != configuration.Name)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_READY), L"The exact selected runtime must be running.");
     auto instance = RuntimeInstanceFromStatus(status);
-    auto compute = winrt::make_self<ComputeSystem>(winrt::to_hstring(configuration.Name));
+    auto compute = winrt::make_self<ComputeSystem>(
+        winrt::to_hstring(configuration.HcsIdentity.KernelName(configuration.Name)), configuration.HcsIdentity.NamespaceId);
     auto runtime = [&]() {
         auto properties = nlohmann::json::parse(winrt::to_string(compute->GetProperties()));
         if (properties.value("State", std::string()) != "Running" || properties.value("Stopped", false))
@@ -242,6 +245,7 @@ inline nlohmann::json Query(Paths &paths, std::wstring const &configurationPath,
     auto after = RequestRuntimeControlFromOwner(
         configurationPath, {{"Version", 1}, {"Command", "Status"}, {"ExpectedInstance", instance}}, owner, 3000);
     RuntimeControlDetail::RequireInstance(instance, RuntimeInstanceFromStatus(after));
+    RequireRuntimeHcsIdentity(configuration,after);
     if (after.value("State", std::string()) != "Running" || after.at("Name") != configuration.Name)
         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
     return {{"Version", 1},

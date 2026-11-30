@@ -3,6 +3,7 @@
 #include "HcsComputeOptions.h"
 #include "HcsGuestServicesOptions.h"
 #include "HcsNetworkAdapterOptions.h"
+#include "HcsNamespaceIdentity.h"
 #include <algorithm>
 #include <set>
 
@@ -33,6 +34,7 @@ namespace NanaBox
     template<typename Configuration>
     bool SameRunningHcsCreationOptions(Configuration const& active,Configuration const& desired)
     {
+        if(!SameHcsNamespaceIdentity(active.HcsIdentity,desired.HcsIdentity))return false;
         auto activeCompute=active.ComputeOptions.Configured?FromHcsComputeOptions(active.ComputeOptions):FromHcsComputeOptions(HcsComputeOptions{});
         auto desiredCompute=desired.ComputeOptions.Configured?FromHcsComputeOptions(desired.ComputeOptions):FromHcsComputeOptions(HcsComputeOptions{});
         if(active.ComputeOptions.Configured!=desired.ComputeOptions.Configured||activeCompute!=desiredCompute||

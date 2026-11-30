@@ -23,10 +23,13 @@
 #include "GpuDriverDeploymentView.h"
 #include "GuestGpuPackageManagement.h"
 #include "NativeCheckpointListing.h"
+#include "NativeCheckpointCoordinator.h"
 #include "CheckpointArtifactManagement.h"
 #include "CheckpointArtifactManagerView.h"
 #include "LinuxGuestInstallationView.h"
 #include "HostComputeCpuGroupView.h"
+#include "HcsNamespaceView.h"
+#include "HcsStoppedOwnership.h"
 #include "HcnDiagnosticView.h"
 #include "NativeCheckpointPolicyView.h"
 #include "HcsComputeOptionsView.h"
@@ -3123,8 +3126,31 @@ namespace winrt::NanaBox::implementation
                     }
                 }
 
+                if(this->m_ConfigurationFilePath.empty()&&Configuration.HcsIdentity.Scoped())
+                {
+                    // Publishing a new configuration creates a new VM identity;
+                    // a scope picked in the editor is not a reusable kernel ID.
+                    Configuration.HcsIdentity.RegenerateForClone();
+                }
                 std::string Content =
                     NanaBox::SerializeConfiguration(Configuration);
+                std::unique_ptr<::NanaBox::HcsStoppedOwnership> oldIdentityOwner,newIdentityOwner;
+                if(!this->m_LoadedConfigurationContent.empty())
+                {
+                    auto previous=::NanaBox::DeserializeConfiguration(this->m_LoadedConfigurationContent);
+                    if(!::NanaBox::SameHcsNamespaceIdentity(previous.HcsIdentity,Configuration.HcsIdentity)||
+                        previous.HcsIdentity.KernelName(previous.Name)!=Configuration.HcsIdentity.KernelName(Configuration.Name))
+                    {
+                        oldIdentityOwner=std::make_unique<::NanaBox::HcsStoppedOwnership>(previous);
+                        newIdentityOwner=std::make_unique<::NanaBox::HcsStoppedOwnership>(Configuration);
+                        if(!previous.SaveStateFile.empty()||!Configuration.SaveStateFile.empty())
+                            throw winrt::hresult_illegal_method_call(L"Saved execution state must be resumed and normally shut down before changing HCS identity.");
+                        auto catalog=::NanaBox::NativeCheckpointCoordinator(FilePath).List();
+                        if(!catalog.at("PendingOperation").is_null()||!catalog.at("Checkpoints").empty())
+                            throw winrt::hresult_illegal_method_call(L"The checkpoint tree still belongs to the previous HCS identity.");
+                    }
+                }
+                if(Configuration.HcsIdentity.Scoped())::NanaBox::HcsNamespaceApi::Instance().RequireScopedSupport();
                 ::WriteAllTextToUtf8TextFile(FilePath, Content,
                     this->m_ConfigurationFilePath.empty() ? nullptr : &this->m_LoadedConfigurationContent);
                 this->m_LoadedConfigurationContent = "\xEF\xBB\xBF" + Content;
@@ -3790,6 +3816,52 @@ namespace winrt::NanaBox::implementation
                 if(!raw)throw winrt::hresult_error(E_UNEXPECTED);::WriteAllTextToUtf8TextFile(raw,winrt::to_string(profile));
             }
             this->SetOperationResult(L"GuestToolsResult",::GetSettingsString(L"LinuxGuestProfileExported"));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::HcsNamespacesClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->HcsNamespacesButton();if(!button.IsEnabled())co_return;
+        button.IsEnabled(false);auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            auto manage=this->m_HostOperations->Manage;
+            auto execute=[manage](nlohmann::json request)
+            {auto action=request.at("Action").get<std::string>();request.erase("Action");return nlohmann::json::parse(winrt::to_string(manage(winrt::to_hstring(action),winrt::to_hstring(request.dump()))));};
+            auto weak=this->get_weak();auto select=[weak](std::optional<std::string> scope)
+            {
+                if(auto page=weak.get())
+                {
+                    auto& configuration=page->m_Configuration;
+                    auto previous=configuration.HcsIdentity;
+                    auto next=previous;
+                    if(scope)
+                    {
+                        if(previous.Scoped())next.NamespaceId=::NanaBox::CanonicalNativeCheckpointId(*scope);
+                        else next=::NanaBox::HcsNamespaceIdentity::Create(*scope);
+                    }
+                    else next={};
+                    if(::NanaBox::SameHcsNamespaceIdentity(previous,next))return;
+                    std::unique_ptr<::NanaBox::HcsStoppedOwnership> owner;
+                    if(!page->m_ConfigurationFilePath.empty())
+                        owner=std::make_unique<::NanaBox::HcsStoppedOwnership>(previous,configuration.Name);
+                    if(!configuration.SaveStateFile.empty())
+                        throw winrt::hresult_illegal_method_call(L"Resume and normally shut down saved memory before changing HCS identity.");
+                    if(!page->m_ConfigurationFilePath.empty())
+                    {
+                        auto catalog=::NanaBox::NativeCheckpointCoordinator(page->m_ConfigurationFilePath).List();
+                        if(!catalog.at("PendingOperation").is_null()||!catalog.at("Checkpoints").empty())
+                            throw winrt::hresult_illegal_method_call(L"Resolve the existing checkpoint tree before changing HCS identity.");
+                    }
+                    configuration.HcsIdentity=next;
+                    configuration.Version=next.Scoped()?6u:(std::min)(configuration.Version,5u);
+                    for(auto& adapter:configuration.NetworkAdapters)adapter.EndpointId.clear();
+                    for(auto& row:page->m_NetworkAdapterSettings)row.EndpointId.clear();
+                }
+            };
+            co_await ::NanaBox::ShowHcsNamespaceManager(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),
+                this->m_Configuration.HcsIdentity,std::move(execute),std::move(select));
         }
         catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }

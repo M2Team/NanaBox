@@ -659,7 +659,7 @@ std::string NanaBox::MakeHcsConfiguration(
             nlohmann::json ConnectionOptions;
             ConnectionOptions["NamedPipe"] = Mile::FormatString(
                 "\\\\.\\pipe\\%s.BasicSession",
-                Configuration.Name.c_str());
+                Configuration.HcsIdentity.KernelName(Configuration.Name).c_str());
             nlohmann::json AccessSids;
             AccessSids.push_back(::GetCurrentProcessUserStringSid());
             ConnectionOptions["AccessSids"] = AccessSids;
@@ -672,7 +672,7 @@ std::string NanaBox::MakeHcsConfiguration(
             nlohmann::json ConnectionOptions;
             ConnectionOptions["NamedPipe"] = Mile::FormatString(
                 "\\\\.\\pipe\\%s.EnhancedSession",
-                Configuration.Name.c_str());
+                Configuration.HcsIdentity.KernelName(Configuration.Name).c_str());
             nlohmann::json AccessSids;
             AccessSids.push_back(::GetCurrentProcessUserStringSid());
             ConnectionOptions["AccessSids"] = AccessSids;
@@ -1591,7 +1591,7 @@ NanaBox::VirtualMachineConfiguration NanaBox::DeserializeConfiguration(
     NanaBox::VirtualMachineConfiguration Result =
         NanaBox::ToVirtualMachineConfiguration(RootJson);
 
-    if (Result.Version < 1 || Result.Version > 5)
+    if (Result.Version < 1 || Result.Version > 6)
     {
         throw std::exception("Invalid Version");
     }
@@ -1645,6 +1645,8 @@ std::string NanaBox::SerializeConfiguration(
     nlohmann::json Result;
 
     auto Normalized = Configuration;
+    Normalized.HcsIdentity.Validate();
+    if (Normalized.HcsIdentity.Scoped()) Normalized.Version = 6;
     if(Normalized.HasCheckpointSettings)
     {(void)NanaBox::SerializeCheckpointPolicy(Normalized.CheckpointSettings);Normalized.Version=(std::max)(Normalized.Version,5u);}
     (void)NanaBox::RequiredHcsOptionsSchemaMinor(Normalized);

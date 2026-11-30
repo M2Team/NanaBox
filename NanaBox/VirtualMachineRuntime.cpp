@@ -9,6 +9,7 @@
 #include "NativeCheckpointCoordinator.h"
 #include "HcsConfigurationOptions.h"
 #include "CheckpointArtifactNative.h"
+#include "HcsNamespaceApi.h"
 #include <map>
 #include <Mile.Helpers.h>
 #include <Shlwapi.h>
@@ -29,21 +30,25 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     this->m_Configuration = NanaBox::DeserializeConfiguration(
         ConfigurationFileContent);
 
-    winrt::hstring HcsVmId = winrt::to_hstring(this->m_Configuration.Name);
+    auto kernelId=this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name);
+    winrt::hstring HcsVmId = winrt::to_hstring(kernelId);
+    if(this->m_Configuration.HcsIdentity.Scoped())HcsNamespaceApi::Instance().RequireScopedSupport();
     if (this->m_Configuration.Name.empty()) throw winrt::hresult_invalid_argument(L"Virtual machine name is required.");
     Report("Acquiring VM ownership");
     if (!this->m_VmMutex)
     {
-        auto MutexName = NanaBox::RuntimeVmMutexName(this->m_Configuration.Name);
+        auto MutexName = NanaBox::RuntimeVmMutexName(kernelId);
         winrt::handle Mutex(::CreateMutexW(nullptr, FALSE, MutexName.c_str()));
         winrt::check_pointer(Mutex.get());
         DWORD Wait = ::WaitForSingleObject(Mutex.get(), 0);
         if (Wait == WAIT_TIMEOUT) throw winrt::hresult_error(HCS_E_SYSTEM_ALREADY_EXISTS);
         if (Wait != WAIT_OBJECT_0 && Wait != WAIT_ABANDONED) winrt::throw_last_error();
         this->m_VmMutex = std::move(Mutex);
-        this->m_LockedVmName = this->m_Configuration.Name;
+        this->m_LockedVmName = kernelId;
+        this->m_LockedHcsIdentity = this->m_Configuration.HcsIdentity;
     }
-    else if (::_stricmp(this->m_LockedVmName.c_str(), this->m_Configuration.Name.c_str()) != 0)
+    else if (::_stricmp(this->m_LockedVmName.c_str(), kernelId.c_str()) != 0 ||
+        !SameHcsNamespaceIdentity(this->m_LockedHcsIdentity,this->m_Configuration.HcsIdentity))
         throw winrt::hresult_invalid_argument(L"The virtual machine name changed while it was running.");
 
     if (!NanaBox::NativeCheckpointCoordinator(this->m_ConfigurationFilePath).List().at("PendingOperation").is_null())
@@ -53,7 +58,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     {
         NanaBox::HcsSystem Existing;
         // HCS reserves requestedAccess for GENERIC_ALL, including existence checks.
-        HRESULT Status = ::HcsOpenComputeSystem(HcsVmId.c_str(), GENERIC_ALL, Existing.put());
+        HRESULT Status = OpenScopedHcsSystem(this->m_Configuration.HcsIdentity,this->m_Configuration.Name,Existing.put());
         if (SUCCEEDED(Status)) winrt::throw_hresult(HCS_E_SYSTEM_ALREADY_EXISTS);
         if (Status != HCS_E_SYSTEM_NOT_FOUND) winrt::check_hresult(Status);
     }
@@ -67,7 +72,8 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
         auto captured=coordinator.CaptureStopped(name,this->m_Configuration.CheckpointSettings,NativeCheckpointConsistency::Offline,
             catalog.at("Revision").get<std::uint64_t>(),ConfigurationFileContent);
         ConfigurationFileContent=::ReadAllTextFromUtf8TextFile(this->m_ConfigurationFilePath);
-        if(captured.Configuration.Name!=this->m_LockedVmName||
+        if(captured.Configuration.HcsIdentity.KernelName(captured.Configuration.Name)!=this->m_LockedVmName||
+            !SameHcsNamespaceIdentity(captured.Configuration.HcsIdentity,this->m_LockedHcsIdentity)||
             ConfigurationFileContent!=std::string("\xEF\xBB\xBF")+SerializeConfiguration(captured.Configuration))
             throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),
                 L"The automatic checkpoint configuration changed before startup.");
@@ -81,7 +87,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     RegisterCheckpointConfigurationImports(artifactRegistry,this->m_ConfigurationFilePath,this->m_Configuration,artifactWorkingDirectory);
     RegisterCheckpointConfigurationExposures(artifactRegistry,this->m_Configuration,artifactWorkingDirectory);
     this->m_CheckpointArtifactRuntimeLease=artifactRegistry.AcquireReferences(this->m_ConfigurationFilePath,
-        ExistingCheckpointConfigurationReferences(this->m_Configuration,artifactWorkingDirectory),"Runtime",this->m_Configuration.Name);
+        ExistingCheckpointConfigurationReferences(this->m_Configuration,artifactWorkingDirectory),"Runtime",kernelId,{},this->m_Configuration.HcsIdentity.NamespaceId);
     bool artifactLeaseTransferred=false;
     auto artifactLeaseRollback=Mile::ScopeExitTaskHandler([&]()
     {
@@ -98,7 +104,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     if (this->m_Configuration.GuestStateFile.empty())
     {
         this->m_Configuration.GuestStateFile =
-            this->m_Configuration.Name + ".vmgs";
+            kernelId + ".vmgs";
     }
     {
         std::wstring GuestStateFile = ::GetAbsolutePath(Mile::ToWideString(
@@ -117,7 +123,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     if (this->m_Configuration.RuntimeStateFile.empty())
     {
         this->m_Configuration.RuntimeStateFile =
-            this->m_Configuration.Name + ".vmrs";
+            kernelId + ".vmrs";
     }
     {
         std::wstring RuntimeStateFile = ::GetAbsolutePath(Mile::ToWideString(
@@ -148,7 +154,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     Report("Validating network endpoints");
     // Validate every existing endpoint before modifying any host resource.
     for (auto const& Adapter : this->m_Configuration.NetworkAdapters)
-        (void)NanaBox::HcnOpenOwnedEndpoint(winrt::guid(Adapter.EndpointId), this->m_Configuration.Name);
+        (void)NanaBox::HcnOpenOwnedEndpoint(winrt::guid(Adapter.EndpointId), this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name));
 
     Report("Preparing network endpoints");
     std::vector<NanaBox::NetworkAdapterConfiguration> CreatedEndpoints;
@@ -170,15 +176,15 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
         if (!Stopped) return;
         for (auto const& Adapter : CreatedEndpoints)
         {
-            try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter); } catch (...) {}
+            try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter); } catch (...) {}
         }
     });
     for (auto& Adapter : this->m_Configuration.NetworkAdapters)
     {
-        NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter);
+        NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter);
         if (Adapter.Connected)
         {
-            NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.Name, Adapter, !this->m_Configuration.SaveStateFile.empty());
+            NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter, !this->m_Configuration.SaveStateFile.empty());
             CreatedEndpoints.push_back(Adapter);
         }
     }
@@ -205,7 +211,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     Report("Creating compute system");
     artifactRegistry.ExtendReferences(this->m_CheckpointArtifactRuntimeLease,ExistingCheckpointConfigurationReferences(this->m_Configuration,artifactWorkingDirectory));
     this->m_VirtualMachine = winrt::make_self<NanaBox::ComputeSystem>(
-        HcsVmId, winrt::to_hstring(HcsConfiguration));
+        HcsVmId, winrt::to_hstring(HcsConfiguration),this->m_Configuration.HcsIdentity.NamespaceId);
 
     UINT_PTR Generation = ++this->m_VirtualMachineGeneration;
     this->m_VirtualMachine->SystemExited.add([Exited = std::move(Exited), Generation](winrt::hstring const&)
@@ -216,7 +222,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     Report("Applying network port policies");
     // Configure switch ports before guest CPUs can send any network traffic.
     for (auto const& Adapter : this->m_Configuration.NetworkAdapters)
-        if (Adapter.Connected) NanaBox::ComputeNetworkApplyPortSettings(this->m_Configuration.Name, Adapter);
+        if (Adapter.Connected) NanaBox::ComputeNetworkApplyPortSettings(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter);
 
     Report("Starting compute system");
     this->m_VirtualMachine->Start();
@@ -300,7 +306,7 @@ void NanaBox::VirtualMachineRuntime::PublishPlan9Inventory()
         if (Gpu.AssignmentMode == NanaBox::GpuAssignmentMode::List)
             for (auto const& Device : Gpu.SelectedDevices) Selected.push_back(Device.first);
         Manifest = {{"Shares", Manifest}, {"VirtualSmbShares", this->m_VirtualSmbManifest},
-            {"GpuEnabled", Gpu.EnableHostDriverStore}, {"GpuDevices", Selected}, {"HcsId", this->m_Configuration.Name},
+            {"GpuEnabled", Gpu.EnableHostDriverStore}, {"GpuDevices", Selected}, {"HcsId", this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name)}, {"HcsNamespaceId",this->m_Configuration.HcsIdentity.NamespaceId},
             {"AllGpuDevices", Gpu.AssignmentMode == NanaBox::GpuAssignmentMode::Mirror ||
                 Gpu.AssignmentMode == NanaBox::GpuAssignmentMode::Default}};
     }
@@ -330,7 +336,7 @@ void NanaBox::VirtualMachineRuntime::ReleaseExitedResources()
     {
         for (auto const& Adapter : this->m_Configuration.NetworkAdapters)
         {
-            try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter); }
+            try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter); }
             catch (...) { ::OutputDebugStringW(Mile::WinRT::ToHResultError().message().c_str()); }
         }
     }
@@ -342,7 +348,8 @@ void NanaBox::VirtualMachineRuntime::ReleaseExitedResources()
      if(!this->m_VirtualMachineRunning||this->m_VirtualMachinePaused||this->m_PowerTransitionPending||!this->m_VirtualMachine||
          this->m_VirtualMachineGuid.empty()||request.RuntimeId!=CanonicalNativeCheckpointId(this->m_VirtualMachineGuid))
          throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"Refresh a running, unpaused runtime before process work.");
-     if(!this->m_ProcessManager)this->m_ProcessManager=std::make_unique<HcsWorkflows::OwnedProcessManager>(this->m_Configuration.Name,this->m_VirtualMachineGuid);
+     if(!this->m_ProcessManager)this->m_ProcessManager=std::make_unique<HcsWorkflows::OwnedProcessManager>(
+         this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name),this->m_VirtualMachineGuid,this->m_Configuration.HcsIdentity.NamespaceId);
      return this->m_ProcessManager->Execute(request);
  }
 void NanaBox::VirtualMachineRuntime::SetPaused(bool Paused)
@@ -396,7 +403,7 @@ void NanaBox::VirtualMachineRuntime::SaveAndStop()
     {
         if (!SaveFileTransferred) ::DeleteFileW(Path.c_str());
     });
-    winrt::check_hresult(::HcsGrantVmAccess(winrt::to_hstring(Original.Name).c_str(), Path.c_str()));
+    winrt::check_hresult(::HcsGrantVmAccess(winrt::to_hstring(Original.HcsIdentity.KernelName(Original.Name)).c_str(), Path.c_str()));
     if(!this->m_CheckpointArtifactRuntimeLease.empty())CheckpointArtifactRegistry().ExtendReferences(this->m_CheckpointArtifactRuntimeLease,{{Path,CheckpointArtifactKind::MemoryState}});
     bool InitiallyPaused = this->m_VirtualMachinePaused;
     std::wstring RecoveryErrors;
@@ -546,7 +553,7 @@ void NanaBox::VirtualMachineRuntime::AttachNetworkAdapter(NetworkAdapterConfigur
     Adapter.Connected = true;
     try
     {
-        NanaBox::ComputeNetworkApplyPortSettings(this->m_Configuration.Name, Adapter);
+        NanaBox::ComputeNetworkApplyPortSettings(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter);
         this->m_UnverifiedNetworkAdapters.erase(Adapter.EndpointId);
     }
     catch (...)
@@ -591,10 +598,10 @@ void NanaBox::VirtualMachineRuntime::SetNetworkAdapterConnected(size_t Index, bo
     bool CreatedEndpoint = false;
     if (Connected)
     {
-        auto Endpoint = NanaBox::HcnOpenOwnedEndpoint(winrt::guid(Current.EndpointId), this->m_Configuration.Name);
+        auto Endpoint = NanaBox::HcnOpenOwnedEndpoint(winrt::guid(Current.EndpointId), this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name));
         if (!Endpoint)
         {
-            NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.Name, Desired);
+            NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Desired);
             CreatedEndpoint = true;
         }
         try { this->AttachNetworkAdapter(Desired); }
@@ -603,7 +610,7 @@ void NanaBox::VirtualMachineRuntime::SetNetworkAdapterConnected(size_t Index, bo
             auto Failure = Mile::WinRT::ToHResultError();
             if (Desired.Connected) Current = Desired;
             if (CreatedEndpoint && !Desired.Connected)
-                try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Desired); }
+                try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Desired); }
                 catch (...) { throw winrt::hresult_error(Failure.code(), Failure.message() + L"\nEndpoint cleanup: " + Mile::WinRT::ToHResultError().message()); }
             throw Failure;
         }
@@ -656,7 +663,7 @@ void NanaBox::VirtualMachineRuntime::SetNetworkAdapterConnected(size_t Index, bo
             throw winrt::hresult_error(Failure.code(), Failure.message() + L"\nRestore network connection: " + Mile::WinRT::ToHResultError().message());
         }
         if (CreatedEndpoint)
-            try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Desired); }
+            try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Desired); }
             catch (...) { throw winrt::hresult_error(Failure.code(), Failure.message() + L"\nEndpoint cleanup: " + Mile::WinRT::ToHResultError().message()); }
         throw Failure;
     }
@@ -820,12 +827,12 @@ void NanaBox::VirtualMachineRuntime::ApplyDeviceConfiguration(VirtualMachineConf
                     Adapter.Connected = false;
                     this->m_UnverifiedNetworkAdapters.erase(Adapter.EndpointId);
                 }
-                NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter);
+                NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter);
             },
             [&](NanaBox::NetworkAdapterConfiguration& Adapter)
             {
-                NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter);
-                NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.Name, Adapter);
+                NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter);
+                NanaBox::ComputeNetworkCreateEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter);
                 try
                 {
                     this->AttachNetworkAdapter(Adapter);
@@ -833,7 +840,7 @@ void NanaBox::VirtualMachineRuntime::ApplyDeviceConfiguration(VirtualMachineConf
                 catch (...)
                 {
                     if (!Adapter.Connected)
-                        try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.Name, Adapter); } catch (...) {}
+                        try { NanaBox::ComputeNetworkDeleteEndpoint(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name), Adapter); } catch (...) {}
                     throw;
                 }
             },
@@ -862,12 +869,12 @@ void NanaBox::VirtualMachineRuntime::ApplyDeviceConfiguration(VirtualMachineConf
                 this->m_Configuration, Configuration, SameBacking,
                 [&](auto const& Device)
                 {
-                    NanaBox::ValidateScsiDeviceConfiguration(winrt::to_hstring(this->m_Configuration.Name), Device);
+                    NanaBox::ValidateScsiDeviceConfiguration(winrt::to_hstring(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name)), Device);
                     NanaBox::ComputeSystemAddScsiDevice(this->m_VirtualMachine, Device);
                 },
                 [&](auto const& Device)
                 {
-                    NanaBox::ValidateScsiDeviceConfiguration(winrt::to_hstring(this->m_Configuration.Name), Device);
+                    NanaBox::ValidateScsiDeviceConfiguration(winrt::to_hstring(this->m_Configuration.HcsIdentity.KernelName(this->m_Configuration.Name)), Device);
                     NanaBox::ComputeSystemUpdateScsiDevice(this->m_VirtualMachine, Device);
                 },
                 [&](char const* Operation, auto const& Device)

@@ -75,6 +75,7 @@ namespace NanaBox
         UINT_PTR m_VirtualMachineGeneration = 0;
         winrt::handle m_VmMutex;
         std::string m_LockedVmName;
+        HcsNamespaceIdentity m_LockedHcsIdentity;
         std::string m_PersistedConfigurationContent;
         std::string m_CheckpointArtifactRuntimeLease;
     };

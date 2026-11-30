@@ -125,6 +125,11 @@ namespace NanaBox
         ComputeSystem(
             winrt::hstring const& Id);
 
+        ComputeSystem(winrt::hstring const& Id, winrt::hstring const& Configuration,
+            std::string const& NamespaceId);
+
+        ComputeSystem(winrt::hstring const& Id, std::string const& NamespaceId);
+
         void Start();
 
         void Shutdown();
