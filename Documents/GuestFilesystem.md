@@ -1,4 +1,4 @@
-# Guest filesystem access
+﻿# Guest filesystem access
 
 Guest filesystem access is under development. The active implementation reuses the existing WinFSP/FUSE frontend (`GuestTool/WinFspPlan9.cpp`), the existing binary 9P2000.L client (`GuestTool/Plan9Client.h`), and the `hugelgupf/p9` server library. Guest file operations use Go's `os.Root` API. It does not implement a new filesystem driver or a new wire protocol.
 
@@ -266,3 +266,33 @@ no SYSTEM/Session 0 decoder, live Hyper-V socket broker or managed native servic
 entry point has been deployed by this change. Native catalog/Launcher bridging,
 actual restricted WinFsp startup, revocation lifecycle and the authorized
 `\\vm$\` inventory remain integration requirements.
+
+## Reused platform interfaces and protected metadata
+
+The hosted mount uses WinFsp's Launcher API for process lifecycle rather than
+implementing its named-pipe wire protocol. The planned caller bootstrap and
+SYSTEM broker require separate registered classes: `RunAs .` preserves the
+caller's identity in the Launcher service session, while `RunAs LocalSystem`
+starts the broker. Instance names are not automatically command-line arguments;
+fixed registered command templates must pass each required argument explicitly.
+Launcher start acknowledges process creation, not mount readiness. Launcher stop
+can return before exit, and its JobControl option does not replace independent
+job membership verification. Authorization, readiness and retained process
+identity remain NanaBox responsibilities.
+
+Native runtime control now has a standalone client translation unit, independent
+of HCS and the settings UI. It preserves the existing framed protocol and pins
+an expected owner PID and creation time before sending requests. The broker can
+reuse this client instead of reproducing runtime worker control.
+
+`RuntimeStorageTrust.h` shares the runtime service's existing owner, ACL,
+reparse-point and hard-link checks with headless consumers. Protected metadata
+is read through the same validated file handle, with an explicit size bound;
+callers retain the protected ancestor directory handles. Reads preserve the
+original bytes, including a UTF-8 BOM, for compatibility with catalog compare
+and replace writes. The service limits its marker to 64 KiB and catalog to
+16 MiB. These shared primitives do not yet constitute a deployed broker entry
+point or an authorized mounted filesystem.
+
+References: [WinFsp service architecture](https://winfsp.dev/doc/WinFsp-Service-Architecture/)
+and [Launcher API](https://winfsp.dev/doc/WinFsp-API-launch.h/).

@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "RuntimeService.h"
 #include "RuntimeControl.h"
+#include "RuntimeStorageTrust.h"
 #include "ConfigurationManager.h"
 #include "Utils.h"
 #include "GuestFilesystemApproval.h"
@@ -26,6 +27,8 @@ namespace
 {
     using Json = nlohmann::json;
     namespace Fs = std::filesystem;
+    using NanaBox::RuntimeStorage::CheckNoReparse;
+    using NanaBox::RuntimeStorage::RequireProtectedStorage;
     struct ServiceHandleTraits
     {
         using type = SC_HANDLE;
@@ -43,18 +46,6 @@ namespace
         ~Descriptor() { ::LocalFree(Value); }
         SECURITY_ATTRIBUTES Attributes() const { return {sizeof(SECURITY_ATTRIBUTES), Value, FALSE}; }
     };
-    void CheckNoReparse(Fs::path const& Path)
-    {
-        for (auto Current = Path; !Current.empty();)
-        {
-            auto Attributes = ::GetFileAttributesW(Current.c_str());
-            if (Attributes != INVALID_FILE_ATTRIBUTES && (Attributes & FILE_ATTRIBUTE_REPARSE_POINT))
-                throw winrt::hresult_access_denied(L"The runtime service directory cannot traverse reparse points.");
-            auto Parent = Current.parent_path();
-            if (Parent == Current) break;
-            Current = std::move(Parent);
-        }
-    }
     void Protect(Fs::path const& Path)
     {
         Descriptor Security;
@@ -64,44 +55,6 @@ namespace
         winrt::check_hresult(HRESULT_FROM_WIN32(::SetNamedSecurityInfoW(const_cast<LPWSTR>(Path.c_str()), SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
             Owner, nullptr, Acl, nullptr)));
-    }
-    winrt::handle RequireProtectedStorage(Fs::path const& Path)
-    {
-        CheckNoReparse(Path);
-        winrt::handle File(::CreateFileW(Path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-        if (File.get() == INVALID_HANDLE_VALUE) winrt::throw_last_error();
-        FILE_ATTRIBUTE_TAG_INFO Attributes{};
-        winrt::check_bool(::GetFileInformationByHandleEx(File.get(), FileAttributeTagInfo, &Attributes, sizeof(Attributes)));
-        if (Attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
-            throw winrt::hresult_access_denied(L"Runtime service storage cannot be a reparse point.");
-        FILE_STANDARD_INFO Information{};
-        winrt::check_bool(::GetFileInformationByHandleEx(File.get(), FileStandardInfo, &Information, sizeof(Information)));
-        if (!Information.Directory && Information.NumberOfLinks != 1)
-            throw winrt::hresult_access_denied(L"Runtime service storage cannot use hard links.");
-        PSID Owner = nullptr; PACL Acl = nullptr; PSECURITY_DESCRIPTOR Security = nullptr;
-        winrt::check_win32(::GetSecurityInfo(File.get(), SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &Owner, nullptr, &Acl, nullptr, &Security));
-        auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Security); });
-        auto Trusted = [](PSID Sid)
-        { return Sid && (::IsWellKnownSid(Sid, WinLocalSystemSid) || ::IsWellKnownSid(Sid, WinBuiltinAdministratorsSid)); };
-        SECURITY_DESCRIPTOR_CONTROL Control{}; DWORD Revision = 0;
-        winrt::check_bool(::GetSecurityDescriptorControl(Security, &Control, &Revision));
-        if (!Trusted(Owner) || !Acl || (Information.Directory && !(Control & SE_DACL_PROTECTED)))
-            throw winrt::hresult_access_denied(L"Runtime service storage requires a protected Administrators/SYSTEM owner and ACL.");
-        for (DWORD Index = 0; Index != Acl->AceCount; ++Index)
-        {
-            void* Value = nullptr; winrt::check_bool(::GetAce(Acl, Index, &Value));
-            auto Header = static_cast<ACE_HEADER*>(Value);
-            if (Header->AceType == ACCESS_DENIED_ACE_TYPE) continue;
-            if (Header->AceType != ACCESS_ALLOWED_ACE_TYPE ||
-                !Trusted(&static_cast<ACCESS_ALLOWED_ACE*>(Value)->SidStart))
-                throw winrt::hresult_access_denied(L"Runtime service storage grants access outside Administrators/SYSTEM.");
-        }
-        // Keep this handle alive while accessing children. Omitting DELETE
-        // sharing prevents the validated entry from being renamed or replaced.
-        return File;
     }
     void CreateProtectedDirectory(Fs::path const& Path)
     {
@@ -187,7 +140,7 @@ namespace
             if (::_wcsicmp(Root.c_str(), DefaultRoot().c_str()) == 0) ParentGuard = RequireProtectedStorage(Root.parent_path());
             auto Guard = RequireProtectedStorage(Root);
             auto MarkerGuard = RequireProtectedStorage(Root / L"service.json");
-            auto Marker = Json::parse(::ReadAllTextFromUtf8TextFile((Root / L"service.json").wstring()));
+            auto Marker = Json::parse(NanaBox::RuntimeStorage::ReadProtectedText(Root / L"service.json", 65536));
             if (Marker.value("Version", 0) != 1 || Marker.value("ServiceName", "") != winrt::to_string(Name))
                 throw winrt::hresult_access_denied(L"Runtime service data belongs to another instance.");
             return Guard;
@@ -207,12 +160,17 @@ namespace
             std::string Expected;
             Json Data = {{"Version", 1}, {"Machines", Json::array()}};
             bool Exists = Fs::exists(File);
-            if (Exists) { auto FileGuard = RequireProtectedStorage(File); Expected = ::ReadAllTextFromUtf8TextFile(File.wstring()); Data = Json::parse(Expected); }
+            if (Exists) { auto FileGuard = RequireProtectedStorage(File); Expected = NanaBox::RuntimeStorage::ReadProtectedText(File, 16 * 1024 * 1024); Data = Json::parse(Expected); }
             if (Data.value("Version", 0) != 1 || !Data.at("Machines").is_array()) throw winrt::hresult_invalid_argument(L"Invalid runtime catalog.");
             auto Before = Data.dump(); Change(Data);
             if (!Exists || Data.dump() != Before)
             {
-                ::WriteAllTextToUtf8TextFile(File.wstring(), Data.dump(2), Exists ? &Expected : nullptr);
+                auto Serialized = Data.dump(2);
+                // The reader's limit includes the UTF-8 BOM emitted by the
+                // writer. Never publish a catalog that the next edit cannot read.
+                if (Serialized.size() > 16 * 1024 * 1024 - 3)
+                    throw winrt::hresult_invalid_argument(L"The runtime catalog exceeds its storage limit.");
+                ::WriteAllTextToUtf8TextFile(File.wstring(), Serialized, Exists ? &Expected : nullptr);
                 Protect(File);
             }
             return Data;

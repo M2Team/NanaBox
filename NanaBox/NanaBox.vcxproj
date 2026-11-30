@@ -52,6 +52,8 @@
     <ClCompile Include="ConfigurationManager.cpp" />
     <ClCompile Include="VirtualMachineRuntime.cpp" />
     <ClCompile Include="RuntimeControl.cpp" />
+    <ClCompile Include="RuntimeControlClient.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="AbsolutePath.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="CheckpointConfirmation.cpp" />
     <ClCompile Include="CheckpointDisk.cpp" />
     <ClCompile Include="CheckpointCatalog.cpp" />
@@ -220,6 +222,9 @@
     <ClInclude Include="CheckpointCatalog.h" />
     <ClInclude Include="ScsiReconciliation.h" />
     <ClInclude Include="RuntimeControl.h" />
+    <ClInclude Include="RuntimeControlProtocol.h" />
+    <ClInclude Include="RuntimeStorageTrust.h" />
+    <ClInclude Include="AbsolutePath.h" />
     <ClInclude Include="GuestFilesystemAccess.h" />
     <ClInclude Include="GuestFilesystemApproval.h" />
     <ClInclude Include="GuestFilesystemAccessSettings.h" />

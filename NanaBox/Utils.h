@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "pch.h"
+#include "AbsolutePath.h"
 
 #include <ShlObj.h>
 
@@ -33,9 +34,6 @@ void WriteAllTextToUtf8TextFile(
     std::wstring const& Path,
     std::string const& Content,
     std::string const* ExpectedContent = nullptr);
-
-std::wstring GetAbsolutePath(
-    std::wstring const& FileName);
 
 std::string GetAbsoluteUtf8Path(
     std::string const& FileName);

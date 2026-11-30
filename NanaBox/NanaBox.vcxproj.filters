@@ -19,6 +19,8 @@
     </ClCompile>
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="RuntimeControl.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="RuntimeControlClient.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="AbsolutePath.cpp" />
     <ClCompile Include="RuntimeService.cpp" />
     <ClCompile Include="VirtualMachineRuntime.cpp">
       <Filter>HostCompute</Filter>
@@ -61,6 +63,9 @@
     <ClInclude Include="NetworkPortSettings.h" />
     <ClInclude Include="ScsiReconciliation.h" />
     <ClInclude Include="RuntimeControl.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="RuntimeControlProtocol.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="RuntimeStorageTrust.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="AbsolutePath.h" />
     <ClInclude Include="RuntimeService.h" />
     <ClInclude Include="ConfigurationManager.h">
       <Filter>Configuration</Filter>
