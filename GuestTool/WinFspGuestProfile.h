@@ -102,7 +102,7 @@ namespace NanaBox::WinFsp
                 if((mask&mutation)&&!Trusted(&allow->SidStart))throw std::runtime_error("The installation permits untrusted modification");
             }
         }
-        std::vector<std::unique_ptr<File>> ProtectExecutable()const
+        std::vector<std::unique_ptr<File>> ProtectExecutable(bool Library=false)const
         {
             namespace fs=std::filesystem;
             fs::path path(Executable);
@@ -111,7 +111,7 @@ namespace NanaBox::WinFsp
             if(Executable.size()<4||Executable.size()>32700||Executable.find(L'\0')!=std::wstring::npos||
                 !((Executable[0]>=L'A'&&Executable[0]<=L'Z')||(Executable[0]>=L'a'&&Executable[0]<=L'z'))||
                 Executable[1]!=L':'||Executable[2]!=L'\\'||!path.is_absolute()||
-                _wcsicmp(path.extension().c_str(),L".exe")!=0||
+                _wcsicmp(path.extension().c_str(),Library?L".dll":L".exe")!=0||
                 GetDriveTypeW(path.root_path().c_str())!=DRIVE_FIXED)
                 throw std::runtime_error("A protected local fixed-volume helper installation is required");
             std::vector<std::unique_ptr<File>> guards;
@@ -328,6 +328,22 @@ namespace NanaBox::WinFsp
             std::wstring const& Path()const noexcept{return Image;}
         };
         explicit GuestProfiles(HMODULE module,std::wstring helper):Module(module),Executable(std::move(helper)){}
+        class PinnedLibrary
+        {
+            friend class GuestProfiles;
+            std::wstring Image;
+            std::vector<std::unique_ptr<File>> Guards;
+            PinnedLibrary(std::wstring image,std::vector<std::unique_ptr<File>> guards):
+                Image(std::move(image)),Guards(std::move(guards)){}
+        public:
+            PinnedLibrary(PinnedLibrary&&)=default;
+            PinnedLibrary& operator=(PinnedLibrary&&)=default;
+            PinnedLibrary(PinnedLibrary const&)=delete;
+            PinnedLibrary& operator=(PinnedLibrary const&)=delete;
+            std::wstring const& Path()const noexcept{return Image;}
+        };
+        // Library pins cannot be used as executable pins for process launch.
+        PinnedLibrary PinLibrary()const{return {Executable,ProtectExecutable(true)};}
         // Retain the same protected-image guards used for Launcher registration
         // while creating and owning a restricted child of that helper.
         PinnedExecutable PinExecutable()const{return {Executable,ProtectExecutable()};}
