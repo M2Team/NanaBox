@@ -1,0 +1,3 @@
+# Default local go build outputs; release builds use an explicit output path.
+/FilesystemServer
+/FilesystemServer.exe
