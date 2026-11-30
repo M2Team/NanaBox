@@ -41,12 +41,14 @@ namespace NanaBox::GuestLinux::Capabilities
                 for(;;)
                 {
                     auto count=::read(file.Value,bytes,sizeof(bytes));if(count<0&&errno==EINTR)continue;if(count<0)throw std::runtime_error("Installation metadata could not be read");if(!count)break;
-                    if(text.size()+static_cast<std::size_t>(count)>32768)throw std::runtime_error("Installation metadata exceeds its bound");text.append(bytes,static_cast<std::size_t>(count));
+                    if(text.size()+static_cast<std::size_t>(count)>32768)throw std::runtime_error("Installation metadata exceeds its bound");
+                    text.append(bytes,static_cast<std::size_t>(count));
                 }
                 auto after=trusted(file.Value,true);
                 if(before.st_dev!=after.st_dev||before.st_ino!=after.st_ino||before.st_size!=after.st_size||before.st_mtim.tv_sec!=after.st_mtim.tv_sec||
                     before.st_mtim.tv_nsec!=after.st_mtim.tv_nsec||before.st_ctim.tv_sec!=after.st_ctim.tv_sec||before.st_ctim.tv_nsec!=after.st_ctim.tv_nsec)
-                    throw std::runtime_error("Installation metadata changed during observation");return text;
+                    throw std::runtime_error("Installation metadata changed during observation");
+                return text;
             }
             auto next=::openat(current,part.c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(next<0)throw std::runtime_error("Installation metadata ancestor is unavailable");
             parents.push_back(next);(void)trusted(next,false);current=next;start=end+1;

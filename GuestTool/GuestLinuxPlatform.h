@@ -19,7 +19,8 @@ namespace NanaBox::GuestLinux
     {
         std::ifstream input(path,std::ios::binary);if(!input)return {};
         std::string text;char ch=0;while(text.size()<limit&&input.get(ch))text+=ch;
-        while(!text.empty()&&(text.back()=='\n'||text.back()=='\r'||text.back()==' '))text.pop_back();return text;
+        while(!text.empty()&&(text.back()=='\n'||text.back()=='\r'||text.back()==' '))text.pop_back();
+        return text;
     }
     inline bool Exists(std::filesystem::path const& path)
     {std::error_code error;return std::filesystem::exists(path,error);}

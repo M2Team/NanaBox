@@ -60,7 +60,8 @@ namespace NanaBox::GuestCheckpoint
                 if(i+3>=value.size()||value[i+1]<'0'||value[i+1]>'7'||value[i+2]<'0'||value[i+2]>'7'||value[i+3]<'0'||value[i+3]>'7')
                     throw std::runtime_error("Invalid guest mount inventory");
                 char c=static_cast<char>((value[i+1]-'0')*64+(value[i+2]-'0')*8+value[i+3]-'0');
-                if(!c)throw std::runtime_error("Invalid guest mount path");result+=c;i+=3;
+                if(!c)throw std::runtime_error("Invalid guest mount path");
+                result+=c;i+=3;
             }
             return result;
         }
@@ -138,7 +139,8 @@ namespace NanaBox::GuestCheckpoint
                     auto remaining=deadline-Milliseconds();if(remaining<=0)break;
                     pollfd request{control,POLLIN|POLLHUP,0};
                     auto value=::poll(&request,1,static_cast<int>(std::min(remaining,1000ll)));
-                    if(value>0)break;if(value<0&&errno!=EINTR)break;
+                    if(value>0)break;
+                    if(value<0&&errno!=EINTR)break;
                 }
             }
             // If a thaw fails, retain descriptors and retry. Never exit with a
@@ -151,11 +153,13 @@ namespace NanaBox::GuestCheckpoint
                     if(!::ioctl(mounts[i-1].Descriptor,FITHAW,0)||errno==EINVAL)frozen[i-1]=false;
                     else pending=true;
                 }
-                if(!pending)break;::poll(nullptr,0,100);
+                if(!pending)break;
+                ::poll(nullptr,0,100);
             }
-            response=complete?'T':'E';(void)::write(reply,&response,1);
+            response=complete?'T':'E';ssize_t delivered;
+            do { delivered=::write(reply,&response,1); } while(delivered<0&&errno==EINTR);
             for(size_t i=0;i<count;++i)::close(mounts[i].Descriptor);
-            ::close(control);::close(reply);::_exit(complete?0:1);
+            ::close(control);::close(reply);::_exit(complete&&delivered==1?0:1);
         }
         void ReapLocked()
         {
@@ -178,7 +182,8 @@ namespace NanaBox::GuestCheckpoint
             {
                 auto remaining=end-Milliseconds();if(remaining<=0)return 0;
                 pollfd source{descriptor,POLLIN|POLLHUP,0};auto result=::poll(&source,1,static_cast<int>(remaining));
-                if(result<0&&errno==EINTR)continue;if(result<=0)return 0;
+                if(result<0&&errno==EINTR)continue;
+                if(result<=0)return 0;
                 char value=0;return ::read(descriptor,&value,1)==1?value:0;
             }
         }

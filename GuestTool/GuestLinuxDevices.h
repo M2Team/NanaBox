@@ -15,7 +15,8 @@ namespace NanaBox::GuestLinux::Devices
     {
         std::ifstream input(path,std::ios::binary);std::string result;char ch=0;
         while(result.size()<limit&&input.get(ch))result+=ch;
-        while(!result.empty()&&(result.back()=='\n'||result.back()=='\r'||result.back()==' '))result.pop_back();return result;
+        while(!result.empty()&&(result.back()=='\n'||result.back()=='\r'||result.back()==' '))result.pop_back();
+        return result;
     }
     inline bool Exists(std::filesystem::path const& path)
     {std::error_code error;return std::filesystem::exists(path,error);}
@@ -33,7 +34,8 @@ namespace NanaBox::GuestLinux::Devices
     inline bool Numbered(std::string const& name,char const* prefix)
     {
         auto length=std::char_traits<char>::length(prefix);if(name.compare(0,length,prefix)||name.size()==length)return false;
-        for(std::size_t index=length;index<name.size();++index)if(name[index]<'0'||name[index]>'9')return false;return true;
+        for(std::size_t index=length;index<name.size();++index)if(name[index]<'0'||name[index]>'9')return false;
+        return true;
     }
     inline nlohmann::json Inspect()
     {
@@ -57,16 +59,19 @@ namespace NanaBox::GuestLinux::Devices
             result["DisplayPciDevices"].push_back({{"PciAddress",address},{"Class",code},{"Vendor",Read(pci->path()/"vendor")},
                 {"Device",Read(pci->path()/"device")},{"Driver",driver},{"DriverModule",module},{"DriverBound",!driver.empty()}});
         }
-        if(error)result["ObservationComplete"]=false;error.clear();fs::directory_iterator drm("/sys/class/drm",error);count=0;
+        if(error)result["ObservationComplete"]=false;
+        error.clear();fs::directory_iterator drm("/sys/class/drm",error);count=0;
         if(error&&error!=std::errc::no_such_file_or_directory)result["ObservationComplete"]=false;
         for(;!error&&drm!=end;drm.increment(error))
         {
             if(++count>4096){result["ObservationComplete"]=false;break;}auto name=drm->path().filename().string();
-            if(!Numbered(name,"card")&&!Numbered(name,"renderD"))continue;if(result["DrmNodes"].size()>=128){result["ObservationComplete"]=false;break;}
+            if(!Numbered(name,"card")&&!Numbered(name,"renderD"))continue;
+            if(result["DrmNodes"].size()>=128){result["ObservationComplete"]=false;break;}
             auto node=Device(fs::path("/dev/dri")/name);node["Name"]=name;node["RenderNode"]=Numbered(name,"renderD");
             node["Driver"]=LinkName(drm->path()/"device"/"driver");result["DrmNodes"].push_back(std::move(node));
         }
-        if(error)result["ObservationComplete"]=false;return result;
+        if(error)result["ObservationComplete"]=false;
+        return result;
     }
 }
 #endif

@@ -26,7 +26,8 @@ namespace NanaBox::GuestLinux::GpuLibraries
         {
             struct stat directory{};
             if(::lstat(parent.c_str(),&directory)||!S_ISDIR(directory.st_mode)||directory.st_uid||(directory.st_mode&0022)){protectedParents=false;break;}
-            if(parent==parent.root_path())break;parent=parent.parent_path();
+            if(parent==parent.root_path())break;
+            parent=parent.parent_path();
         }
         result["RootProtectedAncestors"]=protectedParents;
         struct stat expected{};bool regular=::lstat(resolved.c_str(),&expected)==0&&S_ISREG(expected.st_mode);
@@ -45,7 +46,10 @@ namespace NanaBox::GuestLinux::GpuLibraries
         while(used<bytes.size())
         {
             auto count=::pread(descriptor,bytes.data()+used,bytes.size()-used,static_cast<off_t>(used));
-            if(count<0&&errno==EINTR)continue;if(count<0){result["ReadError"]=errno;return result;}if(!count)break;used+=static_cast<std::size_t>(count);
+            if(count<0&&errno==EINTR)continue;
+            if(count<0){result["ReadError"]=errno;return result;}
+            if(!count)break;
+            used+=static_cast<std::size_t>(count);
         }
         bool elf=used==bytes.size()&&bytes[0]==0x7f&&bytes[1]=='E'&&bytes[2]=='L'&&bytes[3]=='F';result["ElfIdentified"]=elf;
         if(elf)

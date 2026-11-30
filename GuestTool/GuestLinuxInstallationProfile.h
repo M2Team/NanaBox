@@ -42,7 +42,8 @@ namespace NanaBox::GuestLinux
                     for(;;)
                     {
                         auto count=::read(file.Value,buffer,sizeof(buffer));if(count<0&&errno==EINTR)continue;if(count<0)throw std::runtime_error("Installation profile read failed.");if(!count)break;
-                        if(text.size()+static_cast<std::size_t>(count)>65536)throw std::runtime_error("Installation profile size exceeds its bound.");text.append(buffer,static_cast<std::size_t>(count));
+                        if(text.size()+static_cast<std::size_t>(count)>65536)throw std::runtime_error("Installation profile size exceeds its bound.");
+                        text.append(buffer,static_cast<std::size_t>(count));
                     }
                     auto after=trusted(file.Value,true);
                     if(before.st_dev!=after.st_dev||before.st_ino!=after.st_ino||before.st_size!=after.st_size||before.st_mtim.tv_sec!=after.st_mtim.tv_sec||

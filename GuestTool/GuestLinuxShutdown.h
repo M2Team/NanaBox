@@ -32,27 +32,32 @@ namespace NanaBox::GuestLinux
         std::vector<std::string> Seen;
         static bool Guid(std::string const& value)
         {
-            if(value.size()!=36)return false;bool nonzero=false;
+            if(value.size()!=36)return false;
+            bool nonzero=false;
             for(std::size_t index=0;index<value.size();++index)
             {
                 char ch=value[index];if(index==8||index==13||index==18||index==23){if(ch!='-')return false;continue;}
-                if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return false;if(ch!='0')nonzero=true;
+                if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return false;
+                if(ch!='0')nonzero=true;
             }
             return nonzero;
         }
         static std::string BootId()
         {
             std::ifstream input("/proc/sys/kernel/random/boot_id");std::string value;std::getline(input,value);
-            if(!Guid(value))throw std::runtime_error("A valid current guest boot identity is required for shutdown");return value;
+            if(!Guid(value))throw std::runtime_error("A valid current guest boot identity is required for shutdown");
+            return value;
         }
         static std::string ProtectedPath(char const* source)
         {
             namespace fs=std::filesystem;std::error_code error;auto path=fs::canonical(source,error);if(error)return {};
-            if(!path.is_absolute())return {};auto parent=path.parent_path();
+            if(!path.is_absolute())return {};
+            auto parent=path.parent_path();
             for(;;)
             {
                 struct stat value{};if(::lstat(parent.c_str(),&value)||!S_ISDIR(value.st_mode)||value.st_uid||(value.st_mode&0022))return {};
-                if(parent==parent.root_path())break;parent=parent.parent_path();
+                if(parent==parent.root_path())break;
+                parent=parent.parent_path();
             }
             struct stat value{};if(::lstat(path.c_str(),&value)||!S_ISREG(value.st_mode)||value.st_uid||(value.st_mode&0022)||!(value.st_mode&0111))return {};
             return path.string();
@@ -68,7 +73,8 @@ namespace NanaBox::GuestLinux
         explicit ShutdownController(bool enabled=false):Enabled(enabled){}
         void Reap()
         {
-            if(Child<=0)return;int status=0;auto result=::waitpid(Child,&status,WNOHANG);
+            if(Child<=0)return;
+            int status=0;auto result=::waitpid(Child,&status,WNOHANG);
             if(result==Child){Child=-1;ExitStatus=status;Phase=WIFEXITED(status)&&WEXITSTATUS(status)==0?"HelperCompleted":"HelperFailed";}
             else if(result<0&&errno!=EINTR){Error=errno;Phase="HelperCompletionUnconfirmed";Child=-1;}
         }
@@ -112,7 +118,8 @@ namespace NanaBox::GuestLinux
             if(!Child)
             {
                 int pinned=::fcntl(executable.Value,F_DUPFD,10);if(pinned<0)::_exit(126);
-                if(::dup2(pinned,3)<0)::_exit(126);::fcntl(3,F_SETFD,0);
+                if(::dup2(pinned,3)<0)::_exit(126);
+                ::fcntl(3,F_SETFD,0);
                 int null=::open("/dev/null",O_RDWR|O_NOFOLLOW);if(null<0)::_exit(126);
                 for(int stream=0;stream<3;++stream)if(::dup2(null,stream)<0)::_exit(126);
                 bool closed=false;

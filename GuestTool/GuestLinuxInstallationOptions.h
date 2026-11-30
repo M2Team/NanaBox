@@ -21,7 +21,6 @@ namespace NanaBox::GuestLinux
             FileExchange=false,ClockSet=false,CheckpointQuiesce=false,AllowShutdown=false,RequireHyperVTransport=true;
         static InstallationOptions Parse(nlohmann::json const& value)
         {
-            using Json=nlohmann::json;
             if(!value.is_object()||!value.at("Version").is_number_integer()||value.at("Version")!=1)throw std::runtime_error("Invalid guest installation profile version.");
             std::set<std::string> allowed{"Version","Architecture","ServiceBackend","StartAfterInstall","GuestFilesystem","AllowFilesystemWrite",
                 "Network","Plan9","FileExchange","ClockSet","CheckpointQuiesce","AllowShutdown","RequireHyperVTransport"};

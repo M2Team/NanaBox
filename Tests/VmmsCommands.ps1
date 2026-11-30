@@ -7,6 +7,9 @@ $source = [IO.File]::ReadAllText((Join-Path $root 'NanaBox\HostCompute.cpp'))
 . (Join-Path $PSScriptRoot 'EmbeddedHostScripts.ps1')
 $embedded = @(Get-EmbeddedHostScripts $source | Where-Object Name -eq 'VmmsManagementScript')
 if ($embedded.Count -ne 1) { throw 'The VMMS management script was not found.' }
+$referenceHeader = [IO.File]::ReadAllText((Join-Path $root 'NanaBox\CheckpointVmmsExposure.h'))
+$referenceFunctions = [regex]::Match($referenceHeader, 'CheckpointVmmsReferenceFunctions\[\]=LR"PS\(([\s\S]*?)\)PS";')
+if (!$referenceFunctions.Success) { throw 'The VMMS storage reference prelude was not found.' }
 
 # Each invocation runs the embedded production script in an isolated PowerShell
 # process. Only Hyper-V commands are substituted; argument validation, command
@@ -32,6 +35,7 @@ function Record-Call($Name,$Arguments) {
     foreach ($key in $Arguments.Keys) {
         $value = $Arguments[$key]
         if ($key -in @('VM','VMSnapshot','VMHardDiskDrive','VMDvdDrive','VMNetworkAdapter','VMSwitch','VMGpuPartitionAdapter')) { $value = [string]$value.Id }
+        elseif ($key -eq 'CompatibilityReport') { $value = [string]$value.ReportId }
         elseif ($key -eq 'VMIntegrationService') { $value = [string]$value.Name }
         elseif ($value -is [System.Management.Automation.SwitchParameter]) { $value = $value.IsPresent }
         if ($key -match '^(Min|Optimal|Max)Partition(VRAM|Encode|Decode|Compute)$') { $value = [string]$value }
@@ -47,7 +51,7 @@ function Get-VM { param([guid]$Id)
 function Get-VMProcessor { param($VM) @{Count=2;Maximum=100;Reserve=0;RelativeWeight=100;ExposeVirtualizationExtensions=$false} }
 function Get-VMMemory { param($VM) @{Startup=1GB;Minimum=512MB;Maximum=2GB;DynamicMemoryEnabled=$true;Buffer=20;Priority=50} }
 function Get-VMSnapshot { param($VM) $script:checkpoint }
-function Get-VMHardDiskDrive { param($VM) [pscustomobject]@{Id='disk1';ControllerType='SCSI';ControllerNumber=0;ControllerLocation=0;Path='C:\test.vhdx';MinimumIOPS=0;MaximumIOPS=0} }
+function Get-VMHardDiskDrive { param($VM,$VMSnapshot) [pscustomobject]@{Id='disk1';ControllerType='SCSI';ControllerNumber=0;ControllerLocation=0;Path='C:\test.vhdx';MinimumIOPS=0;MaximumIOPS=0} }
 function Get-VMDvdDrive { param($VM) [pscustomobject]@{Id='dvd1';ControllerType='SCSI';ControllerNumber=0;ControllerLocation=1;Path='C:\test.iso'} }
 function Get-VMNetworkAdapter { param($VM) [pscustomobject]@{Id='nic1';Name='NIC';SwitchName='Test switch';MacAddress='00155D123456'} }
 function Get-VMHostPartitionableGpu { if (!$a.MockNoGpu) { [pscustomobject]@{Name='mock-gpu-path';PartitionCount=4;ValidPartitionCounts=@(1,2,4)} } }
@@ -89,7 +93,22 @@ function New-VM { param([string]$Name,[int]$Generation,[long]$MemoryStartupBytes
     $script:inventory += $vm
     $vm
 }
-function Import-VM { [CmdletBinding(SupportsShouldProcess)] param([string]$Path,[switch]$Register,[switch]$Copy,[switch]$GenerateNewId,[string]$VirtualMachinePath,[string]$VhdDestinationPath,[string]$SnapshotFilePath,[string]$SmartPagingFilePath)
+function Compare-VM { [CmdletBinding()] param([string]$Path,[switch]$Register,[switch]$Copy,[switch]$GenerateNewId,[string]$VirtualMachinePath,[string]$VhdDestinationPath,[string]$SnapshotFilePath,[string]$SmartPagingFilePath)
+    if ($Path -ne [IO.Path]::GetFullPath([string]$a.Path)) { throw 'Unexpected comparison source.' }
+    if ($Copy) {
+        $destination = [IO.Path]::GetFullPath([string]$a.Destination)
+        if (!$GenerateNewId -or $Register -or $VirtualMachinePath -ne $destination -or $VhdDestinationPath -ne $destination -or $SnapshotFilePath -ne $destination -or $SmartPagingFilePath -ne $destination) {
+            throw 'Import copy comparison did not retain the selected destinations and identity policy.'
+        }
+        $reportId = 'copy-report'
+    } else {
+        if (!$Register) { throw 'Import registration comparison requires Register.' }
+        $reportId = 'register-report'
+    }
+    [pscustomobject]@{VM=$script:inventory[0];ReportId=$reportId}
+}
+function Import-VM { [CmdletBinding(SupportsShouldProcess)] param($CompatibilityReport)
+    if (!$CompatibilityReport -or $CompatibilityReport.ReportId -notin @('register-report','copy-report')) { throw 'A compared import report is required.' }
     Record-Call 'Import-VM' $PSBoundParameters
     $vm = $script:inventory[0].PSObject.Copy()
     $vm.Id = [guid]'9f4d82e6-98d8-4d7e-848b-e343208582e0'; $vm.Name = 'Imported'
@@ -123,7 +142,7 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) ('NanaBox-Vmms-' + [guid]::NewGuid(
 [void](New-Item -ItemType Directory -Path $temp)
 try {
     $child = Join-Path $temp 'Production.ps1'
-    [IO.File]::WriteAllText($child, ($prefix + [Environment]::NewLine + $embedded[0].Source), [Text.UTF8Encoding]::new($true))
+    [IO.File]::WriteAllText($child, ($prefix + [Environment]::NewLine + $referenceFunctions.Groups[1].Value + [Environment]::NewLine + $embedded[0].Source), [Text.UTF8Encoding]::new($true))
     $vm = '25b0d094-7bb4-4d22-8f31-7e7aebbd52ae'
     $checkpoint = '038acb5a-e5e1-43b9-858e-24f1b47bb323'
     $dest = Join-Path $temp 'destination'
@@ -137,7 +156,7 @@ try {
         $callFile = Join-Path $temp "calls-$script:count.jsonl"
         $stdout = Join-Path $temp "out-$script:count.txt"
         $stderr = Join-Path $temp "err-$script:count.txt"
-        $request = @{Action=$Action;Id=$vm} + $Arguments
+        $request = @{Action=$Action;Id=$vm;CheckpointExposureDisks=@('C:\test.vhdx')} + $Arguments
         [IO.File]::WriteAllText($inputFile,(ConvertTo-Json -InputObject $request -Depth 8 -Compress),[Text.UTF8Encoding]::new($true))
         $process = Start-Process -FilePath $windowsPowerShell -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $child + '"'),('"' + $inputFile + '"'),('"' + $callFile + '"')) -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
         $output = [IO.File]::ReadAllText($stdout)
@@ -166,8 +185,8 @@ try {
     Test-Command 'VmmsList' @{} '' @{}
     Test-Command 'VmmsInspect' @{} '' @{}
     Test-Command 'VmmsCreate' @{Name='New VM';Generation=2;MemoryMiB=1024;Path=$dest} 'New-VM' @{Name='New VM';Generation=2;MemoryStartupBytes=1GB;NoVHD=$true;Path=$dest}
-    Test-Command 'VmmsImportRegister' @{Path=$configuration} 'Import-VM' @{Path=$configuration;Register=$true;Confirm=$false}
-    Test-Command 'VmmsImportCopy' @{Path=$configuration;Destination=$dest} 'Import-VM' @{Copy=$true;GenerateNewId=$true;VirtualMachinePath=$dest;VhdDestinationPath=$dest;SnapshotFilePath=$dest;SmartPagingFilePath=$dest}
+    Test-Command 'VmmsImportRegister' @{Path=$configuration} 'Import-VM' @{CompatibilityReport='register-report';Confirm=$false}
+    Test-Command 'VmmsImportCopy' @{Path=$configuration;Destination=$dest} 'Import-VM' @{CompatibilityReport='copy-report';Confirm=$false}
     foreach ($operation in @(
         @('VmmsStart','Start-VM'),@('VmmsShutdown','Stop-VM'),@('VmmsPause','Suspend-VM'),
         @('VmmsResume','Resume-VM'),@('VmmsSave','Save-VM'),@('VmmsRestart','Restart-VM'),
