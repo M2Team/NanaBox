@@ -416,7 +416,35 @@ std::string NanaBox::MakeHcsConfiguration(
         throw std::invalid_argument("Invalid HCS schema minor version");
     NanaBox::ValidatePlan9Shares(Configuration);
     ValidateClipboardConfiguration(Configuration);
+    nlohmann::json Additional;
+    bool LinuxDirect=false;
+    if(!Configuration.AdditionalHcsSettings.empty())
+    {
+        if(Configuration.AdditionalHcsSettings.size()>1024*1024)throw std::invalid_argument("Additional HCS settings exceed 1 MiB");
+        Additional=nlohmann::json::parse(Configuration.AdditionalHcsSettings);
+        if(!Additional.is_object())throw std::invalid_argument("Additional HCS settings must be an object");
+        for(auto const& item:Additional.items())if(::_stricmp(item.key().c_str(),"Chipset")==0&&item.value().is_object())
+        {
+            bool UefiSpecified=false;
+            for(auto const& boot:item.value().items())
+            {
+                if(::_stricmp(boot.key().c_str(),"Uefi")==0)UefiSpecified=true;
+                if(::_stricmp(boot.key().c_str(),"LinuxKernelDirect")==0)
+                {
+                    if(!boot.value().is_object())throw std::invalid_argument("LinuxKernelDirect must be an object");
+                    auto kernel=boot.value().find("KernelFilePath");
+                    if(kernel==boot.value().end()||!kernel->is_string()||kernel->get_ref<std::string const&>().empty())
+                        throw std::invalid_argument("LinuxKernelDirect requires KernelFilePath");
+                    LinuxDirect=true;
+                }
+            }
+            if(LinuxDirect&&UefiSpecified)throw std::invalid_argument("Choose UEFI or LinuxKernelDirect, not both");
+        }
+        if(LinuxDirect&&(Configuration.GuestType!=NanaBox::GuestType::Linux||Configuration.SecureBoot))
+            throw std::invalid_argument("LinuxKernelDirect requires a Linux guest with UEFI secure boot disabled");
+    }
     auto Minor = Configuration.HcsSchemaMinor;
+    if(LinuxDirect)Minor=(std::max)(Minor,2u);
     for (auto const& Share : Configuration.Plan9Shares)
         if (!Share.AllowedFiles.empty()) Minor = (std::max)(Minor, 2u);
     if (Configuration.GuestType == NanaBox::GuestType::Windows && Configuration.Gpu.EnableHostDriverStore)
@@ -429,7 +457,7 @@ std::string NanaBox::MakeHcsConfiguration(
 
     nlohmann::json VirtualMachine;
 
-    nlohmann::json Chipset;
+    nlohmann::json Chipset=nlohmann::json::object();
     {
         nlohmann::json Uefi;
         {
@@ -456,7 +484,9 @@ std::string NanaBox::MakeHcsConfiguration(
                     "1734c6e8-3154-4dda-ba5f-a874cc483422";
             }
         }
-        Chipset["Uefi"] = Uefi;
+        // UEFI and LinuxKernelDirect select alternative boot paths. Do not
+        // synthesize a UEFI object for an explicitly selected direct kernel.
+        if(!LinuxDirect)Chipset["Uefi"] = Uefi;
 
         if (!Configuration.ChipsetInformation.BaseBoardSerialNumber.empty())
         {
@@ -825,9 +855,7 @@ std::string NanaBox::MakeHcsConfiguration(
 
     if (!Configuration.AdditionalHcsSettings.empty())
     {
-        auto const& Text = Configuration.AdditionalHcsSettings;
-        if (Text.size() > 1024 * 1024) throw std::invalid_argument("Additional HCS settings exceed 1 MiB");
-        MergeHcsSettings(VirtualMachine, nlohmann::json::parse(Text), "VirtualMachine");
+        MergeHcsSettings(VirtualMachine, Additional, "VirtualMachine");
     }
 
     Result["VirtualMachine"] = VirtualMachine;

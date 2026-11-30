@@ -94,6 +94,17 @@ Connection windows have not yet been migrated to this ownership model. Do not st
 
 ## Validation
 
+### Direct Linux kernel boot
+
+Expert `AdditionalHcsSettings` may supply `Chipset.LinuxKernelDirect` for a
+Linux guest. It requires a nonempty `KernelFilePath`; `InitRdPath` and
+`KernelCmdLine` follow the [HCS LinuxKernelDirect schema](https://learn.microsoft.com/en-us/virtualization/api/hcs/schemareference#linuxkerneldirect).
+NanaBox omits its generated UEFI boot object for this mode and raises the
+generated schema minor version to at least 2. Explicit UEFI settings and UEFI
+secure boot are refused with direct boot. COM ports remain available, but the
+kernel command line controls its console output. This expert configuration is
+separate from ordinary UEFI guests and does not install a guest OS or kernel.
+
 The native self-test exercises request validation, unexpected arguments, pipe identity, actual local IPC, server rejection of unknown commands and excessive nesting, and successful requests after invalid input. These tests use an in-process mock dispatcher and do not create a VM.
 
 Hardware integration additionally needs a disposable HCS VM. Verify running, pause/resume, metadata reload, restart, power-off and process exit; confirm an unelevated client cannot access its pipe. A firmware-only VM can test ownership and HCS control, but guest shutdown and saved-state restoration require a booted guest. Verify those separately before relying on lifecycle automation.

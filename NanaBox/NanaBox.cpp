@@ -791,6 +791,42 @@ int WINAPI wWinMain(
                 }
             }
             {
+                auto DefaultBoot = nlohmann::json::parse(NanaBox::MakeHcsConfiguration(Config));
+                if (!DefaultBoot.at("VirtualMachine").at("Chipset").contains("Uefi")) return 99;
+
+                auto Direct = Config;
+                Direct.GuestType = NanaBox::GuestType::Linux;
+                Direct.HcsSchemaMinor = 1;
+                Direct.SecureBoot = false;
+                Direct.AdditionalHcsSettings = R"({"Chipset":{"LinuxKernelDirect":{"KernelFilePath":"C:\\kernel"}}})";
+                auto DirectHcs = nlohmann::json::parse(NanaBox::MakeHcsConfiguration(Direct));
+                auto const& DirectChipset = DirectHcs.at("VirtualMachine").at("Chipset");
+                if (DirectHcs.at("SchemaVersion").at("Minor") < 2 || DirectChipset.contains("Uefi") ||
+                    DirectChipset.at("LinuxKernelDirect").at("KernelFilePath") != "C:\\kernel") return 99;
+
+                auto RejectDirect = [](NanaBox::VirtualMachineConfiguration const& Candidate)
+                {
+                    try { (void)NanaBox::MakeHcsConfiguration(Candidate); }
+                    catch (std::invalid_argument const&) { return true; }
+                    return false;
+                };
+                auto InvalidDirect = Direct;
+                InvalidDirect.AdditionalHcsSettings = R"({"Chipset":{"Uefi":{},"LinuxKernelDirect":{"KernelFilePath":"C:\\kernel"}}})";
+                if (!RejectDirect(InvalidDirect)) return 99;
+                InvalidDirect = Direct;
+                InvalidDirect.AdditionalHcsSettings = R"({"Chipset":{"LinuxKernelDirect":{"KernelFilePath":""}}})";
+                if (!RejectDirect(InvalidDirect)) return 99;
+                InvalidDirect = Direct;
+                InvalidDirect.GuestType = NanaBox::GuestType::Windows;
+                if (!RejectDirect(InvalidDirect)) return 99;
+                InvalidDirect = Direct;
+                InvalidDirect.SecureBoot = true;
+                if (!RejectDirect(InvalidDirect)) return 99;
+                InvalidDirect = Direct;
+                InvalidDirect.AdditionalHcsSettings = R"({"Chipset":{"LinuxKernelDirect":{}}})";
+                if (!RejectDirect(InvalidDirect)) return 99;
+            }
+            {
                 auto Shared = Config;
                 NanaBox::Plan9ShareConfiguration Share;
                 Share.Name = "Projects";
