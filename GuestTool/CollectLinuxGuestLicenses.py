@@ -73,9 +73,20 @@ def main():
         documents = documents.lstrip()[end:]
         if module.get('Main'):
             continue
-        if module.get('Replace') or not module.get('Version') or not module.get('Dir'):
-            raise SystemExit('Module notices require an unreplaced versioned module')
-        directory = pathlib.Path(module['Dir'])
+        if module.get('Replace') or not module.get('Path') or not module.get('Version') or module.get('Error'):
+            raise SystemExit('Module notices require an unreplaced versioned module: ' + str(module.get('Path')))
+        # Lazy module loading can include a selected transitive module in the
+        # build list without extracting its source. Fetch that exact version;
+        # do not mistake an absent cache directory for a replaced dependency.
+        directory_name = module.get('Dir')
+        if not directory_name:
+            downloaded = json.loads(output('go', 'mod', 'download', '-json',
+                                           module['Path'] + '@' + module['Version'], cwd=module_root))
+            if (downloaded.get('Error') or downloaded.get('Path') != module['Path']
+                    or downloaded.get('Version') != module['Version'] or not downloaded.get('Dir')):
+                raise SystemExit('Cannot collect the exact module source: ' + module['Path'])
+            directory_name = downloaded['Dir']
+        directory = pathlib.Path(directory_name)
         notices = sorted(path for path in directory.iterdir()
                          if path.name.upper().startswith(('LICENSE', 'COPYING', 'NOTICE')) and path.is_file())
         if not notices:
