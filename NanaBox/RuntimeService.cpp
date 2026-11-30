@@ -910,6 +910,44 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
     }
     Store.Check();
     if (Action == "List") { auto Data = Store.Edit([](Json&) {}); Data["Success"] = true; return Data; }
+    if(Action=="GuestProcess"||Action=="GuestProcessStatus")
+    {
+        for(auto const& [key,value]:Request.items())if(key!="Action"&&key!="Id"&&key!="Request"&&
+            key!="ExpectedInstance"&&key!="Root"&&key!="ServiceName")throw winrt::hresult_invalid_argument(L"Unexpected process management argument.");
+        bool statusOnly=Action=="GuestProcessStatus";
+        if(!statusOnly)(void)HcsWorkflows::ParseProcessRequest(Request.at("Request"));
+        else if(Request.contains("Request")||Request.contains("ExpectedInstance"))throw winrt::hresult_invalid_argument();
+        auto deadline=::GetTickCount64()+30000;
+        auto remaining=[&]()->DWORD
+        {auto now=::GetTickCount64();if(now>=deadline)winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_TIMEOUT));return static_cast<DWORD>(deadline-now);};
+        auto id=CanonicalNativeCheckpointId(Request.at("Id").get<std::string>());
+        auto service=OpenService(Store,SERVICE_QUERY_CONFIG|SERVICE_QUERY_STATUS);Json profile;unsigned count=0;
+        Store.Edit([&](Json& data)
+        {for(auto const& item:data.at("Machines"))if(CanonicalNativeCheckpointId(item.at("Id").get<std::string>())==id){profile=item;++count;}},false,1000);
+        if(count!=1)throw winrt::hresult_access_denied(L"The managed VM identity is missing or ambiguous.");
+        auto snapshot=Store.Root/(winrt::to_hstring(profile.at("Id").get<std::string>()).c_str()+std::wstring(L".7b"));
+        if(profile.at("SnapshotPath").get<std::string>()!=winrt::to_string(snapshot.wstring()))throw winrt::hresult_access_denied();
+        auto snapshotGuard=RequireProtectedStorage(snapshot);
+        auto configuration=DeserializeConfiguration(RuntimeStorage::ReadProtectedText(snapshot,16*1024*1024));
+        if(profile.at("Name")!=configuration.Name)throw winrt::hresult_access_denied();
+        if(!profile.value("PendingAction",std::string()).empty())
+            throw winrt::hresult_error(E_PENDING,L"Finish the queued runtime action before process work.");
+        Worker worker;
+        if(Adopt(Store,profile,worker,PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE)&&Alive(worker))
+        {
+            auto status=Control(worker,"Status",(std::min)(1000UL,remaining()));auto instance=RuntimeInstanceFromStatus(status);
+            if(status.at("Name")!=configuration.Name)throw winrt::hresult_access_denied();
+            if(statusOnly){status["Success"]=true;status["Instance"]=instance;return status;}
+            if(!Request.contains("ExpectedInstance"))
+                throw winrt::hresult_invalid_argument(L"Refresh the exact live runtime instance before process work.");
+            if(Request.contains("ExpectedInstance"))RuntimeControlDetail::RequireInstance(Request.at("ExpectedInstance"),instance);
+            FILETIME created{},exited{},kernel{},user{};winrt::check_bool(::GetProcessTimes(worker.Process.get(),&created,&exited,&kernel,&user));
+            RuntimeControlOwner owner{::GetProcessId(worker.Process.get()),(static_cast<std::uint64_t>(created.dwHighDateTime)<<32)|created.dwLowDateTime};
+            return RequestRuntimeControlFromOwner(snapshot.wstring(),{{"Version",1},{"Command","GuestProcess"},
+                {"ExpectedInstance",instance},{"Request",Request.at("Request")}},owner,remaining());
+        }
+        throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_READY),L"The managed runtime is not available; process work never starts or replaces it.");
+    }
     if(Action=="NativeCheckpoint")
     {
         for(auto const& [key,value]:Request.items())if(key!="Action"&&key!="Id"&&key!="Request"&&

@@ -4,6 +4,7 @@
 #include "MirroredNetworking.h"
 #include "CheckpointPolicy.h"
 #include "NativeCheckpointRequest.h"
+#include "HcsOwnedProcessManager.h"
 #include <optional>
 #include <functional>
 #include <memory>
@@ -42,6 +43,7 @@ namespace NanaBox
         nlohmann::json ExecuteNativeCheckpointRequest(nlohmann::json const& Request,ExitCallback Exited,
             std::function<void(char const*)> Progress = {});
         bool AcceptExit(UINT_PTR Generation);
+        nlohmann::json ExecuteGuestProcessRequest(nlohmann::json const& Request);
 
         bool IsRunning() const noexcept { return m_VirtualMachineRunning; }
         bool IsPaused() const noexcept { return m_VirtualMachinePaused; }
@@ -61,6 +63,7 @@ namespace NanaBox
         winrt::com_ptr<NanaBox::ComputeSystem> m_VirtualMachine;
         std::unique_ptr<NanaBox::MirroredNetworking> m_MirroredNetworking;
         std::unique_ptr<NanaBox::Plan9MountManager> m_Plan9MountManager;
+        std::unique_ptr<HcsWorkflows::OwnedProcessManager> m_ProcessManager;
         nlohmann::json m_Plan9Builtins = nlohmann::json::array();
         nlohmann::json m_VirtualSmbManifest = nlohmann::json::array();
         std::string m_VirtualMachineGuid;

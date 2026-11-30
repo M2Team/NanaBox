@@ -1511,6 +1511,9 @@
             <Border Padding="16" CornerRadius="8" Background="{ThemeResource LayerFillColorDefaultBrush}">
               <StackPanel Spacing="8">
                 <TextBlock x:Name="NativeCheckpointTitle" Text="NanaBox checkpoints" FontSize="18" FontWeight="SemiBold" />
+                <Button x:Name="GuestProcessesButton" Click="GuestProcessesClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" AutomationProperties.AutomationId="GuestProcessesButton">
+                  <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE756;" /><TextBlock x:Uid="/VirtualMachineSettingsPage/GuestProcessesButton" Text="Manage running guest processes" /></StackPanel>
+                </Button>
                 <TextBlock x:Name="NativeCheckpointNote" Text="Manage the saved configuration's checkpoint tree. Running VMs use their owning connection or runtime service. Restore and consolidation require a stopped VM." TextWrapping="Wrap" Opacity="0.75" />
                 <StackPanel x:Name="NativeCheckpointPolicyContainer" Spacing="8" AutomationProperties.AutomationId="NativeCheckpointPolicyContainer" />
                 <Button x:Name="NativeCheckpointsButton" Click="NativeCheckpointsClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" AutomationProperties.AutomationId="NativeCheckpointsButton">

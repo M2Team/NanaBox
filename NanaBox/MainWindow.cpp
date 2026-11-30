@@ -111,6 +111,7 @@ int NanaBox::MainWindow::OnCreate(
     try
     {
         this->m_CheckpointQueue=std::make_shared<NativeCheckpointOwnerQueue>(this->m_hWnd);
+        this->m_ProcessQueue=std::make_shared<HcsProcessOwnerQueue>(this->m_hWnd);
         ::ShutdownBlockReasonCreate(
             this->m_hWnd,
             Mile::WinRT::GetLocalizedString(
@@ -921,6 +922,7 @@ void NanaBox::MainWindow::SaveAndCloseVirtualMachine()
 
 void NanaBox::MainWindow::OnDestroy()
 {
+    if(this->m_ProcessQueue)this->m_ProcessQueue->Close();
     if(this->m_CheckpointQueue)this->m_CheckpointQueue->Close();
     if (this->m_ClipboardInputStop) this->m_ClipboardInputStop->store(true);
     ++this->m_VirtualMachineGeneration;
@@ -1543,4 +1545,11 @@ void STDMETHODCALLTYPE NanaBox::RdpNamedPipeCallbacks::OnConnectorError(
 
     this->m_Instance->RdpClientOnDisconnected(
         exDiscReasonServerDeniedConnection);
+}
+
+LRESULT NanaBox::MainWindow::OnProcessWork(UINT,WPARAM,LPARAM,BOOL&)
+{
+    if(this->m_ProcessQueue)this->m_ProcessQueue->Drain([this](nlohmann::json const& request)
+    {if(this->m_VirtualMachineRestarting)throw winrt::hresult_error(E_PENDING);return this->ExecuteGuestProcessRequest(request);});
+    return 0;
 }

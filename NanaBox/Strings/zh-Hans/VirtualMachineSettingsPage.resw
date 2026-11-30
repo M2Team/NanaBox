@@ -1136,4 +1136,5 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="HostCpuGroupsButton.Content" xml:space="preserve"><value>管理宿主 CPU 组与虚拟机分配</value></data>
   <data name="HcnEndpointObservationButton.Content" xml:space="preserve"><value>查看所选端点的地址与活动</value></data>
   <data name="HcnPortReservationsButton.Content" xml:space="preserve"><value>查看宿主客体网络端口预留</value></data>
+  <data name="GuestProcessesButton.Text" xml:space="preserve"><value>管理运行中客体的进程</value></data>
 </root>

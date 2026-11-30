@@ -18,6 +18,7 @@
 #include "GuestFilesystemProvisioning.h"
 #include "GuestFilesystemHostMaintenance.h"
 #include "NativeCheckpointManagement.h"
+#include "HcsProcessManagerView.h"
 #include "NativeCheckpointListing.h"
 #include "CheckpointArtifactManagement.h"
 #include "CheckpointArtifactManagerView.h"
@@ -3625,6 +3626,32 @@ namespace winrt::NanaBox::implementation
             if(!message.empty())this->GuestFilesystemHostStatus().Text(message);
         }
         catch(...){/* The settings window or its dispatcher may have closed. */}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::GuestProcessesClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->GuestProcessesButton();if(!button.IsEnabled())co_return;button.IsEnabled(false);
+        auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            ::NanaBox::GuestProcessViewOperations actions;auto operations=this->m_HostOperations;
+            if(operations->GuestProcessBind&&operations->GuestProcessAction)
+            {
+                auto bind=operations->GuestProcessBind;auto execute=operations->GuestProcessAction;
+                actions.Bind=[bind](){return nlohmann::json::parse(bind());};
+                actions.Execute=[execute](nlohmann::json const& request){return nlohmann::json::parse(execute(request.dump()));};
+            }
+            else if(operations->RuntimeServiceAction)
+                throw winrt::hresult_illegal_method_call(L"The settings backend requires explicit process operations.");
+            else if(this->m_MainWindow)
+            {
+                auto runtime=winrt::to_string(winrt::to_hstring(this->m_MainWindow->GuestRuntimeId()));
+                actions.Bind=[runtime](){return nlohmann::json{{"RuntimeId",runtime}};};actions.Execute=this->m_MainWindow->GuestProcessOperation();
+            }
+            else actions=::NanaBox::CreateGuestProcessManagementOperations(this->m_ConfigurationFilePath);
+            co_await ::NanaBox::ShowGuestProcessManager(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(actions));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }
 
     winrt::fire_and_forget VirtualMachineSettingsPage::NativeCheckpointsClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)

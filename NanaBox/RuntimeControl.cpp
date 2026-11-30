@@ -162,6 +162,11 @@ int NanaBox::RunRuntimeWorker(std::wstring const& ConfigurationPath, std::wstrin
             if (Request.contains("ExpectedInstance")) RequireInstance(Request.at("ExpectedInstance"), Identity);
             if (Runtime.IsPowerTransitionPending() && (Command == "Pause" || Command == "Resume" || Command == "Save"))
                 throw winrt::hresult_error(E_PENDING, L"The virtual machine is changing power state.");
+            if(Command=="GuestProcess")
+            {
+                if(Restarting)throw winrt::hresult_error(E_PENDING,L"Finish the pending restart before process work.");
+                auto result=Runtime.ExecuteGuestProcessRequest(Request.at("Request"));result["Instance"]=Identity;return result;
+            }
             if (Command == "NativeCheckpoint")
             {
                 // This is the same serialized owner thread as power/device

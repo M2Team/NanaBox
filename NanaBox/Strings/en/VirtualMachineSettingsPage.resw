@@ -1136,4 +1136,5 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="HostCpuGroupsButton.Content" xml:space="preserve"><value>Manage host CPU groups and VM assignment</value></data>
   <data name="HcnEndpointObservationButton.Content" xml:space="preserve"><value>Selected endpoint addresses and activity</value></data>
   <data name="HcnPortReservationsButton.Content" xml:space="preserve"><value>Host guest-network port reservations</value></data>
+  <data name="GuestProcessesButton.Text" xml:space="preserve"><value>Manage running guest processes</value></data>
 </root>

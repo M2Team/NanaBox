@@ -453,6 +453,13 @@
     <ClInclude Include="HcnDiagnostics.h" />
     <ClInclude Include="HcnDiagnosticManagement.h" />
     <ClInclude Include="HcnDiagnosticView.h" />
+    <ClInclude Include="HcsOperationWorkflow.h" />
+    <ClInclude Include="HcsProcessRequest.h" />
+    <ClInclude Include="HcsProcessStreams.h" />
+    <ClInclude Include="HcsOwnedProcessManager.h" />
+    <ClInclude Include="HcsProcessOwnerQueue.h" />
+    <ClInclude Include="HcsProcessManagement.h" />
+    <ClInclude Include="HcsProcessManagerView.h" />
     <ClInclude Include="HcnGuestNetworkNotifications.h" />
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h" />
     <ClInclude Include="NativeCheckpointProcessorRequirements.h" />

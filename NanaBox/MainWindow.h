@@ -15,6 +15,7 @@
 #include "MirroredNetworking.h"
 #include "VirtualMachineRuntime.h"
 #include "NativeCheckpointOwnerQueue.h"
+#include "HcsProcessOwnerQueue.h"
 
 #include "MainWindowControl.h"
 #include "VirtualMachineCapture.h"
@@ -71,6 +72,7 @@ namespace NanaBox
             MSG_WM_QUERYENDSESSION(OnQueryEndSession)
             MESSAGE_HANDLER(WM_APP + 0x42, OnVirtualMachineExited)
             MESSAGE_HANDLER(NativeCheckpointOwnerQueue::Message, OnCheckpointWork)
+            MESSAGE_HANDLER(HcsProcessOwnerQueue::Message, OnProcessWork)
         END_MSG_MAP()
 
         MainWindow(
@@ -128,6 +130,11 @@ namespace NanaBox
                 throw winrt::hresult_error(E_FAIL, L"The guest must be running.");
             return winrt::guid(this->m_VirtualMachineGuid);
         }
+        std::function<nlohmann::json(nlohmann::json const&)> GuestProcessOperation()const
+        {
+            auto queue=this->m_ProcessQueue;
+            return [queue](nlohmann::json const& request){if(!queue)throw winrt::hresult_error(RO_E_CLOSED);return queue->Execute(request);};
+        }
 
         void RdpClientOnDisconnected(
             _In_ LONG DisconnectReason);
@@ -143,6 +150,8 @@ namespace NanaBox
         winrt::NanaBox::MainWindowControl m_MainWindowControl;
         bool m_VirtualMachineRestarting = false;
         std::shared_ptr<NativeCheckpointOwnerQueue> m_CheckpointQueue;
+        std::shared_ptr<HcsProcessOwnerQueue> m_ProcessQueue;
+        LRESULT OnProcessWork(UINT,WPARAM,LPARAM,BOOL&);
         RdpClientMode m_RdpClientMode = RdpClientMode::BasicSession;
         bool m_RedirectKeyboardNavigation = true;
         bool m_NeedRdpClientModeChange = false;

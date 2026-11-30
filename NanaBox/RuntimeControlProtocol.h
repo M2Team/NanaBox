@@ -7,6 +7,7 @@
 #include <string>
 #include "RuntimeControl.h"
 #include "NativeCheckpointRequest.h"
+#include "HcsProcessRequest.h"
 
 // Shared wire/identity rules for the client, worker and their internal checks.
 // No HCS ownership, XAML or application-window dependency belongs here.
@@ -145,15 +146,21 @@ namespace NanaBox::RuntimeControlDetail
         auto Command = Request.at("Command").get<std::string>();
         bool Network = Command == "SetNetworkConnection";
         bool Checkpoint = Command == "NativeCheckpoint";
-        if (!Network && !Checkpoint && Command != "Status" && Command != "Pause" && Command != "Resume" &&
+        bool Process = Command == "GuestProcess";
+        if (!Network && !Checkpoint && !Process && Command != "Status" && Command != "Pause" && Command != "Resume" &&
             Command != "Shutdown" && Command != "Restart" && Command != "ForcePowerOff" &&
             Command != "ForceRestart" && Command != "Save" && Command != "Reload")
             throw winrt::hresult_invalid_argument(L"Unknown runtime operation.");
         for (auto It = Request.begin(); It != Request.end(); ++It)
             if (It.key() != "Version" && It.key() != "Command" && It.key() != "ExpectedInstance" &&
-                !(Network && (It.key() == "Index" || It.key() == "Connected")) && !(Checkpoint && It.key() == "Request"))
+                !(Network && (It.key() == "Index" || It.key() == "Connected")) && !((Checkpoint||Process) && It.key() == "Request"))
                 throw winrt::hresult_invalid_argument(L"Unexpected runtime control argument.");
         if (Request.contains("ExpectedInstance")) ValidateInstance(Request.at("ExpectedInstance"));
+        if(Process)
+        {
+            if(!Request.contains("ExpectedInstance"))throw winrt::hresult_invalid_argument(L"Process control requires the exact runtime instance.");
+            (void)HcsWorkflows::ParseProcessRequest(Request.at("Request"));
+        }
         if (Checkpoint)
         {
             if (!Request.contains("ExpectedInstance"))

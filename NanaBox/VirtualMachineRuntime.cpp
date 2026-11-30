@@ -313,6 +313,7 @@ void NanaBox::VirtualMachineRuntime::PublishPlan9Inventory()
 
 void NanaBox::VirtualMachineRuntime::ReleaseExitedResources()
 {
+    this->m_ProcessManager.reset();
     this->m_Plan9MountManager.reset();
     if (this->m_MirroredNetworking) this->m_MirroredNetworking->VmExited();
     this->m_MirroredNetworking.reset();
@@ -335,6 +336,15 @@ void NanaBox::VirtualMachineRuntime::ReleaseExitedResources()
     }
     this->m_OwnsVmResources = false;
 }
+ nlohmann::json NanaBox::VirtualMachineRuntime::ExecuteGuestProcessRequest(nlohmann::json const& value)
+ {
+     auto request=HcsWorkflows::ParseProcessRequest(value);
+     if(!this->m_VirtualMachineRunning||this->m_VirtualMachinePaused||this->m_PowerTransitionPending||!this->m_VirtualMachine||
+         this->m_VirtualMachineGuid.empty()||request.RuntimeId!=CanonicalNativeCheckpointId(this->m_VirtualMachineGuid))
+         throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"Refresh a running, unpaused runtime before process work.");
+     if(!this->m_ProcessManager)this->m_ProcessManager=std::make_unique<HcsWorkflows::OwnedProcessManager>(this->m_Configuration.Name,this->m_VirtualMachineGuid);
+     return this->m_ProcessManager->Execute(request);
+ }
 void NanaBox::VirtualMachineRuntime::SetPaused(bool Paused)
 {
     if (!Paused && !this->m_UnverifiedNetworkAdapters.empty())
