@@ -121,7 +121,7 @@
   <data name="WorkspaceResizeDisk" xml:space="preserve"><value>调整磁盘容量</value></data>
   <data name="WorkspaceCompactDisk" xml:space="preserve"><value>压缩虚拟磁盘</value></data>
   <data name="WorkspaceAbout" xml:space="preserve"><value>关于 NanaBox</value></data>
-  <data name="WorkspaceRecent" xml:space="preserve"><value>最近使用的虚拟机</value></data>
+  <data name="WorkspaceRecent" xml:space="preserve"><value>虚拟机</value></data>
   <data name="WorkspaceSearch" xml:space="preserve"><value>按名称、系统或路径搜索</value></data>
   <data name="WorkspaceRefresh" xml:space="preserve"><value>刷新</value></data>
   <data name="WorkspaceClear" xml:space="preserve"><value>清除历史记录</value></data>
@@ -144,7 +144,7 @@
   <data name="WorkspaceFileType" xml:space="preserve"><value>NanaBox 虚拟机配置</value></data>
   <data name="WorkspaceCannotRead" xml:space="preserve"><value>无法读取所选虚拟机配置，请检查文件位置后重试。</value></data>
   <data name="WorkspaceHistoryError" xml:space="preserve"><value>无法更新最近的工作区列表。</value></data>
-  <data name="WorkspaceScopeRecent" xml:space="preserve"><value>最近使用</value></data>
+  <data name="WorkspaceScopeRecent" xml:space="preserve"><value>全部虚拟机</value></data>
   <data name="WorkspaceScopeChoose" xml:space="preserve"><value>选择工作区</value></data>
   <data name="WorkspaceFolderAdd" xml:space="preserve"><value>添加工作区目录</value></data>
   <data name="WorkspaceFolderRemove" xml:space="preserve"><value>从管理列表移除此工作区</value></data>
@@ -160,4 +160,16 @@
   <data name="WorkspaceHostNetwork" xml:space="preserve"><value>宿主网络管理</value></data>
   <data name="WorkspaceGuestFiles" xml:space="preserve"><value>客体文件</value></data>
   <data name="WorkspaceLayers" xml:space="preserve"><value>容器存储层</value></data>
+  <data name="WorkspaceRunning" xml:space="preserve"><value>运行中</value></data>
+  <data name="WorkspacePaused" xml:space="preserve"><value>已暂停</value></data>
+  <data name="WorkspaceStopping" xml:space="preserve"><value>正在停止</value></data>
+  <data name="WorkspaceStopped" xml:space="preserve"><value>已停止</value></data>
+  <data name="WorkspaceStateUnknown" xml:space="preserve"><value>状态暂不可用</value></data>
+  <data name="WorkspaceAutoAlways" xml:space="preserve"><value>随 Windows 启动</value></data>
+  <data name="WorkspaceAutoResume" xml:space="preserve"><value>恢复上次运行状态</value></data>
+  <data name="WorkspaceRegistered" xml:space="preserve"><value>已注册到服务</value></data>
+  <data name="WorkspaceStop" xml:space="preserve"><value>停止</value></data>
+  <data name="WorkspaceApplyConfiguration" xml:space="preserve"><value>应用已保存的配置</value></data>
+  <data name="WorkspaceRuntimeUnavailable" xml:space="preserve"><value>部分已注册虚拟机暂时无法刷新，其状态尚未确认。</value></data>
+  <data name="WorkspaceStarting" xml:space="preserve"><value>正在启动</value></data>
 </root>

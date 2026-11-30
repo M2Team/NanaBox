@@ -121,7 +121,7 @@
   <data name="WorkspaceResizeDisk" xml:space="preserve"><value>Resize virtual disk</value></data>
   <data name="WorkspaceCompactDisk" xml:space="preserve"><value>Compact virtual disk</value></data>
   <data name="WorkspaceAbout" xml:space="preserve"><value>About NanaBox</value></data>
-  <data name="WorkspaceRecent" xml:space="preserve"><value>Recent virtual machines</value></data>
+  <data name="WorkspaceRecent" xml:space="preserve"><value>Virtual machines</value></data>
   <data name="WorkspaceSearch" xml:space="preserve"><value>Search by name, OS or path</value></data>
   <data name="WorkspaceRefresh" xml:space="preserve"><value>Refresh</value></data>
   <data name="WorkspaceClear" xml:space="preserve"><value>Clear history</value></data>
@@ -144,7 +144,7 @@
   <data name="WorkspaceFileType" xml:space="preserve"><value>NanaBox virtual machine configuration</value></data>
   <data name="WorkspaceCannotRead" xml:space="preserve"><value>The selected virtual machine configuration could not be read. Verify the file location and try again.</value></data>
   <data name="WorkspaceHistoryError" xml:space="preserve"><value>The recent workspace list could not be updated.</value></data>
-  <data name="WorkspaceScopeRecent" xml:space="preserve"><value>Recently opened</value></data>
+  <data name="WorkspaceScopeRecent" xml:space="preserve"><value>All virtual machines</value></data>
   <data name="WorkspaceScopeChoose" xml:space="preserve"><value>Choose a workspace</value></data>
   <data name="WorkspaceFolderAdd" xml:space="preserve"><value>Add workspace folder</value></data>
   <data name="WorkspaceFolderRemove" xml:space="preserve"><value>Remove this workspace from the library</value></data>
@@ -160,4 +160,16 @@
   <data name="WorkspaceHostNetwork" xml:space="preserve"><value>Host network manager</value></data>
   <data name="WorkspaceGuestFiles" xml:space="preserve"><value>Guest files</value></data>
   <data name="WorkspaceLayers" xml:space="preserve"><value>Container storage layers</value></data>
+  <data name="WorkspaceRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="WorkspacePaused" xml:space="preserve"><value>Paused</value></data>
+  <data name="WorkspaceStopping" xml:space="preserve"><value>Stopping</value></data>
+  <data name="WorkspaceStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="WorkspaceStateUnknown" xml:space="preserve"><value>State unavailable</value></data>
+  <data name="WorkspaceAutoAlways" xml:space="preserve"><value>Starts with Windows</value></data>
+  <data name="WorkspaceAutoResume" xml:space="preserve"><value>Resumes when previously running</value></data>
+  <data name="WorkspaceRegistered" xml:space="preserve"><value>Service registered</value></data>
+  <data name="WorkspaceStop" xml:space="preserve"><value>Stop</value></data>
+  <data name="WorkspaceApplyConfiguration" xml:space="preserve"><value>Apply saved configuration</value></data>
+  <data name="WorkspaceRuntimeUnavailable" xml:space="preserve"><value>Some registered virtual machines could not be refreshed. Their state remains unconfirmed.</value></data>
+  <data name="WorkspaceStarting" xml:space="preserve"><value>Starting</value></data>
 </root>

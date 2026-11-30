@@ -287,6 +287,7 @@
     <ClInclude Include="GuestFilesystemAccessSettings.h" />
     <ClInclude Include="GuestFilesystemUsers.h" />
     <ClInclude Include="RuntimeService.h" />
+    <ClInclude Include="RuntimeServiceRefresh.inl" />
     <ClInclude Include="GuestFilesystemHost.h" />
     <ClInclude Include="GuestFilesystemHostStatus.h" />
     <ClInclude Include="GuestFilesystemProvisioning.h" />

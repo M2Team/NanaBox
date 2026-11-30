@@ -911,6 +911,92 @@ nlohmann::json NanaBox::ReadRuntimeGuestFilesystemInventory(std::wstring const& 
     return Page;
 }
 
+nlohmann::json NanaBox::DiscoverRuntimeServiceMachines()
+{
+    if (!::IsUserAnAdmin()) throw winrt::hresult_access_denied();
+    ServiceHandle manager(::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE | SC_MANAGER_CONNECT));
+    winrt::check_bool(bool(manager));
+    Json rows = Json::array(), failures = Json::array();
+    DWORD resume = 0;
+    auto deadline = ::GetTickCount64() + 3000;
+    for (;;)
+    {
+        std::vector<BYTE> buffer(256 * 1024);
+        DWORD needed = 0, count = 0;
+        auto success = ::EnumServicesStatusExW(manager.get(), SC_ENUM_PROCESS_INFO, SERVICE_WIN32,
+            SERVICE_STATE_ALL, buffer.data(), static_cast<DWORD>(buffer.size()), &needed, &count, &resume, nullptr);
+        auto error = success ? ERROR_SUCCESS : ::GetLastError();
+        if (!success && error != ERROR_MORE_DATA) winrt::throw_hresult(HRESULT_FROM_WIN32(error));
+        auto services = reinterpret_cast<ENUM_SERVICE_STATUS_PROCESSW*>(buffer.data());
+        for (DWORD index = 0; index < count; ++index)
+        {
+            auto name = std::wstring(services[index].lpServiceName);
+            if (name != L"NanaBox.Runtime" && name.rfind(L"NanaBox.Runtime.Test-", 0) != 0) continue;
+            try
+            {
+                ServiceHandle service(::OpenServiceW(manager.get(), name.c_str(), SERVICE_QUERY_CONFIG));
+                winrt::check_bool(bool(service));
+                DWORD bytes = 0;
+                ::QueryServiceConfigW(service.get(), nullptr, 0, &bytes);
+                if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes > 65536 || bytes < sizeof(QUERY_SERVICE_CONFIGW))
+                    throw winrt::hresult_access_denied();
+                std::vector<BYTE> configBuffer(bytes);
+                auto config = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(configBuffer.data());
+                winrt::check_bool(::QueryServiceConfigW(service.get(), config, bytes, &bytes));
+                int argc = 0;
+                auto argv = ::CommandLineToArgvW(config->lpBinaryPathName, &argc);
+                winrt::check_pointer(argv);
+                auto free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(argv); });
+                if (argc != 4 || ::wcscmp(argv[1], L"--runtime-service") || ::_wcsicmp(argv[3], name.c_str()))
+                    throw winrt::hresult_access_denied();
+                Catalog store(argv[2], name);
+                ValidateServiceRegistration(store, service.get());
+                auto data = store.Edit([](Json&) {}, false, 250);
+                if (data.at("Machines").size() > 4096) throw winrt::hresult_invalid_argument();
+                for (auto const& profile : data.at("Machines"))
+                {
+                    auto id = CanonicalNativeCheckpointId(profile.at("Id").get<std::string>());
+                    auto snapshot = store.Root / (std::wstring(winrt::to_hstring(id)) + L".7b");
+                    if (::_wcsicmp(snapshot.c_str(), winrt::to_hstring(profile.at("SnapshotPath").get<std::string>()).c_str()))
+                        throw winrt::hresult_access_denied();
+                    Json row{{"Id", id}, {"ServiceName", winrt::to_string(name)}, {"Root", winrt::to_string(store.Root.wstring())},
+                        {"Name", profile.at("Name")}, {"SourcePath", profile.at("SourcePath")},
+                        {"SnapshotPath", winrt::to_string(snapshot.wstring())}, {"Policy", profile.at("Policy")},
+                        {"State", "Unknown"}, {"StateVerified", false}, {"LastError", profile.value("LastError", std::string())}};
+                    auto pid = profile.value("ProcessId", 0UL);
+                    if (!pid && profile.value("Phase", std::string()) == "Stopped") row["State"] = "Stopped";
+                    if (::GetTickCount64() < deadline && pid)
+                    {
+                        try
+                        {
+                            Worker worker; worker.Profile = profile;
+                            worker.Process.attach(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
+                            if (worker.Process && Alive(worker))
+                            {
+                                FILETIME created{}, exited{}, kernel{}, user{};
+                                winrt::check_bool(::GetProcessTimes(worker.Process.get(), &created, &exited, &kernel, &user));
+                                auto epoch = (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+                                if (epoch != profile.at("CreationTime").get<std::uint64_t>()) throw winrt::hresult_access_denied();
+                                auto status = Control(worker, "Status", 200);
+                                row["State"] = status.at("State"); row["StateVerified"] = true;
+                            }
+                        }
+                        catch (...) {} // Unknown never becomes a false stopped observation.
+                    }
+                    if (profile.value("PendingAction", std::string()) == "Start" || profile.value("Phase", std::string()) == "Starting")
+                    { row["State"] = "Starting"; row["StateVerified"] = false; }
+                    else if (profile.value("PendingAction", std::string()) == "Stop")
+                    { row["State"] = "Stopping"; row["StateVerified"] = false; }
+                    rows.push_back(std::move(row));
+                }
+            }
+            catch (...) { failures.push_back(winrt::to_string(name)); }
+        }
+        if (success) break;
+    }
+    return {{"Version", 1}, {"Success", true}, {"Machines", std::move(rows)}, {"UnavailableServices", std::move(failures)}};
+}
+
 nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
 {
     if (!::IsUserAnAdmin()) throw winrt::hresult_access_denied();

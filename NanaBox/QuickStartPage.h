@@ -40,7 +40,9 @@ namespace winrt::NanaBox::implementation
         void WorkspaceSearchChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::TextChangedEventArgs const&);
         void RefreshWorkspaceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void AddWorkspaceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
-        void StartWorkspaceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget StartWorkspaceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget RefreshWorkspaceConfigurationClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget StopWorkspaceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void WorkspaceSettingsButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void WorkspaceFolderButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         void RemoveWorkspaceButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
@@ -82,7 +84,9 @@ namespace winrt::NanaBox::implementation
 
         struct Workspace
         {
-            std::wstring Path, Name, Guest;
+            std::wstring Path, Name, Guest, ServiceName, ServiceRoot, SourcePath;
+            std::string ManagedId, RuntimeState, StartPolicy;
+            bool Managed = false;
             std::uint32_t Processors = 0;
             std::uint64_t Memory = 0;
             bool Exists = false, Valid = false;
@@ -99,6 +103,7 @@ namespace winrt::NanaBox::implementation
         winrt::Windows::UI::Xaml::DispatcherTimer m_Timer{nullptr};
         winrt::handle m_SettingsThread;
         bool m_Refreshing = false, m_RefreshPending = false;
+        ULONGLONG m_LastManagedRefresh = 0;
         winrt::fire_and_forget RefreshWorkspaces(bool Force);
         void RenderWorkspaces();
         void UpdateWorkspaceActions();

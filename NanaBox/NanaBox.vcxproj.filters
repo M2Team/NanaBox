@@ -97,6 +97,7 @@
     <ClInclude Include="GuestFilesystemRuntimeBinding.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="AbsolutePath.h" />
     <ClInclude Include="RuntimeService.h" />
+    <ClInclude Include="RuntimeServiceRefresh.inl" />
     <ClInclude Include="ConfigurationManager.h">
       <Filter>Configuration</Filter>
     </ClInclude>
