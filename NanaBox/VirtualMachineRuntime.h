@@ -5,6 +5,7 @@
 #include "CheckpointPolicy.h"
 #include "NativeCheckpointRequest.h"
 #include "HcsOwnedProcessManager.h"
+#include "RuntimePresence.h"
 #include <optional>
 #include <functional>
 #include <memory>
@@ -58,6 +59,7 @@ namespace NanaBox
         void AttachNetworkAdapter(NetworkAdapterConfiguration& Adapter);
         void ReleaseExitedResources();
 
+        RuntimePresence m_Presence;
         std::wstring m_ConfigurationFilePath;
         NanaBox::VirtualMachineConfiguration m_Configuration;
         winrt::com_ptr<NanaBox::ComputeSystem> m_VirtualMachine;

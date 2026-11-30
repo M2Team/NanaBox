@@ -281,6 +281,7 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     this->m_OwnsVmResources = true;
     this->m_VirtualMachinePaused = false;
     this->m_PowerTransitionPending = false;
+    this->m_Presence.Publish(this->m_ConfigurationFilePath, this->m_Configuration.Name, this->m_VirtualMachineGuid, "Running");
     Report("Ready");
     Initialized = true;
     artifactLeaseTransferred=true;
@@ -319,6 +320,7 @@ void NanaBox::VirtualMachineRuntime::PublishPlan9Inventory()
 
 void NanaBox::VirtualMachineRuntime::ReleaseExitedResources()
 {
+    this->m_Presence.Reset();
     this->m_ProcessManager.reset();
     this->m_Plan9MountManager.reset();
     if (this->m_MirroredNetworking) this->m_MirroredNetworking->VmExited();
@@ -374,6 +376,7 @@ void NanaBox::VirtualMachineRuntime::SetPaused(bool Paused)
         this->m_VirtualMachinePaused = false;
         if (this->m_MirroredNetworking) this->m_MirroredNetworking->ResumeSynchronization();
     }
+    this->m_Presence.Publish(this->m_ConfigurationFilePath, this->m_Configuration.Name, this->m_VirtualMachineGuid, Paused ? "Paused" : "Running");
 }
 
 void NanaBox::VirtualMachineRuntime::SaveAndStop()
@@ -460,6 +463,7 @@ void NanaBox::VirtualMachineRuntime::SaveAndStop()
             Original.Gpu.AssignmentMode != NanaBox::GpuAssignmentMode::Disabled,
             this->m_MirroredNetworking != nullptr, Operations);
         this->m_PowerTransitionPending = true;
+    this->m_Presence.Publish(this->m_ConfigurationFilePath, this->m_Configuration.Name, this->m_VirtualMachineGuid, "Stopping");
     }
     catch (...)
     {
@@ -520,6 +524,7 @@ void NanaBox::VirtualMachineRuntime::RequestShutdown()
             // Lost acknowledgement cannot prove that shutdown did not start.
             GuestShutdownSubmitted = true;
             this->m_PowerTransitionPending = true;
+    this->m_Presence.Publish(this->m_ConfigurationFilePath, this->m_Configuration.Name, this->m_VirtualMachineGuid, "Stopping");
             (void)NanaBox::RequestGuestLinuxShutdown(Runtime, Boot, Nonce);
         };
         auto ExplicitlyAbsent = [&](char const* Key)
@@ -554,6 +559,7 @@ void NanaBox::VirtualMachineRuntime::RequestShutdown()
         throw;
     }
     this->m_PowerTransitionPending = true;
+    this->m_Presence.Publish(this->m_ConfigurationFilePath, this->m_Configuration.Name, this->m_VirtualMachineGuid, "Stopping");
 }
 
 void NanaBox::VirtualMachineRuntime::ForcePowerOff()
@@ -562,6 +568,7 @@ void NanaBox::VirtualMachineRuntime::ForcePowerOff()
         throw winrt::hresult_error(E_FAIL, L"The virtual machine is not running.");
     this->m_VirtualMachine->Terminate();
     this->m_PowerTransitionPending = true;
+    this->m_Presence.Publish(this->m_ConfigurationFilePath, this->m_Configuration.Name, this->m_VirtualMachineGuid, "Stopping");
 }
 
 bool NanaBox::VirtualMachineRuntime::AcceptExit(UINT_PTR Generation)

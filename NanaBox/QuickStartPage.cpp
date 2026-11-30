@@ -1,4 +1,5 @@
 ﻿#include "pch.h"
+#include "RuntimePresence.h"
 #include "QuickStartPage.h"
 #if __has_include("QuickStartPage.g.cpp")
 #include "QuickStartPage.g.cpp"
@@ -402,8 +403,36 @@ namespace winrt::NanaBox::implementation
             {
                 try
                 {
+                auto live = nlohmann::json::array();
+                try { live = ::NanaBox::RuntimePresence::Discover(); } catch (...) { ManagedUnavailable = true; }
+                for (auto const& runtime : live)
+                {
+                    auto path = winrt::to_hstring(runtime.at("ConfigurationPath").get<std::string>());
+                    auto found = std::find_if(Records.begin(), Records.end(), [&](auto const& record)
+                    { return ::NanaBox::WorkspaceHistory::SamePath(record.Path, path.c_str()); });
+                    if (found == Records.end())
+                    {
+                        Workspace entry;
+                        entry.Path = path.c_str();
+                        entry.Name = winrt::to_hstring(runtime.at("Name").get<std::string>()).c_str();
+                        entry.Exists = ::GetFileAttributesW(entry.Path.c_str()) != INVALID_FILE_ATTRIBUTES;
+                        entry.RuntimeState = runtime.at("State").get<std::string>();
+                        try
+                        {
+                            auto configuration = ::NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(entry.Path));
+                            entry.Guest = configuration.GuestType == ::NanaBox::GuestType::Linux ? L"Linux" :
+                                configuration.GuestType == ::NanaBox::GuestType::Windows ? L"Windows" : L"";
+                            entry.Processors = configuration.ProcessorCount;
+                            entry.Memory = configuration.MemorySize;
+                            entry.Valid = true;
+                        }
+                        catch (...) {}
+                        Records.insert(Records.begin(), std::move(entry));
+                    }
+                    else found->RuntimeState = runtime.at("State").get<std::string>();
+                }
                 auto inventory = ::NanaBox::DiscoverRuntimeServiceMachines();
-                ManagedUnavailable = !inventory.at("UnavailableServices").empty();
+                ManagedUnavailable = ManagedUnavailable || !inventory.at("UnavailableServices").empty();
                 for (auto const& machine : inventory.at("Machines"))
                 {
                     Workspace entry;
@@ -418,7 +447,7 @@ namespace winrt::NanaBox::implementation
                     auto source = winrt::to_hstring(machine.at("SourcePath").get<std::string>());
                     entry.SourcePath = source.c_str();
                     std::erase_if(Records, [&](auto const& record)
-                    { return !record.Managed && ::NanaBox::WorkspaceHistory::SamePath(record.Path, source.c_str()); });
+                    { return !record.Managed && (::NanaBox::WorkspaceHistory::SamePath(record.Path, source.c_str()) || ::NanaBox::WorkspaceHistory::SamePath(record.Path, entry.Path)); });
                     try
                     {
                         auto configuration = ::NanaBox::DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(entry.Path));
@@ -605,7 +634,7 @@ namespace winrt::NanaBox::implementation
             Row.ColumnDefinitions().Append(ColumnDefinition());
             FontIcon Icon;
             Icon.FontFamily(winrt::Windows::UI::Xaml::Media::FontFamily(L"Segoe MDL2 Assets"));
-            Icon.Glyph(!Entry.Managed ? L"\uE7F4" : Entry.RuntimeState == "Running" ? L"\uE768" :
+            Icon.Glyph(!Entry.Managed && Entry.RuntimeState.empty() ? L"\uE7F4" : Entry.RuntimeState == "Running" ? L"\uE768" :
                 Entry.RuntimeState == "Paused" ? L"\uE769" : Entry.RuntimeState == "Stopped" ? L"\uE71A" : L"\uE9CE");
             Icon.VerticalAlignment(winrt::Windows::UI::Xaml::VerticalAlignment::Top);
             Icon.Margin(winrt::Windows::UI::Xaml::ThicknessHelper::FromLengths(0, 4, 0, 0));
@@ -628,12 +657,12 @@ namespace winrt::NanaBox::implementation
                 Description += L"  •  " + std::to_wstring(Entry.Memory) + L" " + ::WelcomeText(L"WorkspaceMemory").c_str();
             }
             else Description = ::WelcomeText(Entry.Exists ? L"WorkspaceInvalid" : L"WorkspaceMissing").c_str();
-            if (Entry.Managed)
+            if (Entry.Managed || !Entry.RuntimeState.empty())
             {
                 auto key = Entry.RuntimeState == "Running" ? L"WorkspaceRunning" : Entry.RuntimeState == "Paused" ? L"WorkspacePaused" :
                     Entry.RuntimeState == "Starting" ? L"WorkspaceStarting" : Entry.RuntimeState == "Stopping" ? L"WorkspaceStopping" : Entry.RuntimeState == "Stopped" ? L"WorkspaceStopped" : L"WorkspaceStateUnknown";
                 Description = std::wstring(::WelcomeText(key).c_str()) + L"  ·  " + Description;
-                Description += L"  ·  " + std::wstring(::WelcomeText(Entry.StartPolicy == "Start" ? L"WorkspaceAutoAlways" :
+                if (Entry.Managed) Description += L"  ·  " + std::wstring(::WelcomeText(Entry.StartPolicy == "Start" ? L"WorkspaceAutoAlways" :
                     Entry.StartPolicy == "StartIfRunning" ? L"WorkspaceAutoResume" : L"WorkspaceRegistered").c_str());
             }
             Meta.FontSize(13);
@@ -673,7 +702,7 @@ namespace winrt::NanaBox::implementation
         this->WorkspaceApplyConfigurationMenu().Text(::WelcomeText(L"WorkspaceApplyConfiguration"));
         this->WorkspaceApplyConfigurationMenu().Visibility(Managed ? winrt::Windows::UI::Xaml::Visibility::Visible : winrt::Windows::UI::Xaml::Visibility::Collapsed);
         this->WorkspaceApplyConfigurationMenu().IsEnabled(Stopped && Valid);
-        this->WorkspaceStartButton().IsEnabled(Valid && (Managed ? Stopped : this->m_ConfigurationFilePath != nullptr));
+        this->WorkspaceStartButton().IsEnabled(Valid && (Managed ? Stopped : Found->RuntimeState.empty() && this->m_ConfigurationFilePath != nullptr));
         this->WorkspaceStopButton().Visibility(Managed ? winrt::Windows::UI::Xaml::Visibility::Visible : winrt::Windows::UI::Xaml::Visibility::Collapsed);
         this->WorkspaceStopButton().IsEnabled(Managed && (Found->RuntimeState == "Running" || Found->RuntimeState == "Paused"));
         this->QuickStartCreateVirtualMachineButton().Style(

@@ -43,8 +43,17 @@ the explicit refresh action to replace an existing protected snapshot.
 
 ## Coverage boundary
 
-This inventory discovers NanaBox service registrations. Existing foreground
+The service inventory discovers NanaBox service registrations. Existing foreground
 configuration history remains visible as before. Discovery of arbitrary HCS/VMMS
 machines that have never been registered or opened in NanaBox is a separate flow;
 this implementation does not assert that such machines are service registrations.
 Running-state console attachment is likewise separate from service start/stop.
+
+Foreground and background NanaBox runtimes also publish protected live presence
+metadata. The welcome page discovers these without configuration history, checks
+the owner process creation time and discards dead or unverifiable records.
+Service snapshots are deduplicated against these entries. Presence is display
+metadata only and never grants control authority. Existing runtimes acquire
+this publication support when started with the updated runtime; discovery does
+not restart them. Arbitrary third-party HCS or VMMS machines remain outside this
+NanaBox-owned runtime inventory.

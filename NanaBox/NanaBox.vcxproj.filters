@@ -94,6 +94,7 @@
     <ClInclude Include="GuestFilesystemInventoryRpc.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemInventoryRpcShared.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeStorageTrust.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="RuntimePresence.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemRuntimeBinding.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="AbsolutePath.h" />
     <ClInclude Include="RuntimeService.h" />

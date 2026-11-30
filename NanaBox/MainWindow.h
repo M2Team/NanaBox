@@ -76,7 +76,12 @@ namespace NanaBox
         END_MSG_MAP()
 
         MainWindow(
-            std::wstring const& ConfigurationFilePath);
+            std::wstring const& ConfigurationFilePath, bool ConnectExisting = false);
+
+        bool m_ConnectedRuntime = false;
+        nlohmann::json m_ConnectedInstance;
+        nlohmann::json ConnectedRequest(std::string const& Command, nlohmann::json Extra = nlohmann::json::object());
+        void RefreshConnectedRuntime();
 
         int OnCreate(
             LPCREATESTRUCT lpCreateStruct);

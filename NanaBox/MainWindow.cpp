@@ -24,6 +24,7 @@
 #include "ScsiReconciliation.h"
 #include "NativeCheckpointManagerView.h"
 #include "NativeCheckpointListing.h"
+#include "RuntimeControl.h"
 
 #include <map>
 #include <optional>
@@ -72,8 +73,8 @@ namespace
 }
 
 NanaBox::MainWindow::MainWindow(
-    std::wstring const& ConfigurationFilePath) :
-    VirtualMachineRuntime(ConfigurationFilePath)
+    std::wstring const& ConfigurationFilePath, bool ConnectExisting) :
+    VirtualMachineRuntime(ConfigurationFilePath), m_ConnectedRuntime(ConnectExisting)
 {
 
 }
@@ -765,6 +766,7 @@ void NanaBox::MainWindow::OnActivate(
 
 void NanaBox::MainWindow::OnClose()
 {
+    if (this->m_ConnectedRuntime) { this->DestroyWindow(); return; }
     if (!this->m_VirtualMachineRunning)
     {
         this->DestroyWindow();
@@ -926,7 +928,7 @@ void NanaBox::MainWindow::OnDestroy()
     if(this->m_CheckpointQueue)this->m_CheckpointQueue->Close();
     if (this->m_ClipboardInputStop) this->m_ClipboardInputStop->store(true);
     ++this->m_VirtualMachineGeneration;
-    if (this->m_VirtualMachineRunning && this->m_VirtualMachine)
+    if (!this->m_ConnectedRuntime && this->m_VirtualMachineRunning && this->m_VirtualMachine)
     {
         try { this->m_VirtualMachine->Terminate(); this->m_VirtualMachineRunning = false; }
         catch (...) {}
@@ -971,7 +973,15 @@ BOOL NanaBox::MainWindow::OnQueryEndSession(
 void NanaBox::MainWindow::InitializeVirtualMachine()
 {
     HWND WindowHandle = this->m_hWnd;
-    this->Start([WindowHandle](UINT_PTR Generation)
+    if (this->m_ConnectedRuntime)
+    {
+        this->m_Configuration = DeserializeConfiguration(::ReadAllTextFromUtf8TextFile(this->m_ConfigurationFilePath));
+        auto status = RequestRuntimeControl(this->m_ConfigurationFilePath, {{"Version", 1}, {"Command", "Status"}}, 3000);
+        this->m_ConnectedInstance = RuntimeInstanceFromStatus(status);
+        this->RefreshConnectedRuntime();
+        this->SetTimer(4, 2000);
+    }
+    else this->Start([WindowHandle](UINT_PTR Generation)
     {
         ::PostMessageW(WindowHandle, WM_APP + 0x42, Generation, 0);
     });
@@ -1193,7 +1203,7 @@ void NanaBox::MainWindow::RdpClientOnDisconnected(
                 Mile::WinRT::GetLocalizedString(
                     L"Messages/VirtualMachineConnectionFailedContentText"));
 
-            this->m_VirtualMachine->Terminate();
+            if (!this->m_ConnectedRuntime && this->m_VirtualMachine) this->m_VirtualMachine->Terminate();
         }
         else if (this->m_NeedRdpClientModeChange)
         {
