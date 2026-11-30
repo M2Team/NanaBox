@@ -13,6 +13,7 @@ namespace NanaBox
     std::string QueryGuestTools(winrt::guid const& RuntimeId, std::string const& Resource);
     nlohmann::json QueryGuestLinuxLifecycle(winrt::guid const& RuntimeId);
     nlohmann::json RequestGuestLinuxShutdown(winrt::guid const& RuntimeId,std::string const& BootId,std::string const& OperationNonce);
+    nlohmann::json RequestGuestGpuMaintenance(winrt::guid const& RuntimeId,std::string const& Action,nlohmann::json const& Settings);
     nlohmann::json QueryGuestCheckpointQuiesce(winrt::guid const& RuntimeId);
     nlohmann::json FreezeGuestCheckpoint(winrt::guid const& RuntimeId, std::string const& Epoch, std::string const& Nonce,
         std::string const& Kind = "LinuxFilesystemFreeze");

@@ -64,6 +64,8 @@ nanabox-guest-tool --stage-gpu-package /protected/gpu-package
 nanabox-guest-tool --install-gpu-package /protected/gpu-package
 nanabox-guest-tool --recover-gpu-install
 nanabox-guest-tool --deactivate-gpu-package
+nanabox-guest-tool --gpu-package-status
+nanabox-guest-tool --verify-active-gpu-package
 ```
 
 The path above is a placeholder, not an installation-specific guest path.
@@ -95,6 +97,30 @@ shares clean up before activating an offline package. Inspecting or exporting a
 package does not silently change the VM's GPU policy or host networking.
 
 ## Validation boundary
+
+The guest tools page also provides **Review installed guest GPU packages**.
+It reads eight package generations per page, their metadata revisions, active
+registration and retained transaction status. Explicit file verification uses
+the selected immutable manifest revision and a bounded control-channel budget;
+an interrupted verification never reports complete hashes. Local root can use
+`--verify-active-gpu-package` without entering a package identifier.
+
+Remote recovery and deactivation require `AllowGpuManagement` in the protected
+installation profile (or the explicit guest service `--allow-gpu-management`
+option), disabled by default. They bind to the current guest boot and exact
+registration revision and reject active/unconfirmed checkpoint quiescing. The
+core service accepts these fixed actions; it does not accept a source path,
+executable, arbitrary environment or PID. Registration revisions change on
+publication, so a stale request cannot deactivate a later activation cycle.
+No purge is provided: retained generations and incomplete staging files remain
+available for later explicit maintenance. The current UI never deletes them.
+
+Supervisor observations include recorded process creation ticks. A live service
+probe compares the current root-owned installed executable's device/inode and
+creation ticks before reporting process identity/liveness. An inaccessible,
+reused or changed PID is unverified. A live process is still not proof of protocol
+readiness or a GPU workload, and these observations never authorize signalling
+published PIDs.
 
 Build and read-only schema/CLI checks do not prove a GPU workload or vendor ABI.
 Real activation and GPU exercises belong only in an explicitly isolated guest.

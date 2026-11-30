@@ -302,6 +302,8 @@
     <ClInclude Include="GpuDeploymentManagement.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GpuDriverDeploymentView.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GpuDeploymentMock.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestGpuPackageView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestGpuPackageManagement.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcnGuestNetworkNotifications.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="NativeCheckpointProcessorRequirements.h"><Filter>HostCompute</Filter></ClInclude>

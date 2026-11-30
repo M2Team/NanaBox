@@ -11,5 +11,6 @@
   "ClockSet": false,
   "CheckpointQuiesce": false,
   "AllowShutdown": false,
+  "AllowGpuManagement": false,
   "RequireHyperVTransport": true
 }

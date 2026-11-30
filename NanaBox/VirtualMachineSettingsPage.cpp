@@ -21,6 +21,7 @@
 #include "HcsProcessManagerView.h"
 #include "GuestLinuxLifecycleManagement.h"
 #include "GpuDriverDeploymentView.h"
+#include "GuestGpuPackageManagement.h"
 #include "NativeCheckpointListing.h"
 #include "CheckpointArtifactManagement.h"
 #include "CheckpointArtifactManagerView.h"
@@ -3628,6 +3629,25 @@ namespace winrt::NanaBox::implementation
             if(!message.empty())this->GuestFilesystemHostStatus().Text(message);
         }
         catch(...){/* The settings window or its dispatcher may have closed. */}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::GuestGpuMaintenanceClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->GuestGpuMaintenanceButton();if(!button.IsEnabled())co_return;button.IsEnabled(false);
+        auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            ::NanaBox::GuestGpuPackageOperations actions;auto operations=this->m_HostOperations;
+            if(operations->GuestGpuMaintenance)
+            {auto execute=operations->GuestGpuMaintenance;actions.Execute=[execute](std::string const& action,nlohmann::json const& settings){return nlohmann::json::parse(execute(nlohmann::json{{"Action",action},{"Settings",settings}}.dump()));};}
+            else if(operations->RuntimeServiceAction||operations->GuestAction||this->m_GuestQuery)
+                throw winrt::hresult_illegal_method_call(L"The settings backend requires an explicit GPU package maintenance operation.");
+            else if(this->m_MainWindow)
+            {auto runtime=this->m_MainWindow->GuestRuntimeId();actions.Execute=[runtime](std::string const& action,nlohmann::json const& settings){return ::NanaBox::RequestGuestGpuMaintenance(runtime,action,settings);};}
+            else actions=::NanaBox::CreateGuestGpuPackageOperations(this->m_ConfigurationFilePath);
+            co_await ::NanaBox::ShowGuestGpuPackages(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(actions));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }
 
     winrt::fire_and_forget VirtualMachineSettingsPage::GpuDeploymentClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)

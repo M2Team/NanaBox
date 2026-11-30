@@ -42,6 +42,7 @@ namespace NanaBox
         std::function<std::string(std::string const&)> GuestProcessAction;
         std::function<std::string()> GuestProcessBind;
         std::function<std::string(std::string const&,std::string const&)> GuestLinuxShutdown;
+        std::function<std::string(std::string const&)> GuestGpuMaintenance;
         std::function<std::string(std::string const&)> CheckpointArtifactAction;
         std::function<std::string(std::string const&)> LinuxGuestProfileExport;
     };
@@ -100,6 +101,7 @@ namespace winrt::NanaBox::implementation
         winrt::fire_and_forget GuestProcessesClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget GuestLinuxLifecycleClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget GpuDeploymentClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget GuestGpuMaintenanceClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget CheckpointArtifactsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget LinuxGuestProfileClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget HostCpuGroupsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);

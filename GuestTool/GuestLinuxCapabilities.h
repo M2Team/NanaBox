@@ -3,6 +3,7 @@
 #ifndef _WIN32
 #include "GuestLinuxPlatform.h"
 #include "GuestLinuxGpuLibraries.h"
+#include "GuestLinuxServiceIdentity.h"
 #include <fcntl.h>
 #include <cerrno>
 #include <stdexcept>
@@ -72,7 +73,7 @@ namespace NanaBox::GuestLinux::Capabilities
                 result["ConfiguredComponents"][name]={{"Enabled",enabled},{"ProtocolReady",false}};
             }
             result["ConfiguredCorePolicy"]=Json::object();auto core=configuration.value("Core",Json::object());
-            for(auto name:{"FileExchange","AllowClockSet","CheckpointQuiesce","AllowShutdown"})result["ConfiguredCorePolicy"][name]=core.value(name,false);
+            for(auto name:{"FileExchange","AllowClockSet","CheckpointQuiesce","AllowShutdown","AllowGpuManagement"})result["ConfiguredCorePolicy"][name]=core.value(name,false);
             result["ConfiguredFilesystemWrite"]=configuration.value("Filesystem",Json::object()).value("AllowWrite",false);
             auto install=Json::parse(ReadProtected("/etc/nanabox-guest/install-state.json"));result["InstallationPhase"]=install.value("Phase",std::string("Unknown"));result["MetadataObserved"]=true;
         }
@@ -87,6 +88,10 @@ namespace NanaBox::GuestLinux::Capabilities
                 auto name=component.at("Name").get<std::string>();if(name!="Core"&&name!="Network"&&name!="Filesystem"&&name!="Plan9")throw std::runtime_error("Unknown published component");
                 result["PublishedComponents"].push_back({{"Name",name},{"ProcessAliveAsPublished",component.value("ProcessAlive",false)},
                     {"ExitCode",component.value("ExitCode",-1)},{"RestartFailures",component.value("RestartFailures",0u)},{"ProtocolReady",false}});
+                auto start=component.value("StartTicks",std::uint64_t(0));
+                result["PublishedComponents"].back()["LiveIdentity"]=start?
+                    ServiceIdentity::Observe(component.value("ProcessId",pid_t(0)),name,start):
+                    Json{{"IdentityVerified",false},{"ProcessLivenessVerified",false},{"Reason","No recorded service creation time"}};
             }
         }
         catch(std::exception const& error){result["SupervisorObservationError"]=error.what();}

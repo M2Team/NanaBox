@@ -1,6 +1,7 @@
 ﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #include "GuestLinuxPlatform.h"
 #include "GuestLinuxCapabilities.h"
+#include "GuestLinuxServiceIdentity.h"
 #include "GuestLinuxRandom.h"
 #include <sys/file.h>
 #include <sys/prctl.h>
@@ -112,7 +113,7 @@ namespace
     struct Component
     {
         std::string Name,Path;std::vector<std::string> Arguments;Fd Image;pid_t Pid=0;unsigned Failures=0;
-        Clock::time_point Retry{};int ExitStatus=0;
+        Clock::time_point Retry{};int ExitStatus=0;std::uint64_t StartTicks=0;
     };
     bool Option(Json const& section,char const* key,bool fallback=false)
     {if(!section.contains(key))return fallback;if(!section.at(key).is_boolean())throw std::runtime_error("Service options must be Boolean");return section.at(key).get<bool>();}
@@ -154,12 +155,13 @@ namespace
         std::vector<Component> result;
         auto add=[&](char const* name,char const* path,std::vector<std::string> args)
         {Component item;item.Name=name;item.Path=path;item.Arguments=std::move(args);item.Image=OpenFile(path,O_RDONLY);result.emplace_back(std::move(item));};
-        auto core=configuration.value("Core",Json::object());Fields(core,{"Enabled","FileExchange","AllowClockSet","CheckpointQuiesce","AllowShutdown"});
+        auto core=configuration.value("Core",Json::object());Fields(core,{"Enabled","FileExchange","AllowClockSet","CheckpointQuiesce","AllowShutdown","AllowGpuManagement"});
         if(Option(core,"Enabled",true))
         {
             std::vector<std::string> args{"--serve"};if(Option(core,"FileExchange")){auto exchange=OpenDirectory("/var/lib/nanabox-gns/exchange",true);args.insert(args.end(),{"--exchange-root","/var/lib/nanabox-gns/exchange"});}
             if(Option(core,"AllowClockSet"))args.emplace_back("--allow-clock-set");if(Option(core,"CheckpointQuiesce"))args.emplace_back("--allow-checkpoint-quiesce");
             if(Option(core,"AllowShutdown"))args.emplace_back("--allow-shutdown");
+            if(Option(core,"AllowGpuManagement"))args.emplace_back("--allow-gpu-management");
             add("Core","/opt/nanabox-gns/nanabox-guest-tool",std::move(args));
         }
         auto network=configuration.value("Network",Json::object());Fields(network,{"Enabled"});
@@ -185,6 +187,14 @@ namespace
             ::fexecve(item.Image.Value,args.data(),environment);_exit(126);
         }
         item.Pid=pid;
+        item.StartTicks=0;
+        try
+        {
+            NanaBox::GuestLinux::ServiceIdentity::Descriptor process(::open(("/proc/"+std::to_string(pid)).c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW));
+            if(process.Value>=0)
+                item.StartTicks=NanaBox::GuestLinux::ServiceIdentity::ParseStat(NanaBox::GuestLinux::ServiceIdentity::ReadAt(process.Value,"stat",65536),pid).StartTicks;
+        }
+        catch(...){/* A child that exits before publication remains unverified. */}
     }
     int Serve(int ready=-1)
     {
@@ -194,6 +204,7 @@ namespace
         if(::flock(lock.Value,LOCK_EX|LOCK_NB))throw std::runtime_error("The owned guest supervisor is already running");
         auto epoch=Epoch(),stop="stop-"+epoch;::signal(SIGTERM,Signal);::signal(SIGINT,Signal);::signal(SIGPIPE,SIG_IGN);
         Json state={{"Version",1},{"Epoch",epoch},{"SupervisorPid",::getpid()},{"Phase","Starting"},{"TransportReady",false},{"Components",Json::array()}};
+        state["SupervisorIdentity"]=NanaBox::GuestLinux::ServiceIdentity::Observe(::getpid(),"Supervisor");
         Publish(directory.Value,state,epoch);for(auto& item:components)Spawn(item);
         if(ready>=0){char value='1';if(::write(ready,&value,1)!=1)Stopping=1;::close(ready);}
         bool signalled=false;auto published=Clock::time_point{};
@@ -207,12 +218,13 @@ namespace
                 if(item.Pid)
                 {
                     int status=0;auto exited=::waitpid(item.Pid,&status,WNOHANG);
-                    if(exited==item.Pid){item.ExitStatus=status;item.Pid=0;item.Failures=std::min(6u,item.Failures+1);item.Retry=now+std::chrono::seconds(1u<<item.Failures);}
+                    if(exited==item.Pid){item.ExitStatus=status;item.Pid=0;item.StartTicks=0;item.Failures=std::min(6u,item.Failures+1);item.Retry=now+std::chrono::seconds(1u<<item.Failures);}
                     else if(exited<0&&errno!=EINTR)Fail("Cannot retain guest child ownership");
                 }
                 if(!Stopping&&!item.Pid&&now>=item.Retry)Spawn(item);
                 alive=alive||item.Pid!=0;
                 state["Components"].push_back({{"Name",item.Name},{"ProcessId",item.Pid},{"ProcessAlive",item.Pid!=0},
+                    {"StartTicks",item.StartTicks},
                     {"ExitStatus",item.ExitStatus},{"ExitCode",WIFEXITED(item.ExitStatus)?WEXITSTATUS(item.ExitStatus):-1},
                     {"TerminationSignal",WIFSIGNALED(item.ExitStatus)?WTERMSIG(item.ExitStatus):0},
                     {"RestartFailures",item.Failures},{"ProtocolReady",false}});

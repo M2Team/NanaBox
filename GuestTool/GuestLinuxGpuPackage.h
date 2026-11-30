@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <filesystem>
+#include <functional>
 #include <openssl/evp.h>
 #include <sys/file.h>
 #include <sys/statvfs.h>
@@ -21,6 +22,7 @@ namespace NanaBox::GpuDeployment
 {
 class LinuxPackageStore
 {
+    friend class LinuxPackageMaintenance;
     using Json = nlohmann::json;
     struct Fd
     {
@@ -222,7 +224,8 @@ class LinuxPackageStore
             start = separator + 1;
         }
     }
-    static void Transfer(int sourceRoot, int destinationRoot, File const &expected, bool write)
+    static void Transfer(int sourceRoot, int destinationRoot, File const &expected, bool write,
+                         std::function<void()> checkBudget = {})
     {
         auto sourceParent = RelativeParent(sourceRoot, expected.Name, false);
         auto name = expected.Name.substr(expected.Name.find_last_of('/') + 1);
@@ -270,6 +273,8 @@ class LinuxPackageStore
         std::uint64_t total = 0;
         for (;;)
         {
+            if (checkBudget)
+                checkBudget();
             auto count = ::read(source.Value, buffer.data(), buffer.size());
             if (count < 0 && errno == EINTR)
                 continue;
@@ -422,6 +427,7 @@ class LinuxPackageStore
         write(profile.Value, Profile, old.ShellProfile, next.ShellProfile);
         Atomic(Directory.Value, "environment", next.LaunchEnvironment);
         Atomic(Directory.Value, "active.json", Json{{"Version", 1}, {"PackageId", newId}}.dump() + "\n");
+        Atomic(Directory.Value, "control-revision", Nonce() + "\n", 0600);
     }
 
   public:

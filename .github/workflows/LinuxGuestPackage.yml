@@ -13,6 +13,8 @@ on:
       - 'GuestTool/GpuGuestEnvironment.h'
       - 'GuestTool/GpuEnvironmentLock.h'
       - 'GuestTool/GuestLinuxGpuPackage.h'
+      - 'GuestTool/GuestLinuxGpuMaintenance.h'
+      - 'GuestTool/GuestLinuxServiceIdentity.h'
       - 'GuestTool/GuestLinuxInstallationOptions.h'
       - 'GuestTool/GuestLinuxInstallationProfile.h'
       - 'GuestTool/GuestServiceSupervisor.cpp'

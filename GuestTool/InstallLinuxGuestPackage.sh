@@ -16,6 +16,7 @@ exchange=false
 clock=false
 checkpoint=false
 shutdown=false
+Gpumanagement=false
 profile=
 explicit_settings=false
 while [ "$#" -gt 0 ]; do
@@ -33,6 +34,7 @@ while [ "$#" -gt 0 ]; do
         --allow-clock-set) clock=true; explicit_settings=true ;;
         --allow-checkpoint-quiesce) checkpoint=true; explicit_settings=true ;;
         --allow-shutdown) shutdown=true; explicit_settings=true ;;
+        --allow-gpu-management) Gpumanagement=true; explicit_settings=true ;;
         --enable-dns-tunnel|--enable-loopback-routing|--enable-bind-coordination)
             echo 'This portable service backend does not yet configure resolver, loopback or bind interception; use the dedicated supported backend.' >&2; exit 2 ;;
         *) echo "Unknown guest package option: $1" >&2; exit 2 ;;
@@ -101,6 +103,7 @@ if [ -n "$profile" ]; then
             clock:true|clock:false) clock=$value ;;
             checkpoint:true|checkpoint:false) checkpoint=$value ;;
             shutdown:true|shutdown:false) shutdown=$value ;;
+            gpumanagement:true|gpumanagement:false) Gpumanagement=$value ;;
             *) echo 'The verified profile result has an unexpected field.' >&2; exit 1 ;;
         esac
     done <<EOF
@@ -120,7 +123,21 @@ case "$backend" in systemd|openrc|sysv|manual) ;; *) echo 'Choose systemd, openr
 if [ "$backend" = systemd ]; then command -v systemctl >/dev/null && [ -d /run/systemd/system ] || { echo 'A running systemd manager is required.' >&2; exit 1; }; fi
 if [ "$backend" = openrc ]; then command -v rc-update >/dev/null && [ -x /sbin/openrc-run ] || { echo 'OpenRC is unavailable.' >&2; exit 1; }; fi
 if [ "$backend" = sysv ]; then command -v update-rc.d >/dev/null || command -v chkconfig >/dev/null || { echo 'No supported SysV startup registrar is available; choose manual explicitly.' >&2; exit 1; }; fi
-for directory in /opt /etc /var /var/lib; do protected "$directory"; done
+for directory in /etc /var; do
+    protected "$directory"
+    [ -d "$directory" ] || { echo 'A standard configuration/state parent is not a directory.' >&2; exit 1; }
+done
+# Minimal appliances may not ship /opt or /var/lib. Create only these fixed
+# standard directories below already trusted parents; existing links, foreign
+# owners and writable ancestors still fail the same protection checks.
+for directory in /opt /var/lib; do
+    if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
+        protected "$(dirname -- "$directory")"
+        mkdir -m 0755 "$directory"
+    fi
+    protected "$directory"
+    [ -d "$directory" ] || { echo 'A standard installation directory is not a directory.' >&2; exit 1; }
+done
 for directory in /opt/nanabox-gns /etc/nanabox-guest /var/lib/nanabox-gns; do
     if [ ! -e "$directory" ]; then mkdir "$directory"; chmod 0700 "$directory"; fi
     protected "$directory"
@@ -188,7 +205,7 @@ for binary in nanabox-guest-tool nanabox-guest-supervisor nanabox-guest-files na
 stage_file "$package/nanabox-guest-service.sh" /opt/nanabox-gns/nanabox-guest-service 0755
 stage_file "$package/UninstallLinuxGuestPackage.sh" /opt/nanabox-gns/uninstall-guest-package 0755
 temporary=$(mktemp /etc/nanabox-guest/.services.XXXXXXXX)
-printf '{"Version":1,"Core":{"Enabled":true,"FileExchange":%s,"AllowClockSet":%s,"CheckpointQuiesce":%s,"AllowShutdown":%s},"Network":{"Enabled":%s},"Filesystem":{"Enabled":%s,"AllowWrite":%s},"Plan9":{"Enabled":%s}}\n' "$exchange" "$clock" "$checkpoint" "$shutdown" "$network" "$files" "$write" "$plan9" > "$temporary"
+printf '{"Version":1,"Core":{"Enabled":true,"FileExchange":%s,"AllowClockSet":%s,"CheckpointQuiesce":%s,"AllowShutdown":%s,"AllowGpuManagement":%s},"Network":{"Enabled":%s},"Filesystem":{"Enabled":%s,"AllowWrite":%s},"Plan9":{"Enabled":%s}}\n' "$exchange" "$clock" "$checkpoint" "$shutdown" "$Gpumanagement" "$network" "$files" "$write" "$plan9" > "$temporary"
 chmod 0600 "$temporary"; mv -f "$temporary" /etc/nanabox-guest/services.json
 metadata_file /etc/nanabox-guest/backend "$backend"
 if [ "$backend" = systemd ]; then

@@ -1204,4 +1204,5 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="VmmsNumaMemory.Header" xml:space="preserve"><value>Maximum memory per NUMA node (MiB)</value></data>
   <data name="VmmsNumaNote.Text" xml:space="preserve"><value>Shut down the VM before changing virtual NUMA topology. Static memory is required. Hyper-V validates the requested limits against host capabilities; these operations do not change host NUMA policy.</value></data>
   <data name="GpuDeploymentButton.Content" xml:space="preserve"><value>Inspect and export GPU driver packages</value></data>
+  <data name="GuestGpuMaintenanceButton.Content" xml:space="preserve"><value>Review installed guest GPU packages</value></data>
 </root>

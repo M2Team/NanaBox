@@ -1973,6 +1973,39 @@ nlohmann::json NanaBox::RequestGuestLinuxShutdown(winrt::guid const& runtime,std
     return result;
 }
 
+nlohmann::json NanaBox::RequestGuestGpuMaintenance(winrt::guid const& runtime,std::string const& action,Json const& settings)
+{
+    if(runtime==winrt::guid{}||!settings.is_object()||settings.dump().size()>4096)throw winrt::hresult_invalid_argument();
+    std::set<std::string> allowed;
+    if(action=="Query")
+    {
+        allowed={"Offset"};if(settings.contains("Offset"))
+        {auto const& offset=settings.at("Offset");if(!offset.is_number_integer()||(!offset.is_number_unsigned()&&offset.get<std::int64_t>()<0)||offset.get<std::uint64_t>()>4096)throw winrt::hresult_invalid_argument();}
+    }
+    else if(action=="Verify"||action=="Recover"||action=="Deactivate")
+    {
+        auto boot=settings.at("ExpectedBootId").get<std::string>();if(CanonicalNativeCheckpointId(boot)!=boot)throw winrt::hresult_invalid_argument();
+        if(action=="Verify")
+        {
+            allowed={"ExpectedBootId","PackageId","ManifestRevision"};auto id=settings.at("PackageId").get<std::string>(),revision=settings.at("ManifestRevision").get<std::string>();
+            if(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=id.npos||revision.size()!=64||revision.find_first_not_of("0123456789abcdef")!=revision.npos)throw winrt::hresult_invalid_argument();
+        }
+        else
+        {
+            allowed={"ExpectedBootId","ExpectedControlRevision","OperationNonce"};auto revision=settings.at("ExpectedControlRevision").get<std::string>(),nonce=settings.at("OperationNonce").get<std::string>();
+            if(revision.size()!=64||revision.find_first_not_of("0123456789abcdef")!=revision.npos||CanonicalNativeCheckpointId(nonce)!=nonce)throw winrt::hresult_invalid_argument();
+        }
+    }
+    else throw winrt::hresult_invalid_argument();
+    for(auto const& [key,value]:settings.items())if(!allowed.count(key))throw winrt::hresult_invalid_argument();
+    RegisterGuestSocket(false,false,false,true);WSADATA data{};auto error=::WSAStartup(MAKEWORD(2,2),&data);if(error)winrt::throw_hresult(HRESULT_FROM_WIN32(error));
+    auto cleanup=Mile::ScopeExitTaskHandler([](){::WSACleanup();});std::atomic<bool> stop{false};
+    auto result=GuestRequest(runtime,{{"Version",1},{"ResourceType","GuestGpuDeployment"},{"RequestType",action},{"Settings",settings}},stop,action=="Query"?8:30,GuestToolServiceId);
+    if(action!="Query"&&result.at("BootId")!=settings.at("ExpectedBootId"))throw winrt::hresult_access_denied(L"The guest boot changed during GPU package maintenance.");
+    if((action=="Recover"||action=="Deactivate")&&result.at("OperationNonce")!=settings.at("OperationNonce"))throw winrt::hresult_access_denied();
+    return result;
+}
+
 nlohmann::json NanaBox::QueryGuestCheckpointQuiesce(winrt::guid const& runtime)
 {
     std::atomic<bool> stop{false};RegisterGuestSocket(false,false,false,true);

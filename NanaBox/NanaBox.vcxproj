@@ -467,6 +467,8 @@
     <ClInclude Include="GpuDeploymentManagement.h" />
     <ClInclude Include="GpuDriverDeploymentView.h" />
     <ClInclude Include="GpuDeploymentMock.h" />
+    <ClInclude Include="GuestGpuPackageView.h" />
+    <ClInclude Include="GuestGpuPackageManagement.h" />
     <ClInclude Include="HcnGuestNetworkNotifications.h" />
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h" />
     <ClInclude Include="NativeCheckpointProcessorRequirements.h" />

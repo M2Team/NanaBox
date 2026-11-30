@@ -73,6 +73,7 @@
 #include "GuestLinuxCapabilities.h"
 #include "GuestLinuxShutdown.h"
 #include "GuestLinuxGpuPackage.h"
+#include "GuestLinuxGpuMaintenance.h"
 
 namespace
 {
@@ -690,6 +691,7 @@ namespace
         std::unique_ptr<Exchange> Files;
         bool Clock;
         bool UnicodeInput;
+        bool GpuManagement;
         NanaBox::GuestCheckpoint::Quiescer Checkpoint;
 #ifndef _WIN32
         NanaBox::GuestLinux::ShutdownController Shutdown;
@@ -698,7 +700,7 @@ namespace
         std::unique_ptr<Network> Net;
     public:
         Agent(fs::path const& root, bool clock, bool network = false, fs::path const& loopback = {},
-            bool unicodeInput = false, bool checkpointQuiesce = false, bool allowShutdown = false) : Clock(clock), UnicodeInput(unicodeInput && !network),
+            bool unicodeInput = false, bool checkpointQuiesce = false, bool allowShutdown = false,bool gpuManagement=false) : Clock(clock), UnicodeInput(unicodeInput && !network),GpuManagement(gpuManagement&&!network),
             Checkpoint(checkpointQuiesce && !network)
 #ifndef _WIN32
             ,Shutdown(allowShutdown && !network)
@@ -738,7 +740,7 @@ namespace
                 auto const& settings = request.at("Settings");
                 Json result;
                 if (resource == "Heartbeat" || resource == "GuestInformation" ||
-                    resource == "TimeSync" || resource == "FileExchange" || resource == "KeyboardInput" || resource == "Checkpoint" || resource == "GuestLifecycle")
+                    resource == "TimeSync" || resource == "FileExchange" || resource == "KeyboardInput" || resource == "Checkpoint" || resource == "GuestLifecycle"||resource=="GuestGpuDeployment")
                     Fields(request, {"Version","ResourceType","RequestType","Settings"});
                 if (resource == "Heartbeat" && action == "Query")
                 {
@@ -752,9 +754,46 @@ namespace
                     result = Information(static_cast<bool>(Files), Clock);
                     result["Capabilities"]["UnicodeInput"] = UnicodeInput;
                     result["Capabilities"]["HcsGuestComputeProtocolProvided"]=false;
+                    result["Capabilities"]["GpuPackageManagement"]=GpuManagement;
                     result["QueryCapabilities"].push_back("GuestLifecycle");
 #ifndef _WIN32
                     result["Capabilities"]["GuestToolShutdown"]=Shutdown.Query();
+#endif
+                }
+                else if(resource=="GuestGpuDeployment")
+                {
+                    if(Net)GuestFail("GPU package maintenance is available only on the core guest service");
+#ifdef _WIN32
+                    GuestFail("Offline GPU package maintenance is supported by the Linux guest service");
+#else
+                    auto boot=Shutdown.Query().value("BootId",std::string());
+                    if(action=="Query")
+                    {
+                        Fields(settings,{"Offset"});auto offset=settings.contains("Offset")?Integer(settings.at("Offset"),0,4096):0;
+                        result=NanaBox::GpuDeployment::LinuxPackageMaintenance::Query(static_cast<std::uint32_t>(offset));
+                    }
+                    else
+                    {
+                        if(boot.empty()||settings.at("ExpectedBootId")!=boot)GuestFail("The guest boot changed; refresh GPU package status");
+                        if(action=="Verify")
+                        {
+                            Fields(settings,{"ExpectedBootId","PackageId","ManifestRevision"});
+                            result=NanaBox::GpuDeployment::LinuxPackageMaintenance::Verify(settings.at("PackageId").get<std::string>(),settings.at("ManifestRevision").get<std::string>());
+                        }
+                        else if(action=="Recover"||action=="Deactivate")
+                        {
+                            Fields(settings,{"ExpectedBootId","ExpectedControlRevision","OperationNonce"});
+                            if(!GpuManagement)GuestFail("Guest GPU package maintenance is disabled");
+                            auto nonce=settings.at("OperationNonce").get<std::string>();
+                            if(!NanaBox::GpuDeployment::LinuxPackageMaintenance::OperationNonce(nonce))GuestFail("A nonzero GPU maintenance operation nonce is required");
+                            auto quiesce=Checkpoint.Query();
+                            if(quiesce.value("Active",false)||quiesce.value("RecoveryPending",false)||!quiesce.value("RecoveryConfirmed",false))GuestFail("Confirm checkpoint thaw before GPU registration maintenance");
+                            result=NanaBox::GpuDeployment::LinuxPackageMaintenance::Change(action,settings.at("ExpectedControlRevision").get<std::string>());
+                            result["OperationNonce"]=nonce;
+                        }
+                        else GuestFail("Unsupported GPU package maintenance action");
+                    }
+                    result["BootId"]=boot;result["MutationEnabled"]=GpuManagement;
 #endif
                 }
                 else if(resource=="GuestLifecycle")
@@ -1050,7 +1089,7 @@ namespace
         auto resource=request.at("ResourceType").get<std::string>();
         unsigned port=resource=="Plan9Shares"?27456u:
             (resource=="Heartbeat"||resource=="GuestInformation"||resource=="TimeSync"||
-                resource=="FileExchange"||resource=="KeyboardInput"||resource=="Checkpoint"||resource=="GuestLifecycle"?27457u:27453u);
+                resource=="FileExchange"||resource=="KeyboardInput"||resource=="Checkpoint"||resource=="GuestLifecycle"||resource=="GuestGpuDeployment"?27457u:27453u);
         WSADATA data{};
         if(WSAStartup(MAKEWORD(2,2),&data))GuestFail("WSAStartup failed");
         struct Wsa{~Wsa(){WSACleanup();}} cleanup;
@@ -1195,6 +1234,7 @@ namespace
     bool AllowUnicodeInput = false;
     bool AllowCheckpointQuiesce = false;
     bool AllowShutdown = false;
+    bool AllowGpuManagement = false;
     bool NetworkMode = false;
     bool DnsMode = false;
     bool BindMode = false;
@@ -1289,6 +1329,16 @@ int main(int argc, char** argv)
                     NanaBox::GpuDeployment::LinuxPackageStore().Stage(source,arg=="--install-gpu-package");
                 std::cout<<result.dump(2)<<'\n';return 0;
             }
+            if(arg=="--gpu-package-status")
+            {
+                if(argc!=2||i!=1)GuestFail("GPU package status takes no additional arguments");
+                std::cout<<NanaBox::GpuDeployment::LinuxPackageMaintenance::Query().dump(2)<<'\n';return 0;
+            }
+            if(arg=="--verify-active-gpu-package")
+            {
+                if(argc!=2||i!=1)GuestFail("Active GPU package verification takes no additional arguments");
+                std::cout<<NanaBox::GpuDeployment::LinuxPackageMaintenance::VerifyActive().dump(2)<<'\n';return 0;
+            }
             if(arg=="--recover-gpu-install"||arg=="--deactivate-gpu-package")
             {
                 if(argc!=2||i!=1)GuestFail("The GPU recovery/deactivation action takes no additional arguments");
@@ -1310,6 +1360,14 @@ int main(int argc, char** argv)
                 AllowShutdown=true;
 #endif
             }
+            else if(arg=="--allow-gpu-management")
+            {
+#ifdef _WIN32
+                GuestFail("GPU package management opt-in is Linux-only");
+#else
+                AllowGpuManagement=true;
+#endif
+            }
             else if (arg == "--service") service = true;
             else if (arg == "--network") NetworkMode = true;
             else if (arg == "--dns-tunnel") DnsMode = true;
@@ -1320,6 +1378,7 @@ int main(int argc, char** argv)
         if ((DnsMode || BindMode || !LoopbackState.empty()) && !NetworkMode) GuestFail("Network integration options require network mode");
         if (AllowCheckpointQuiesce && NetworkMode) GuestFail("Checkpoint quiescing requires the guest integration service");
         if(AllowShutdown&&NetworkMode)GuestFail("Guest-tool shutdown requires the core integration service");
+        if(AllowGpuManagement&&NetworkMode)GuestFail("GPU package maintenance requires the core integration service");
         if (AllowUnicodeInput && (!service || NetworkMode))
             GuestFail("Unicode input requires the Windows interactive integration service");
 #ifdef _WIN32
@@ -1333,7 +1392,7 @@ int main(int argc, char** argv)
         if (service) GuestFail("Use --serve with systemd");
         signal(SIGTERM, OnSignal); signal(SIGINT, OnSignal);
 #endif
-        Agent agent(ExchangeRoot, AllowClock, NetworkMode, LoopbackState, false, AllowCheckpointQuiesce,AllowShutdown);
+        Agent agent(ExchangeRoot, AllowClock, NetworkMode, LoopbackState, false, AllowCheckpointQuiesce,AllowShutdown,AllowGpuManagement);
         Serve(agent, NetworkMode, DnsMode, BindMode);
         return 0;
     }

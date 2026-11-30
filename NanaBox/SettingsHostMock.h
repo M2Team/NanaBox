@@ -47,6 +47,22 @@ namespace NanaBox
         if (!RuntimeConfigurationPath.empty())
             Data->RuntimeConfigurationPath = winrt::to_string(winrt::hstring(RuntimeConfigurationPath));
         auto Operations = std::make_shared<SettingsHostOperations>();
+        auto GpuInstalled=std::make_shared<bool>(true);
+        Operations->GuestGpuMaintenance=[Data,GpuInstalled](std::string const& input)
+        {
+            std::lock_guard lock(Data->Mutex);auto request=Json::parse(input);auto action=request.at("Action").get<std::string>();
+            auto settings=request.at("Settings");std::string id="00000000000000000000000000000033",boot="00000000-0000-4000-8000-000000000033";
+            std::string revision(64,*GpuInstalled?'4':'5'),manifest(64,'3');
+            if(action=="Query")return Json{{"Version",1},{"Success",true},{"Synthetic",true},{"ReadOnly",true},{"Installed",true},{"BootId",boot},
+                {"MutationEnabled",true},{"ActivePackageId",*GpuInstalled?id:""},{"ControlRevision",revision},{"TransactionPending",false},{"Offset",0},{"NextOffset",1},{"Complete",true},
+                {"Packages",Json::array({Json{{"PackageId",id},{"ManifestRevision",manifest},{"Active",*GpuInstalled},{"Files",2},{"Bytes",4096},{"TargetOs","Linux"},{"Architecture","amd64"},{"FileHashesVerified",false}}})}}.dump();
+            if(settings.at("ExpectedBootId")!=boot)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+            if(action=="Verify")return Json{{"Success",true},{"Synthetic",true},{"ReadOnly",true},{"BootId",boot},{"PackageId",id},{"FileHashesVerified",true},{"FilesVerified",2},{"GpuWorkloadTested",false}}.dump();
+            if(action!="Deactivate"&&action!="Recover")throw winrt::hresult_invalid_argument();
+            if(settings.at("ExpectedControlRevision")!=revision)throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+            if(action=="Deactivate")*GpuInstalled=false;
+            return Json{{"Success",true},{"Synthetic",true},{"BootId",boot},{"OperationNonce",settings.at("OperationNonce")},{"PackageFilesDeleted",false},{"FilesystemWritten",false}}.dump();
+        };
         Operations->LinuxGuestProfileExport=[](std::string const& profile)
         {auto options=GuestLinux::InstallationOptions::Parse(Json::parse(profile));return Json{{"Success",true},{"Synthetic",true},{"Profile",options.Describe()}}.dump();};
         Operations->CheckpointArtifactAction=[Data](std::string const& input)
