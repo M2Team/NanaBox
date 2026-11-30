@@ -389,6 +389,51 @@ def run_cli_rejections(exe):
                 raise AssertionError(f"Invalid CLI case was accepted: {label}")
             print("Rejected invalid CLI case:",label)
 
+        # Broker-backed guest mounts must only run under the confined decoder
+        # token. Use a normal, unelevated process token and a valid endpoint
+        # name; the client must reject before loading WinFsp, contacting RPC,
+        # or creating the mount point.
+        import ctypes
+        advapi=ctypes.WinDLL("advapi32",use_last_error=True)
+        kernel32=ctypes.WinDLL("kernel32",use_last_error=True)
+        kernel32.GetCurrentProcess.restype=ctypes.c_void_p
+        kernel32.CloseHandle.argtypes=[ctypes.c_void_p]
+        advapi.OpenProcessToken.argtypes=[ctypes.c_void_p,ctypes.c_uint32,ctypes.POINTER(ctypes.c_void_p)]
+        advapi.GetTokenInformation.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_void_p,
+                                             ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint32)]
+        token=ctypes.c_void_p()
+        if not advapi.OpenProcessToken(kernel32.GetCurrentProcess(),0x0008,ctypes.byref(token)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            elevation=ctypes.c_uint32()
+            returned=ctypes.c_uint32()
+            if not advapi.GetTokenInformation(token,20,ctypes.byref(elevation),ctypes.sizeof(elevation),ctypes.byref(returned)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if elevation.value:
+                raise RuntimeError("Broker ordinary-token rejection test requires a non-elevated caller")
+            needed=ctypes.c_uint32()
+            advapi.GetTokenInformation(token,11,None,0,ctypes.byref(needed))
+            if not needed.value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            restricted=ctypes.create_string_buffer(needed.value)
+            if not advapi.GetTokenInformation(token,11,restricted,needed.value,ctypes.byref(needed)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if ctypes.c_uint32.from_buffer(restricted).value:
+                raise RuntimeError("Broker ordinary-token rejection test requires an unrestricted caller token")
+        finally:
+            kernel32.CloseHandle(token)
+
+        broker_mount=pathlib.Path(temp)/"broker-must-not-mount"
+        broker_args=["--guest","f731ac48-403a-4c16-9c20-85cb29dbd3a7","27458","root",str(broker_mount),
+                     "--volume-prefix","BrokerDenied","--broker-endpoint","NanaBox.GuestFilesystem.DeniedProbe"]
+        result=subprocess.run([exe,*broker_args],capture_output=True,text=True,timeout=15)
+        output_text=(result.stdout or "")+(result.stderr or "")
+        if result.returncode==0 or "wrong restriction set" not in output_text:
+            raise AssertionError(f"Ordinary token was not rejected by the confined decoder gate: exit={result.returncode}; output={output_text!r}")
+        if broker_mount.exists():
+            raise AssertionError("Rejected broker request created a mount point")
+        print("Rejected broker mount under ordinary unrestricted token before RPC or mount")
+
 if __name__=="__main__":
     if len(sys.argv)==3 and sys.argv[1]=="--check-read-maps":
         mount=pathlib.Path(sys.argv[2])

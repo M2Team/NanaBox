@@ -27,6 +27,8 @@ typedef NTSTATUS* PNTSTATUS;
 #include "WddmMapping.h"
 #include "WinFspLauncher.h"
 #include "WinFspGuestProfile.h"
+#include "GuestFilesystemRpcConnection.h"
+#include "GuestFilesystemRpcPeer.h"
 
 #pragma comment(lib,"ws2_32.lib")
 #pragma comment(lib,"advapi32.lib")
@@ -120,6 +122,7 @@ namespace
     class Connection
     {
         SOCKET Socket=INVALID_SOCKET;
+        std::unique_ptr<NanaBox::GuestFilesystemRpc::Connection> BrokerConnection;
         bool Trace=false;
         unsigned TraceRecords=0;
         void TraceFrame(char const* direction,Bytes const& frame)
@@ -144,12 +147,26 @@ namespace
             }
         }
     public:
-        Connection(unsigned port,bool loopback,GUID const* runtime=nullptr,bool trace=false):Trace(trace)
+        Connection(unsigned port,bool loopback,GUID const* runtime=nullptr,bool trace=false,
+            std::wstring const& brokerEndpoint={},bool readOnly=true,std::wstring const& alias={}):Trace(trace)
         {
             WSADATA data{};
             if(WSAStartup(MAKEWORD(2,2),&data))throw ProtocolError("Winsock initialization failed");
             try
             {
+                if(!brokerEndpoint.empty())
+                {
+                    if(loopback||!runtime)throw ProtocolError("A broker requires guest transport");
+                    BrokerConnection=std::make_unique<NanaBox::GuestFilesystemRpc::Connection>(brokerEndpoint,*runtime,readOnly,alias);
+                    Socket=BrokerConnection->Get();
+                    u_long nonblocking=0;
+                    DWORD timeout=5000;
+                    if(ioctlsocket(Socket,FIONBIO,&nonblocking)||
+                        setsockopt(Socket,SOL_SOCKET,SO_RCVTIMEO,reinterpret_cast<char*>(&timeout),sizeof(timeout))||
+                        setsockopt(Socket,SOL_SOCKET,SO_SNDTIMEO,reinterpret_cast<char*>(&timeout),sizeof(timeout)))
+                        throw ProtocolError("Cannot configure broker socket deadlines");
+                    return;
+                }
                 Socket=socket(loopback?AF_INET:AF_HYPERV,SOCK_STREAM,loopback?IPPROTO_TCP:HV_PROTOCOL_RAW);
                 if(Socket==INVALID_SOCKET)throw ProtocolError("Cannot open 9P socket");
                 u_long nonblocking=1;
@@ -190,9 +207,9 @@ namespace
                     setsockopt(Socket,SOL_SOCKET,SO_SNDTIMEO,reinterpret_cast<char*>(&timeout),sizeof(timeout)))
                     throw ProtocolError("Cannot configure 9P socket deadlines");
             }
-            catch(...){if(Socket!=INVALID_SOCKET)closesocket(Socket);WSACleanup();throw;}
+            catch(...){if(BrokerConnection)BrokerConnection.reset();else if(Socket!=INVALID_SOCKET)closesocket(Socket);WSACleanup();throw;}
         }
-        ~Connection(){if(Socket!=INVALID_SOCKET)closesocket(Socket);WSACleanup();}
+        ~Connection(){if(BrokerConnection)BrokerConnection.reset();else if(Socket!=INVALID_SOCKET)closesocket(Socket);WSACleanup();}
         Connection(Connection const&)=delete;
         void Stage(char const* stage)
         {if(Trace)std::cerr<<"9P stage "<<stage<<'\n';}
@@ -222,8 +239,8 @@ namespace
         bool Closing=false;
         std::thread Watch,KeepAlive;
         std::atomic<bool> StartFailed{false};
-        Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr,bool trace=false):
-            Wire(port,loopback,runtime,trace),
+        Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr,bool trace=false,std::wstring const& brokerEndpoint={},std::wstring const& alias={}):
+            Wire(port,loopback,runtime,trace,brokerEndpoint,readOnly,alias),
             P9([this](Bytes const& bytes,std::uint32_t max){return Wire.Exchange(bytes,max);},!loopback&&!runtime),
             ReadOnly(readOnly),HcsServer(!loopback&&!runtime),Stop(event.empty()?nullptr:OpenEventW(SYNCHRONIZE,FALSE,event.c_str())),
             Busy(busy.empty()?nullptr:OpenEventW(EVENT_MODIFY_STATE,FALSE,busy.c_str())),
@@ -583,7 +600,7 @@ int wmain(int argc,wchar_t** argv)
         if(argc==2&&std::wstring_view(argv[1])==L"--help")
         {
             std::cout<<"Usage: nanabox-plan9-winfsp --hvsocket PORT SHARE MOUNTPOINT [--read-only] [--all-users] [--stop-event NAME --busy-event NAME]\n"
-                <<"       nanabox-plan9-winfsp --guest RUNTIME_GUID PORT SHARE MOUNTPOINT [--read-write] [--volume-prefix VM_ALIAS]\n"
+                <<"       nanabox-plan9-winfsp --guest RUNTIME_GUID PORT SHARE MOUNTPOINT [--read-write] [--volume-prefix VM_ALIAS] [--broker-endpoint ENDPOINT]\n"
                 <<"       nanabox-plan9-winfsp --launcher-list\n"
                 <<"       nanabox-plan9-winfsp --launcher-status|--launcher-stop PROFILE_GUID INSTANCE_GUID\n"
                 <<"       nanabox-plan9-winfsp --launcher-start PROFILE_GUID INSTANCE_GUID MOUNTPOINT\n"
@@ -659,7 +676,7 @@ int wmain(int argc,wchar_t** argv)
         if(!port||port>=NoFid||(loopback&&port>65535))throw ProtocolError("Invalid 9P port");
         auto share=Utf8(argv[portIndex+1]);if(!ValidName(share)||share.size()>200||share.find_first_of(",;")!=std::string::npos)throw ProtocolError("Invalid 9P share name");
         auto mount=Utf8(argv[portIndex+2]);
-        bool readOnly=guest,allUsers=false,trace=false;std::wstring stopEvent,busyEvent;std::string volumeAlias;
+        bool readOnly=guest,allUsers=false,trace=false;std::wstring stopEvent,busyEvent,brokerEndpoint;std::string volumeAlias;
         for(int i=portIndex+3;i<argc;++i)
         {
             auto arg=std::wstring_view(argv[i]);
@@ -672,6 +689,12 @@ int wmain(int argc,wchar_t** argv)
                 if(!ValidName(volumeAlias)||volumeAlias.size()>200||volumeAlias.find_first_of(",;")!=std::string::npos)
                     throw ProtocolError("Invalid VM filesystem alias");
             }
+            else if(arg==L"--broker-endpoint"&&i+1<argc)
+            {
+                if(!guest||!brokerEndpoint.empty())throw ProtocolError("A broker endpoint requires guest transport and may only be specified once");
+                brokerEndpoint=argv[++i];
+                if(brokerEndpoint.empty())throw ProtocolError("A broker endpoint is required");
+            }
             else if(arg==L"--all-users")allUsers=true;
             else if(arg==L"--trace-protocol")trace=true;
             else if(arg==L"--stop-event"&&i+1<argc)stopEvent=argv[++i];
@@ -680,10 +703,19 @@ int wmain(int argc,wchar_t** argv)
         }
         if(stopEvent.empty()!=busyEvent.empty())throw ProtocolError("Both mount control events are required");
         if(guest)NanaBox::WinFsp::Launcher::RequireDecoderContext();
+        if(!brokerEndpoint.empty())
+        {
+            if(allUsers||volumeAlias.empty()||port!=(readOnly?27458ULL:27459ULL))
+                throw ProtocolError("A broker mount requires a private volume alias and the approved filesystem port");
+            Handle token;
+            if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.Value))
+                throw ProtocolError("Cannot inspect the filesystem decoder token");
+            NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderToken(token.Value);
+        }
         // Resolve only the registered WinFsp installation, without searching the
         // working directory for DLLs in a privileged guest service process.
         (void)LoadWinFsp();
-        Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr,trace);
+        Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr,trace,brokerEndpoint,Wide(volumeAlias));
         ctx.Wire.Stage("attach");
         ctx.P9.Connect(share);
         ctx.Wire.Stage("root-metadata");

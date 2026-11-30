@@ -6,6 +6,9 @@ on:
       - 'GuestTool/FilesystemServer/**'
       - 'GuestTool/BuildGuestFilesystemServer.ps1'
       - 'GuestTool/*GuestFilesystem*'
+      - 'GuestTool/SocketTransfer.h'
+      - 'GuestTool/WinFspPlan9.cpp'
+      - 'GuestTool/BuildWindowsPlan9.ps1'
       - 'GuestTool/*WindowsGuest.ps1'
       - 'GuestTool/*LinuxGuest.sh'
       - 'GuestTool/RegisterHost.ps1'
@@ -25,6 +28,8 @@ on:
       - 'Tests/GuestFilesystemUsersTests.ps1'
       - 'Tests/GuestFilesystemApprovalTests.cpp'
       - 'Tests/GuestFilesystemApproval.Tests.ps1'
+      - 'Tests/GuestFilesystemRpcIntegration*'
+      - 'Tests/SocketTransferTests*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
@@ -34,6 +39,9 @@ on:
       - 'GuestTool/FilesystemServer/**'
       - 'GuestTool/BuildGuestFilesystemServer.ps1'
       - 'GuestTool/*GuestFilesystem*'
+      - 'GuestTool/SocketTransfer.h'
+      - 'GuestTool/WinFspPlan9.cpp'
+      - 'GuestTool/BuildWindowsPlan9.ps1'
       - 'GuestTool/*WindowsGuest.ps1'
       - 'GuestTool/*LinuxGuest.sh'
       - 'GuestTool/RegisterHost.ps1'
@@ -53,6 +61,8 @@ on:
       - 'Tests/GuestFilesystemUsersTests.ps1'
       - 'Tests/GuestFilesystemApprovalTests.cpp'
       - 'Tests/GuestFilesystemApproval.Tests.ps1'
+      - 'Tests/GuestFilesystemRpcIntegration*'
+      - 'Tests/SocketTransferTests*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
@@ -107,6 +117,14 @@ jobs:
           ./Tests/GuestFilesystemUsersTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemUsersTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./Tests/GuestFilesystemApproval.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemApprovalTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test authenticated local RPC and socket transfer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./Tests/SocketTransferTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'SocketTransferTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemRpcIntegration.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemRpcTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check code and rooted-filesystem behavior
         working-directory: GuestTool/FilesystemServer

@@ -1,4 +1,4 @@
-﻿# Guest filesystem access
+# Guest filesystem access
 
 Guest filesystem access is under development. The active implementation reuses the existing WinFSP/FUSE frontend (`GuestTool/WinFspPlan9.cpp`), the existing binary 9P2000.L client (`GuestTool/Plan9Client.h`), and the `hugelgupf/p9` server library. Guest file operations use Go's `os.Root` API. It does not implement a new filesystem driver or a new wire protocol.
 
@@ -106,3 +106,47 @@ The Windows frontend build enables stack-cookie checks, Control Flow Guard, ASLR
 For transport diagnosis, `--trace-protocol` prints initialization stages and at most 10,000 request/response header records (message type, tag and frame length). It does not print guest names, paths or payloads and is disabled by default. The frontend's `--busy-event` reports a refused stop while file handles remain open; it is not a mount-readiness event. Integration tests must probe a known synthetic file with an independent timeout instead of waiting on the busy event.
 
 Keep protocol, rooted-filesystem, native WinFSP, per-user authorization, VM identity/lifecycle and real guest transport tests separate. Test readonly enforcement at both ends, path aliases and traversal, directory continuation, random I/O and hashes, rename/delete, disconnect/unmount, cross-session handles and runtime replacement. Store machine-specific logs outside the repository. A loopback server test does not establish Hyper-V socket or guest-service behavior.
+
+## Local RPC connection adapter
+
+The Windows frontend also accepts `--broker-endpoint ENDPOINT` with `--guest`.
+This entry point is preparation for the managed broker, not a working replacement
+for Launcher registration. It pins the local RPC server to LocalSystem, requires
+an unelevated restricted decoder token before loading WinFsp, requires a private
+volume alias, and rejects `--all-users`. Read-only mode requires port 27458;
+explicit write mode requires 27459. It never falls back to a direct connection.
+The managed runtime server and restricted worker launch are not yet integrated.
+Do not use an ordinary user RPC test server as a production broker.
+
+`GuestFilesystemRpc.idl` uses Windows MIDL-generated NDR stubs over authenticated
+`ncalrpc`. The ACF enables asynchronous RPC. Each call waits on a completion
+event and uses abortive `RpcAsyncCancelCall` on its deadline, then consumes the
+completion notification before releasing call buffers. The ordinary
+`RPC_C_OPT_CALL_TIMEOUT` option is [ignored for local RPC](https://learn.microsoft.com/en-us/windows/win32/api/rpcdce/nf-rpcdce-rpcbindingsetoption).
+Query, acquire and release carry fixed control structures; file data
+continues over the connected Hyper-V socket. `BuildWindowsPlan9.ps1` generates
+and links the RPC adapter automatically. `BuildGuestFilesystemRpc.ps1` can also
+build the standalone x64 or ARM64 control library without a WinFsp SDK.
+
+The adapter checks runtime identity, readiness, approval revision, alias and
+access mode before acquisition, and checks them again after importing the
+socket. It imports only an AF_HYPERV stream ticket, checks the actual socket
+peer VM and selected service GUID, and releases its lease on
+unmount or initialization failure. It does not reconnect automatically. The
+broker must independently authorize the actual RPC caller, validate the known
+restricted child, constrain the selected guest endpoint and revoke connections
+when approval or runtime identity changes. Client checks do not replace those
+server responsibilities.
+
+`GuestFilesystemRpcPeer.h` obtains the caller PID from Windows RPC, pins that
+process, and matches the RPC subject to its primary-token user. Its restricted
+token validator requires the intended restriction set, deny-only VM management
+groups and removal of unnecessary privileges. This helper does not establish
+image trust, process mitigations, protected child ownership or complete sandbox
+isolation by itself. Those remain integration requirements.
+
+`SocketTransferTests.ps1` checks ownership, rejected tickets and real restricted
+tokens. `GuestFilesystemRpcIntegration.Tests.ps1` exercises local RPC and a
+connected loopback TCP socket across processes. Neither suite proves connected
+Hyper-V socket transfer, LocalSystem deployment, WinFsp operation under the
+restricted token, or the full authorized UNC namespace.

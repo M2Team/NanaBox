@@ -1,0 +1,6 @@
+﻿interface NanaBoxGuestFilesystemRpc
+{
+    [async] Query();
+    [async] Acquire();
+    [async] Release();
+}

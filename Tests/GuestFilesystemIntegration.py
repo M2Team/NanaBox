@@ -284,6 +284,15 @@ def assert_readonly_server(server_exe, client_exe, output, temp_root, state):
     client = ClientMount(client_exe, port, mount)
     try:
         client.start(output / "client-readonly.log")
+        # The real guest server closes idle 9P connections after 30 seconds.
+        # Verify the WinFsp consumer's periodic metadata request keeps this
+        # loopback mount alive without any user I/O.
+        idle_seconds = 35
+        time.sleep(idle_seconds)
+        if process.poll() is not None:
+            raise AssertionError(f"Read-only 9P server exited during an idle mount: {process.returncode}")
+        assert (mount / "hello.txt").read_bytes() == b"Hello guest 9P"
+        state["idle_mount_keepalive"] = {"quiet_seconds": idle_seconds, "read_after_idle": True}
         assert (mount / "hello.txt").read_bytes() == b"Hello guest 9P"
         assert (mount / "Unicode-世界.txt").read_bytes() == (export / "Unicode-世界.txt").read_bytes()
         assert (mount / "comma,semicolon;.txt").read_bytes() == b"punctuation"

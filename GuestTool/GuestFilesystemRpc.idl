@@ -1,0 +1,48 @@
+﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
+import "wtypes.idl";
+
+[
+    uuid(9704d557-1b09-43ae-9569-13931d52869d),
+    version(1.0),
+    pointer_default(unique)
+]
+interface NanaBoxGuestFilesystemRpc
+{
+    typedef struct NBGFS_EXPECTED_INSTANCE
+    {
+        GUID RuntimeId;
+        unsigned hyper Generation;
+        unsigned long OwnerProcessId;
+        unsigned hyper OwnerCreationTime;
+    } NBGFS_EXPECTED_INSTANCE;
+
+    typedef struct NBGFS_STATUS
+    {
+        NBGFS_EXPECTED_INSTANCE Instance;
+        unsigned hyper ApprovalRevision;
+        unsigned long Ready;
+        unsigned long ReadOnly;
+        wchar_t Alias[201];
+    } NBGFS_STATUS;
+
+    typedef struct NBGFS_SOCKET_TICKET
+    {
+        GUID LeaseId;
+        unsigned long Size;
+        // Fixed Windows WSAPROTOCOL_INFOW ABI. Never a guest-supplied frame.
+        byte ProtocolInfo[628];
+    } NBGFS_SOCKET_TICKET;
+
+    error_status_t Query(
+        [in] handle_t Binding,
+        [out] NBGFS_STATUS* Status);
+
+    error_status_t Acquire(
+        [in] handle_t Binding,
+        [in] const NBGFS_EXPECTED_INSTANCE* Expected,
+        [out] NBGFS_SOCKET_TICKET* Ticket);
+
+    error_status_t Release(
+        [in] handle_t Binding,
+        [in] const GUID* LeaseId);
+}

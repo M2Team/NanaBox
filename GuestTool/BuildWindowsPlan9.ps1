@@ -23,12 +23,15 @@ $temporary = Join-Path ([IO.Path]::GetTempPath()) ('NanaBoxPlan9Build-' + [guid]
 New-Item -ItemType Directory -Path $temporary | Out-Null
 Push-Location $temporary
 try {
+    $rpc = Join-Path $temporary 'rpc'
+    & (Join-Path $PSScriptRoot 'BuildGuestFilesystemRpc.ps1') -OutputDirectory $rpc -Architecture $Architecture
+    $rpcLibrary = Join-Path $rpc 'NanaBox.GuestFilesystemRpc.lib'
     $inc = Join-Path $winfsp 'inc'
     $fuse = Join-Path $inc 'fuse'
     $src = Join-Path $PSScriptRoot 'WinFspPlan9.cpp'
     $exe = Join-Path $OutputDirectory 'nanabox-plan9-winfsp.exe'
     $cet = if ($Architecture -eq 'x64') { ' /CETCOMPAT' } else { '' }
-    $cmd = 'call "' + $vc + '" && cl /nologo /EHsc /std:c++17 /W4 /O2 /MT /GS /guard:cf /I"' + $inc + '" /I"' + $fuse + '" "' + $src + '" /Fe:"' + $exe + '" /link /GUARD:CF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800' + $cet + ' "' + $library + '" delayimp.lib /DELAYLOAD:winfsp-' + $target + '.dll'
+    $cmd = 'call "' + $vc + '" && cl /nologo /EHsc /std:c++17 /W4 /O2 /MT /GS /guard:cf /I"' + $rpc + '" /I"' + $inc + '" /I"' + $fuse + '" "' + $src + '" /Fe:"' + $exe + '" /link /GUARD:CF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800' + $cet + ' "' + $library + '" "' + $rpcLibrary + '" delayimp.lib /DELAYLOAD:winfsp-' + $target + '.dll'
     cmd /c $cmd
     if ($LASTEXITCODE -ne 0) { throw 'WinFsp 9P compilation failed.' }
 } finally { Pop-Location; Remove-Item -LiteralPath $temporary -Recurse -Force }
