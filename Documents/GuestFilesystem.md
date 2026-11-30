@@ -261,11 +261,12 @@ not required or enabled; it remains denied. These checks do not establish that
 every WinFsp runtime dependency works under the restricted token.
 
 The server library has real ncalrpc and cross-process loopback socket tests.
-Session composition currently has compilation and static-review coverage only;
-no SYSTEM/Session 0 decoder, live Hyper-V socket broker or managed native service
-entry point has been deployed by this change. Native catalog/Launcher bridging,
-actual restricted WinFsp startup, revocation lifecycle and the authorized
-`\\vm$\` inventory remain integration requirements.
+Session composition has compilation, token/object tests and static review.
+Native executable entries connect Launcher bootstrap identity, protected catalog
+policy and BrokerSession in source. SYSTEM/session-zero and live Hyper-V socket
+deployment still require end-to-end validation. Restricted WinFsp startup,
+revocation lifecycle, application provisioning and the authorized `\\vm$\`
+inventory remain integration requirements.
 
 ## Reused platform interfaces and protected metadata
 
@@ -320,9 +321,10 @@ Catalog locking and HCS status are separate operations, so this is not an atomic
 transaction with future worker or approval changes. The broker must continue
 checking authoritative state and revoke an old session when it changes.
 
-These APIs are not yet wired into the `BrokerSession` / Launcher caller path.
-Synthetic mapper tests and static reader review do not prove a deployed SYSTEM
-broker, a live guest mount, or the runtime behavior of catalog/SCM races.
+The native `--guest-broker-host` entry now uses these APIs for its initial
+approval and BrokerSession authoritative reader. Synthetic mapper tests and
+static reader review do not prove a deployed SYSTEM broker, a live guest mount,
+or the runtime behavior of catalog/SCM races.
 
 ## Hosted Launcher profile lifecycle
 
@@ -361,16 +363,104 @@ cached ACL of an already running Launcher instance.
 
 The official Launcher's fixed-size `GetNameList` response can silently truncate
 a nonempty inventory. Therefore an absent class in such a response is not idle
-proof: changes requiring idle are refused while the global Launcher inventory
-is nonempty. This conservative restriction also applies to the existing direct
-profile lifecycle. Records remain disabled when idle cannot be established;
+proof: retirement requiring idle is refused while the global Launcher inventory
+is nonempty. This conservative restriction also applies to direct-profile
+retirement. New registrations use new protected class keys and can coexist with
+other active classes; this lifecycle deletes keys only after proving idle.
+Manual registry deletion outside this lifecycle is not supported. Records remain disabled when idle cannot be established;
 stop relevant mounts and retry only after the inventory is empty. Do not infer
 that all mounts have exited from an unlisted class. See the official
 [Launcher implementation](https://github.com/winfsp/winfsp/blob/master/src/launcher/launcher.c)
 and [registry record API implementation](https://github.com/winfsp/winfsp/blob/master/src/dll/launch.c).
 
-The hosted profile API is not exposed by a user-facing registration command yet.
-The Bootstrap/Host executable entry points, authenticated rendezvous and their
-BrokerSession integration remain to be implemented and tested before deployment.
-Pure preparation tests do not establish privileged registry or guest mount
-behavior.
+The helper exposes hosted registration/start/stop/retirement commands for setup
+and integration. Application provisioning and a settings picker remain pending.
+The Bootstrap/Host entries and authenticated BrokerSession path exist in source;
+privileged deployment and end-to-end validation are not established by pure
+preparation tests.
+
+## Hosted executable entries
+
+The console helper's `--guest-bootstrap` entry requires its actual unelevated
+user identity, session zero, Launcher job ownership and protected registered
+image. NanaBox dispatches `--guest-broker-host` before App/XAML initialization
+and requires SYSTEM/session zero and its protected registered image. The Host
+gets its bootstrap PID from Windows, retains the actual process and primary
+token, and checks session, user SID and image.
+
+A fixed one-byte marker is read before `ImpersonateNamedPipeClient`, because
+that API authenticates the last message read. The subject SID must match the
+process SID, followed by `RevertToSelf` before isolation setup. No claimed PID,
+user identity, guest path or guest file data is accepted over that pipe. See
+[Microsoft's impersonation contract](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient).
+
+`BrokerSession::PrepareIsolation` creates an opaque token/desktop pair. The
+hosted entry pins the adjacent protected `NanaBox.DesktopHost.exe` and uses it
+to create the private window station and desktop. The main broker never changes
+its own process window station. The small SYSTEM/session-zero helper checks for
+one actual thread before switching its own station, restores its previous
+station, then holds the new objects until the decoder lifetime ends. The same
+pair is moved into the session after authorization. An already queued
+cancellation never resumes the child and reports success only after its actual
+exit.
+
+The setup request uses a fixed-size inherited section and three explicit control
+handles: ready, stop, and a synchronize-only handle to the actual broker process.
+Only these four handles appear in the child inheritance list. The section
+contains host-created descriptors and a random new station name, never a guest
+request. The helper is assigned atomically to a one-process job with kill on
+close and may not create children. It does not initialize XAML, COM, RPC or WinFsp.
+Setup waits are bounded and observe cancellation. Unexpected helper exit denies
+new decoder authorization and revokes the session. The helper image remains
+pinned for that lifetime. Service installation deploys it beside the protected
+NanaBox executable; incomplete packages are refused.
+
+The Host creates SYSTEM-owned Initialized, Busy and Completed events. Users have
+only synchronize/read-control rights to those results and can modify only their
+own Stop request. Opening controls validates owner and user access masks.
+Initialization comes from internal decoder initialization; Completed follows
+confirmed clean exit. The connected pipe stays open for the Host lifetime;
+the bootstrap observes EOF and the protected completion event. Initialization
+still requires a separate drive/UNC visibility check.
+
+The native reader observes store changes, acknowledging the notification before
+rereading policy. A change during the read retains a wakeup; bounded fallback
+checks continue even without notifications. A wakeup never proves permission.
+Catalog mutation, HCS epoch changes and socket export are not one atomic
+transaction; changes revoke an old session rather than silently rebinding it.
+
+Normal `--hosted-stop` requests unmount without forced Launcher stop. Open files
+return ERROR_BUSY; a bounded wait returns ERROR_TIMEOUT; startup cancellation
+can return ERROR_IO_PENDING. Busy/timeout do not mean the mount has exited.
+`--hosted-start` acknowledges process creation, not initialization. Registration
+requires an administrator and protected local executables. These backend
+commands do not replace application settings or install a Guest Tool in a VM.
+
+`--hosted-status PROFILE_GUID INSTANCE_GUID` returns a single JSON document on
+standard output. `Phase` is `NotRunning`, `Starting`, `Initialized`, or
+`Completed`. The same unelevated Windows account must query its registered
+profile. `InstancePresent` comes from the official Launcher API; `Initialized`
+and `Completed` sample protected SYSTEM-owned result events. The query never
+waits on or consumes Stop/Busy notifications. Missing startup events mean
+`Starting`; an invalid event owner or ACL is an error. A Launcher instance that
+disappears during the query reports `NotRunning`. This advisory snapshot does
+not bind a runtime epoch, enumerate a mount path, or prove filesystem access.
+
+The confined volume descriptor contains SYSTEM, the actual user and the exact
+decoder restriction. Both restricted-token access checks must succeed. A
+user-only ACL denies the decoder; broad Users/Everyone rights would admit other
+restrictions. Read-only/read-write AccessCheck tests cover the original user,
+matching decoder and a different capability. This does not prove real WinFsp
+driver behavior under that token.
+
+Native builds generate the asynchronous RPC server stub in each platform's
+intermediate directory and compile it with the project CRT. Generated code and
+private installation data are not committed. SYSTEM-positive startup, real
+guest mounts, recovery, packaging and the full `\\vm$\` inventory remain gates.
+
+The previous full-broker SYSTEM/session-zero probe retained three threads for
+the entire 45-second wait and correctly failed the single-thread desktop guard
+with ERROR_BUSY. The dedicated desktop-holder implementation replaces that
+process-wide switch; its actual SYSTEM startup and lifecycle validation remain
+pending. Hosted mounts are not deployment-ready until those gates pass. The
+guard must not be weakened or classified as an unsupported-OS feature.

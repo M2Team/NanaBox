@@ -31,9 +31,17 @@
   <ImportGroup Label="PropertySheets">
     <Import Project="PropertySheet.props" />
   </ImportGroup>
+  <PropertyGroup>
+    <GuestFilesystemRpcDir>$(IntDir)GuestFilesystemRpc\</GuestFilesystemRpcDir>
+    <GuestFilesystemRpcEnvironment Condition="'$(Platform)' == 'ARM64'">arm64</GuestFilesystemRpcEnvironment>
+    <GuestFilesystemRpcEnvironment Condition="'$(Platform)' != 'ARM64'">x64</GuestFilesystemRpcEnvironment>
+    <GuestFilesystemDesktopBuildArch Condition="'$(Platform)' == 'ARM64'">x64_arm64</GuestFilesystemDesktopBuildArch>
+    <GuestFilesystemDesktopBuildArch Condition="'$(Platform)' != 'ARM64'">x64</GuestFilesystemDesktopBuildArch>
+  </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <PreprocessorDefinitions>WINRT_NO_SOURCE_LOCATION;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(GuestFilesystemRpcDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <AdditionalDependencies>runtimeobject.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -54,6 +62,10 @@
     <ClCompile Include="RuntimeControl.cpp" />
     <ClCompile Include="RuntimeControlClient.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="AbsolutePath.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="GuestFilesystemHost.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="..\GuestTool\GuestFilesystemRpcServer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="..\GuestTool\GuestFilesystemRpcMemory.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc_s.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs></ClCompile>
     <ClCompile Include="CheckpointConfirmation.cpp" />
     <ClCompile Include="CheckpointDisk.cpp" />
     <ClCompile Include="CheckpointCatalog.cpp" />
@@ -231,6 +243,7 @@
     <ClInclude Include="GuestFilesystemAccessSettings.h" />
     <ClInclude Include="GuestFilesystemUsers.h" />
     <ClInclude Include="RuntimeService.h" />
+    <ClInclude Include="GuestFilesystemHost.h" />
     <ClInclude Include="ExitConfirmationPage.h">
       <DependentUpon>ExitConfirmationPage.xaml</DependentUpon>
       <SubType>Code</SubType>
@@ -304,6 +317,28 @@
     <PRIResource Include="Strings\zh-Hans\CompactVirtualHardDiskWizard.resw" />
     <PRIResource Include="Strings\zh-Hans\QuickStartPage.resw" />
     <PRIResource Include="Strings\zh-Hans\VirtualMachineSettingsPage.resw" />
+  </ItemGroup>
+  <Target Name="GenerateGuestFilesystemRpc" BeforeTargets="ClCompile"
+    Inputs="$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemRpc.idl;$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemRpc.acf;$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\midl.exe"
+    Outputs="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc_s.c">
+    <MakeDir Directories="$(GuestFilesystemRpcDir)" />
+    <Exec Command="&quot;$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\midl.exe&quot; /nologo /env $(GuestFilesystemRpcEnvironment) /robust /Oicf /acf &quot;$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemRpc.acf&quot; /client none /server stub /prefix client NbgfsClient_ /prefix server NbgfsServer_ /h NanaBox.GuestFilesystemRpc.h /sstub NanaBox.GuestFilesystemRpc_s.c /out &quot;$(GuestFilesystemRpcDir).&quot; &quot;$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemRpc.idl&quot;" />
+    <ItemGroup>
+      <FileWrites Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc_s.c" />
+    </ItemGroup>
+  </Target>
+  <Target Name="BuildGuestFilesystemDesktopHost" BeforeTargets="Link"
+    Inputs="$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemDesktopHost.c;$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemDesktopProtocol.h"
+    Outputs="$(OutDir)NanaBox.DesktopHost.exe">
+    <MakeDir Directories="$(OutDir);$(IntDir)DesktopHost" />
+    <Exec Command="call &quot;$(VCToolsInstallDir)..\..\..\Auxiliary\Build\vcvarsall.bat&quot; $(GuestFilesystemDesktopBuildArch) &amp;&amp; cl /nologo /TC /O2 /W4 /WX /MT /GS /guard:cf /Fo:&quot;$(IntDir)DesktopHost\DesktopHost.obj&quot; /Fe:&quot;$(OutDir)NanaBox.DesktopHost.exe&quot; &quot;$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemDesktopHost.c&quot; /link user32.lib advapi32.lib /GUARD:CF /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA /DEPENDENTLOADFLAG:0x800" />
+    <ItemGroup>
+      <FileWrites Include="$(OutDir)NanaBox.DesktopHost.exe;$(IntDir)DesktopHost\DesktopHost.obj" />
+    </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <None Include="..\GuestTool\GuestFilesystemDesktopHost.c" />
+    <ClInclude Include="..\GuestTool\GuestFilesystemDesktopProtocol.h" />
   </ItemGroup>
   <Import Sdk="Mile.Project.Configurations" Project="Mile.Project.Cpp.targets" />
 </Project>

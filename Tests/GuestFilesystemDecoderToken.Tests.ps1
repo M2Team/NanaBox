@@ -13,7 +13,8 @@ $rpcBuilder = Join-Path $repository 'GuestTool\BuildGuestFilesystemRpc.ps1'
 $source = Join-Path $PSScriptRoot 'GuestFilesystemDecoderToken.Tests.cpp'
 $guestTool = Join-Path $repository 'GuestTool'
 foreach ($input in @($rpcBuilder, $source, (Join-Path $guestTool 'GuestFilesystemDecoderToken.h'),
-        (Join-Path $guestTool 'GuestFilesystemRpcPeer.h'), (Join-Path $guestTool 'GuestFilesystemRpcClient.h'))) {
+        (Join-Path $guestTool 'GuestFilesystemRpcPeer.h'), (Join-Path $guestTool 'GuestFilesystemRpcClient.h'),
+        (Join-Path $guestTool 'GuestFilesystemVolumeSecurity.h'))) {
     if (-not (Test-Path -LiteralPath $input -PathType Leaf)) { throw "Required test input not found: $input" }
 }
 

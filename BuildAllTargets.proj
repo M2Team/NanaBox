@@ -55,9 +55,11 @@
     <Copy SourceFiles="$(MSBuildThisFileDirectory)Documents\GenerateVmmsCertificate.ps1" DestinationFiles="$(OutputBinariesPath)GenerateVmmsCertificate.ps1" />
     <Copy SourceFiles="$(InputBinariesPath)arm64\Mile.Xaml.Styles.SunValley.xbf" DestinationFiles="$(OutputBinariesPath)arm64\Mile.Xaml.Styles.SunValley.xbf" />
     <Copy SourceFiles="$(InputBinariesPath)arm64\NanaBox.exe" DestinationFiles="$(OutputBinariesPath)arm64\NanaBox.exe" />
+    <Copy SourceFiles="$(InputBinariesPath)arm64\NanaBox.DesktopHost.exe" DestinationFiles="$(OutputBinariesPath)arm64\NanaBox.DesktopHost.exe" />
     <Copy SourceFiles="$(InputBinariesPath)arm64\NanaBox.pri" DestinationFiles="$(OutputBinariesPath)arm64\resources.pri" />
     <Copy SourceFiles="$(InputBinariesPath)x64\Mile.Xaml.Styles.SunValley.xbf" DestinationFiles="$(OutputBinariesPath)x64\Mile.Xaml.Styles.SunValley.xbf" />
     <Copy SourceFiles="$(InputBinariesPath)x64\NanaBox.exe" DestinationFiles="$(OutputBinariesPath)x64\NanaBox.exe" />
+    <Copy SourceFiles="$(InputBinariesPath)x64\NanaBox.DesktopHost.exe" DestinationFiles="$(OutputBinariesPath)x64\NanaBox.DesktopHost.exe" />
     <Copy SourceFiles="$(InputBinariesPath)x64\NanaBox.pri" DestinationFiles="$(OutputBinariesPath)x64\resources.pri" />
     <ItemGroup>
       <GuestToolsFiles Include="$(MSBuildThisFileDirectory)GuestTool\*.cpp;$(MSBuildThisFileDirectory)GuestTool\*.h;$(MSBuildThisFileDirectory)GuestTool\*.c;$(MSBuildThisFileDirectory)GuestTool\*.ps1;$(MSBuildThisFileDirectory)GuestTool\*.sh;$(MSBuildThisFileDirectory)GuestTool\*.service;$(MSBuildThisFileDirectory)GuestTool\README.md;$(MSBuildThisFileDirectory)GuestTool\*.exe" Exclude="$(MSBuildThisFileDirectory)GuestTool\*Tests.cpp" />

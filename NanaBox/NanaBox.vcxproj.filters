@@ -1,6 +1,12 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <None Include="..\GuestTool\GuestFilesystemDesktopHost.c"><Filter>HostCompute</Filter></None>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\GuestTool\GuestFilesystemDesktopProtocol.h"><Filter>HostCompute</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="NanaBox.cpp" />
     <ClCompile Include="RdpClient.cpp">
       <Filter>RdpClient</Filter>
@@ -20,6 +26,9 @@
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="RuntimeControl.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="RuntimeControlClient.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemHost.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="..\GuestTool\GuestFilesystemRpcServer.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="..\GuestTool\GuestFilesystemRpcMemory.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="AbsolutePath.cpp" />
     <ClCompile Include="RuntimeService.cpp" />
     <ClCompile Include="VirtualMachineRuntime.cpp">
@@ -64,6 +73,7 @@
     <ClInclude Include="ScsiReconciliation.h" />
     <ClInclude Include="RuntimeControl.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeControlProtocol.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemHost.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeStorageTrust.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemRuntimeBinding.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="AbsolutePath.h" />

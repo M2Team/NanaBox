@@ -1,9 +1,11 @@
 #include "GuestFilesystemBrokerSession.h"
+#include "GuestFilesystemVolumeSecurity.h"
 #include <sddl.h>
 #include <aclapi.h>
 #include <array>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace
@@ -174,6 +176,97 @@ namespace
             "named capability can query its decoder token");
         Check(!AccessAllowed(&AbsoluteToken, Impersonation, TOKEN_ADJUST_PRIVILEGES, TokenMapping),
             "named capability cannot adjust decoder token privileges");
+    }
+
+    struct VolumeDescriptor
+    {
+        PSECURITY_DESCRIPTOR Value = nullptr;
+        VolumeDescriptor() = default;
+        VolumeDescriptor(VolumeDescriptor&& Other) noexcept : Value(std::exchange(Other.Value, nullptr)) {}
+        VolumeDescriptor& operator=(VolumeDescriptor&& Other) noexcept
+        {
+            if (this != &Other) { if (Value) ::LocalFree(Value); Value = std::exchange(Other.Value, nullptr); }
+            return *this;
+        }
+        VolumeDescriptor(VolumeDescriptor const&) = delete;
+        VolumeDescriptor& operator=(VolumeDescriptor const&) = delete;
+        ~VolumeDescriptor() { if (Value) ::LocalFree(Value); }
+    };
+
+    VolumeDescriptor ParseVolumeSecurity(std::string const& Sddl, PSID Owner)
+    {
+        VolumeDescriptor Result;
+        PSECURITY_DESCRIPTOR Relative = nullptr;
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorA(Sddl.c_str(), SDDL_REVISION_1, &Relative, nullptr))
+            throw std::runtime_error("Cannot parse generated synthetic volume security descriptor");
+        struct RelativeOwner { PSECURITY_DESCRIPTOR Value; ~RelativeOwner() { if (Value) ::LocalFree(Value); } } RelativeGuard{Relative};
+        BOOL Present = FALSE, Defaulted = FALSE; PACL Dacl = nullptr;
+        if (!::GetSecurityDescriptorDacl(Relative, &Present, &Dacl, &Defaulted) || !Present || !Dacl)
+            throw std::runtime_error("Cannot read generated synthetic volume DACL");
+        Result.Value = static_cast<PSECURITY_DESCRIPTOR>(::LocalAlloc(LPTR, SECURITY_DESCRIPTOR_MIN_LENGTH));
+        if (!Result.Value || !::InitializeSecurityDescriptor(Result.Value, SECURITY_DESCRIPTOR_REVISION) ||
+            !::SetSecurityDescriptorOwner(Result.Value, Owner, FALSE) ||
+            !::SetSecurityDescriptorGroup(Result.Value, Owner, FALSE) ||
+            !::SetSecurityDescriptorDacl(Result.Value, TRUE, Dacl, FALSE) ||
+            !::IsValidSecurityDescriptor(Result.Value))
+            throw std::runtime_error("Cannot initialize absolute synthetic volume security descriptor");
+        return Result;
+    }
+
+    HANDLE Impersonation(HANDLE Token)
+    {
+        HANDLE Result = nullptr;
+        if (!::DuplicateTokenEx(Token, TOKEN_QUERY, nullptr, SecurityImpersonation, TokenImpersonation, &Result))
+            throw std::runtime_error("Cannot duplicate token for synthetic volume AccessCheck");
+        return Result;
+    }
+
+    void TestConfinedVolumeSecurity(NanaBox::GuestFilesystemRpc::DecoderToken const& Decoder,
+        NanaBox::GuestFilesystemRpc::DecoderToken const& OtherDecoder, HANDLE Source)
+    {
+        using NanaBox::GuestFilesystemRpc::VolumeFileSecurity;
+        GENERIC_MAPPING FileMapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+        auto Allowed = [&](PSECURITY_DESCRIPTOR Descriptor, HANDLE Token, DWORD Desired, char const* Stage)
+        {
+            try { return AccessAllowed(Descriptor, Token, Desired, FileMapping); }
+            catch (std::exception const& Error)
+            { throw std::runtime_error(std::string(Stage) + ": " + Error.what()); }
+        };
+        TokenGuard OwnImpersonation{Impersonation(Decoder.Get())};
+        TokenGuard OtherImpersonation{Impersonation(OtherDecoder.Get())};
+        TokenGuard UserImpersonation{Impersonation(Source)};
+
+        auto ReadOnlySddl = VolumeFileSecurity(Decoder.Get(), true, true);
+        auto ReadOnly = ParseVolumeSecurity(ReadOnlySddl, Decoder.UserIdentity());
+        Check(Allowed(ReadOnly.Value, OwnImpersonation.Value, FILE_READ_DATA, "confined read-only read"),
+            "confined decoder can read its read-only volume");
+        Check(!Allowed(ReadOnly.Value, OwnImpersonation.Value, FILE_WRITE_DATA, "confined read-only write"),
+            "confined decoder cannot write its read-only volume");
+        Check(!Allowed(ReadOnly.Value, OtherImpersonation.Value, FILE_READ_DATA, "other capability read"),
+            "same user with a different capability cannot read the confined volume");
+        Check(Allowed(ReadOnly.Value, UserImpersonation.Value, FILE_READ_DATA, "original user read"),
+            "original user can read the confined volume");
+
+        auto ReadWriteSddl = VolumeFileSecurity(Decoder.Get(), false, true);
+        auto ReadWrite = ParseVolumeSecurity(ReadWriteSddl, Decoder.UserIdentity());
+        Check(Allowed(ReadWrite.Value, OwnImpersonation.Value, FILE_READ_DATA, "confined read-write read"),
+            "confined decoder can read its read-write volume");
+        Check(Allowed(ReadWrite.Value, OwnImpersonation.Value, FILE_WRITE_DATA, "confined read-write write"),
+            "confined decoder can write its read-write volume");
+
+        auto LegacyReadOnly = VolumeFileSecurity(Decoder.Get(), true, false);
+        auto UserSid = TokenInformation(Source, TokenUser);
+        LPWSTR UserText = nullptr;
+        if (!::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(UserSid.data())->User.Sid, &UserText))
+            throw std::runtime_error("Cannot encode expected legacy volume user SID");
+        std::string Expected = "D:P(A;;FA;;;SY)(A;;0x1200a9;;;";
+        for (auto Character : std::wstring_view(UserText)) Expected.push_back(static_cast<char>(Character));
+        Expected += ")";
+        ::LocalFree(UserText);
+        Check(LegacyReadOnly == Expected, "unconfined read-only volume security preserves the legacy SYSTEM/user ACL");
+
+        Check(Rejects([&] { (void)VolumeFileSecurity(Source, true, true); }),
+            "ordinary unrestricted token cannot request a confined volume ACL");
     }
 
     void TestDefaultDaclNamedEvent(NanaBox::GuestFilesystemRpc::DecoderToken const& Decoder,
@@ -570,6 +663,7 @@ int wmain()
         Check(OnlyTraverse, "factory token retains only SeChangeNotifyPrivilege");
 
         TestAccessChecks(Decoder);
+        TestConfinedVolumeSecurity(Decoder, OtherDecoder, Source);
         TestDefaultDaclNamedEvent(Decoder, OtherDecoder, Source);
         TestObjectSecurity(Decoder, Source);
         TestElevationSourceIfAvailable(Source);

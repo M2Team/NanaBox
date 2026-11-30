@@ -24,6 +24,7 @@
 #include "ScsiReconciliation.h"
 #include "RuntimeControl.h"
 #include "RuntimeService.h"
+#include "GuestFilesystemHost.h"
 #include "PowerTransition.h"
 #include "Plan9Reconciliation.h"
 #include "CheckpointTree.h"
@@ -127,6 +128,8 @@ int WINAPI wWinMain(
         auto Arguments = ::CommandLineToArgvW(::GetCommandLineW(), &Count);
         if (!Arguments) return static_cast<int>(::GetLastError());
         auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Arguments); });
+        if (Count > 1 && 0 == ::wcscmp(Arguments[1], L"--guest-broker-host"))
+            return NanaBox::RunGuestFilesystemHost(Count,Arguments);
         if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--self-test-checkpoint-storage"))
         {
             if (Count != 3) return ERROR_INVALID_PARAMETER;

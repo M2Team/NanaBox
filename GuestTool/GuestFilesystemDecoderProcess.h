@@ -200,7 +200,7 @@ namespace NanaBox::GuestFilesystemRpc
         DWORD ProcessId() const noexcept { return ::GetProcessId(ProcessHandle()); }
         void Resume()
         {
-            if (Stopping.load() || ::WaitForSingleObject(Parent.Value, 0) != WAIT_TIMEOUT)
+            if (Stopping.load() || !Owners->DesktopOwner->IsAlive() || ::WaitForSingleObject(Parent.Value, 0) != WAIT_TIMEOUT)
                 throw Error("Decoder is already started or its Launcher has exited", ERROR_INVALID_STATE);
             bool Expected = false;
             if (!Started.compare_exchange_strong(Expected, true))
@@ -215,7 +215,7 @@ namespace NanaBox::GuestFilesystemRpc
         bool IsLive() const noexcept
         {
             auto Child = ProcessHandle();
-            return Child && Started.load() && !Stopping.load() && ::WaitForSingleObject(Child, 0) == WAIT_TIMEOUT &&
+            return Child && Started.load() && !Stopping.load() && Owners->DesktopOwner->IsAlive() && ::WaitForSingleObject(Child, 0) == WAIT_TIMEOUT &&
                 ::WaitForSingleObject(Parent.Value, 0) == WAIT_TIMEOUT;
         }
         bool StopAndWait(DWORD TimeoutMilliseconds) noexcept
@@ -226,7 +226,7 @@ namespace NanaBox::GuestFilesystemRpc
         void Authorize(Caller const& Identity) const
         {
             auto Child = ProcessHandle();
-            if (!Child || !Started.load() || Stopping.load() || Identity.ProcessId() != ::GetProcessId(Child) ||
+            if (!Child || !Started.load() || Stopping.load() || !Owners->DesktopOwner->IsAlive() || Identity.ProcessId() != ::GetProcessId(Child) ||
                 ::WaitForSingleObject(Child, 0) != WAIT_TIMEOUT || ::WaitForSingleObject(Parent.Value, 0) != WAIT_TIMEOUT ||
                 !Identity.IsUser(Owners->TokenOwner->UserIdentity()))
                 throw Error("The caller is not this live decoder", ERROR_ACCESS_DENIED);

@@ -258,11 +258,12 @@ namespace
         auto Host = Store.Root / (L"Host-" + std::wstring(::FromGuid(Id).c_str()));
         CreateProtectedDirectory(Host);
         Fs::path Source(::GetCurrentProcessModulePath());
-        for (auto Filename : {L"NanaBox.exe", L"resources.pri", L"Mile.Xaml.Styles.SunValley.xbf"})
+        for (auto Filename : {L"NanaBox.exe", L"NanaBox.DesktopHost.exe", L"resources.pri", L"Mile.Xaml.Styles.SunValley.xbf"})
         {
             auto Input = Source.parent_path() / Filename;
             if (Fs::exists(Input)) { auto Output = Host / Filename; winrt::check_bool(::CopyFileW(Input.c_str(), Output.c_str(), TRUE)); Protect(Output); }
-            else if (std::wstring_view(Filename) == L"NanaBox.exe") throw winrt::hresult_invalid_argument(L"NanaBox.exe is required to install the service.");
+            else if (std::wstring_view(Filename) == L"NanaBox.exe" || std::wstring_view(Filename) == L"NanaBox.DesktopHost.exe")
+                throw winrt::hresult_invalid_argument(L"NanaBox.exe and NanaBox.DesktopHost.exe are required to install the service.");
         }
         auto Command = ::QuoteCommandLineArgument((Host / L"NanaBox.exe").wstring()) + L" --runtime-service " +
             ::QuoteCommandLineArgument(Store.Root.wstring()) + L" " + ::QuoteCommandLineArgument(Store.Name);

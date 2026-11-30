@@ -27,8 +27,10 @@ typedef NTSTATUS* PNTSTATUS;
 #include "WddmMapping.h"
 #include "WinFspLauncher.h"
 #include "WinFspGuestProfile.h"
+#include "GuestFilesystemBootstrap.h"
 #include "GuestFilesystemRpcConnection.h"
 #include "GuestFilesystemRpcPeer.h"
+#include "GuestFilesystemVolumeSecurity.h"
 
 #pragma comment(lib,"ws2_32.lib")
 #pragma comment(lib,"advapi32.lib")
@@ -69,24 +71,11 @@ namespace
         if(!module)throw ProtocolError("Cannot locate the loaded WinFsp module");
         return module;
     }
-    std::string CallerFileSecurity(bool readOnly)
+    std::string CallerFileSecurity(bool readOnly,bool confined)
     {
         Handle token;
-        if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.Value))
-            throw ProtocolError("Cannot query the filesystem caller identity");
-        DWORD bytes=0;
-        if(GetTokenInformation(token.Value,TokenUser,nullptr,0,&bytes)||GetLastError()!=ERROR_INSUFFICIENT_BUFFER||
-            bytes<sizeof(TOKEN_USER)||bytes>65536)
-            throw ProtocolError("Cannot query the filesystem caller identity");
-        std::vector<unsigned char> data(bytes);
-        if(!GetTokenInformation(token.Value,TokenUser,data.data(),bytes,&bytes))
-            throw ProtocolError("Cannot query the filesystem caller identity");
-        struct LocalString { LPWSTR Value=nullptr;~LocalString(){LocalFree(Value);} } sid;
-        if(!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(data.data())->User.Sid,&sid.Value))
-            throw ProtocolError("Cannot encode the filesystem caller identity");
-        // The VM's file metadata cannot choose the host access principals.
-        // A broker must launch this worker under the authorized caller token.
-        return std::string("D:P(A;;FA;;;SY)(A;;")+(readOnly?"0x1200a9":"FA")+";;;"+Utf8(sid.Value)+")";
+        if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.Value))throw ProtocolError("Cannot query the filesystem caller identity");
+        return NanaBox::GuestFilesystemRpc::VolumeFileSecurity(token.Value,readOnly,confined);
     }
     std::wstring Wide(std::string_view value)
     {
@@ -599,10 +588,63 @@ int wmain(int argc,wchar_t** argv)
 {
     try
     {
-        std::cout<<"NanaBox 9P2000.L filesystem\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp\n";
+        // Keep the status command machine-readable for management frontends.
+        if(!(argc>1&&std::wstring_view(argv[1])==L"--hosted-status"))
+            std::cout<<"NanaBox 9P2000.L filesystem\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp\n";
+        if(argc>1&&std::wstring_view(argv[1])==L"--guest-bootstrap")
+        {
+            // Reject ordinary interactive use before loading Launcher or touching
+            // protected registrations. The official Launcher supplies session 0.
+            (void)NanaBox::GuestFilesystemHosted::Arguments::Parse(argc,argv);
+            NanaBox::GuestFilesystemHosted::Handle token;
+            if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.Value))throw ProtocolError("Cannot identify bootstrap");
+            NanaBox::GuestFilesystemHosted::RequireSessionZero(GetCurrentProcess(),token.Value);
+            return NanaBox::GuestFilesystemHosted::RunBootstrap(argc,argv,LoadWinFsp());
+        }
+        if(argc>1&&std::wstring_view(argv[1])==L"--hosted-register")
+        {
+            if(argc!=8)throw ProtocolError("Specify hosted profile, managed VM, runtime store, service, user SID and host executable");
+            NanaBox::WinFsp::HostedGuestProfile profile{argv[2],argv[3],argv[4],argv[5],argv[6]};
+            NanaBox::WinFsp::GuestProfiles(LoadWinFsp(),NanaBox::GuestFilesystemHosted::Image(GetCurrentProcess())).RegisterHosted(profile,argv[7]);
+            return 0;
+        }
+        if(argc>1&&std::wstring_view(argv[1])==L"--hosted-retire")
+        {
+            if(argc!=3)throw ProtocolError("Specify a hosted profile to retire");
+            NanaBox::WinFsp::GuestProfiles(LoadWinFsp(),NanaBox::GuestFilesystemHosted::Image(GetCurrentProcess())).RetireHosted(argv[2]);
+            return 0;
+        }
+        if(argc>1&&std::wstring_view(argv[1])==L"--hosted-stop")
+        {
+            if(argc!=4)throw ProtocolError("Specify hosted profile and instance");
+            return static_cast<int>(NanaBox::GuestFilesystemHosted::StopBootstrap(LoadWinFsp(),argv[2],argv[3]));
+        }
+        if(argc>1&&std::wstring_view(argv[1])==L"--hosted-status")
+        {
+            if(argc!=4)throw ProtocolError("Specify hosted profile and instance");
+            auto state=NanaBox::GuestFilesystemHosted::QueryBootstrap(LoadWinFsp(),argv[2],argv[3]);
+            // All strings are fixed protocol literals; no path or guest text is
+            // interpolated into this JSON document.
+            std::cout<<"{\"Version\":1,\"Success\":true,\"Phase\":\""<<state.Phase()
+                <<"\",\"InstancePresent\":"<<(state.InstancePresent?"true":"false")
+                <<",\"Initialized\":"<<(state.Initialized?"true":"false")
+                <<",\"Completed\":"<<(state.Completed?"true":"false")<<"}\n";
+            return 0;
+        }
+        if(argc>1&&std::wstring_view(argv[1])==L"--hosted-start")
+        {
+            if(argc!=5)throw ProtocolError("Specify hosted profile, instance and mount target");
+            NanaBox::GuestFilesystemHosted::StartBootstrap(LoadWinFsp(),argv[2],argv[3],argv[4]);
+            return 0;
+        }
         if(argc==2&&std::wstring_view(argv[1])==L"--help")
         {
             std::cout<<"Usage: nanabox-plan9-winfsp --hvsocket PORT SHARE MOUNTPOINT [--read-only] [--all-users] [--stop-event NAME --busy-event NAME]\n"
+                <<"       nanabox-plan9-winfsp --hosted-register PROFILE_GUID MANAGED_GUID STORE SERVICE USER_SID HOST_EXE\n"
+                <<"       nanabox-plan9-winfsp --hosted-start PROFILE_GUID INSTANCE_GUID MOUNTPOINT\n"
+                <<"       nanabox-plan9-winfsp --hosted-stop PROFILE_GUID INSTANCE_GUID\n"
+                <<"       nanabox-plan9-winfsp --hosted-status PROFILE_GUID INSTANCE_GUID\n"
+                <<"       nanabox-plan9-winfsp --hosted-retire PROFILE_GUID\n"
                 <<"       nanabox-plan9-winfsp --guest RUNTIME_GUID PORT SHARE MOUNTPOINT [--read-write] [--volume-prefix VM_ALIAS] [--broker-endpoint ENDPOINT]\n"
                 <<"       nanabox-plan9-winfsp --launcher-list\n"
                 <<"       nanabox-plan9-winfsp --launcher-status|--launcher-stop PROFILE_GUID INSTANCE_GUID\n"
@@ -732,7 +774,7 @@ int wmain(int argc,wchar_t** argv)
         auto options=std::string("uid=-1,gid=-1,FileInfoTimeout=0,DirInfoTimeout=0,FileSystemName=NanaBox9P,volname=NanaBox9P-")+std::to_string(GetCurrentProcessId());
         if(!volumeAlias.empty())options+=",VolumePrefix=/vm$/"+volumeAlias;
         if(allUsers)options+=readOnly?",FileSecurity=D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)":",FileSecurity=D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1301bf;;;BU)";
-        else if(guest||!volumeAlias.empty())options+=",FileSecurity="+CallerFileSecurity(readOnly);
+        else if(guest||!volumeAlias.empty())options+=",FileSecurity="+CallerFileSecurity(readOnly,!brokerEndpoint.empty());
         std::vector<std::string> args{"nanabox-plan9-winfsp","-f","-o",options,mount};
         std::vector<char*> raw;for(auto& arg:args)raw.push_back(arg.data());
         auto ops=Operations();

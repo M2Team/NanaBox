@@ -146,11 +146,11 @@ namespace NanaBox::WinFsp
             if(status==ERROR_SUCCESS&&type==REG_LINK)throw std::runtime_error("Registry links cannot contain guest profiles");
             Trust(key,SE_REGISTRY_KEY,KEY_SET_VALUE|KEY_CREATE_SUB_KEY|KEY_CREATE_LINK|DELETE|WRITE_DAC|WRITE_OWNER,false);
         }
-        bool OpenOwned(std::wstring const& name,Key& key)const
+        bool OpenOwned(std::wstring const& name,Key& key,bool modify=true)const
         {
             auto path=std::wstring(Base)+L"\\"+name;
             auto status=RegOpenKeyExW(HKEY_LOCAL_MACHINE,path.c_str(),REG_OPTION_OPEN_LINK,
-                KEY_QUERY_VALUE|KEY_SET_VALUE|READ_CONTROL|KEY_WOW64_64KEY,&key.Value);
+                KEY_QUERY_VALUE|READ_CONTROL|KEY_WOW64_64KEY|(modify?KEY_SET_VALUE:0),&key.Value);
             if(status==ERROR_FILE_NOT_FOUND)return false;
             Win32(status);CheckRegistry(key.Value);
             wchar_t marker[128]{};DWORD bytes=sizeof(marker);
@@ -354,6 +354,32 @@ namespace NanaBox::WinFsp
                 L"\" "+(profile.ReadOnly?L"--read-only":L"--read-write");
             return result;
         }
+        static std::wstring HostedClassName(std::wstring_view profile,HostedProfileRole role)
+        {
+            if(role!=HostedProfileRole::Bootstrap&&role!=HostedProfileRole::Host)throw std::runtime_error("Invalid hosted profile role");
+            return HostedClass(profile,role==HostedProfileRole::Host);
+        }
+        static std::wstring HostedExecutable(std::wstring_view profile,HostedProfileRole role)
+        {
+            GuestProfiles reader(nullptr,L"");Key key;
+            if(!reader.OpenOwned(HostedClassName(profile,role),key,false))throw std::runtime_error("The hosted profile is not registered");
+            auto read=[&](wchar_t const* field)
+            {
+                DWORD bytes=0;Win32(RegGetValueW(key.Value,nullptr,field,RRF_RT_REG_SZ,nullptr,nullptr,&bytes));
+                if(bytes<sizeof(wchar_t)||bytes>65536||bytes%sizeof(wchar_t))throw std::runtime_error("Invalid hosted executable registration");
+                std::vector<wchar_t> text(bytes/sizeof(wchar_t));auto capacity=bytes;
+                Win32(RegGetValueW(key.Value,nullptr,field,RRF_RT_REG_SZ,nullptr,text.data(),&bytes));
+                if(bytes<sizeof(wchar_t)||bytes>capacity||bytes%sizeof(wchar_t)||text[bytes/sizeof(wchar_t)-1]!=0)
+                    throw std::runtime_error("Invalid hosted executable registration");
+                auto count=bytes/sizeof(wchar_t);
+                if(std::find(text.begin(),text.begin()+count-1,L'\0')!=text.begin()+count-1)
+                    throw std::runtime_error("Invalid hosted executable registration");
+                return std::wstring(text.data(),count-1);
+            };
+            if(read(L"RunAs")!=(role==HostedProfileRole::Host?L"LocalSystem":L"."))
+                throw std::runtime_error("The hosted profile has an unexpected execution identity");
+            return read(L"Executable");
+        }
         static PreparedHostedGuestProfile PrepareHosted(HostedGuestProfile const& profile)
         {
             auto id=Launcher::CanonicalId(profile.Id),managed=Launcher::CanonicalId(profile.ManagedId);
@@ -400,7 +426,10 @@ namespace NanaBox::WinFsp
             Key existingBootstrap,existingHost;
             if(OpenOwned(prepared.BootstrapClass,existingBootstrap)||OpenOwned(prepared.HostClass,existingHost))
                 throw std::runtime_error("Retire the existing hosted pair before registering a replacement");
-            RequireIdle(prepared.BootstrapClass);RequireIdle(prepared.HostClass);
+            // These are new protected class keys, not replacement records.
+            // This lifecycle deletes a class only after proving idle, so a new
+            // registration need not stop mounts belonging to other classes.
+            // Administrative deletion outside this lifecycle is not supported.
             Key bootstrap,host;
             try
             {
@@ -454,7 +483,7 @@ namespace NanaBox::WinFsp
                 KEY_CREATE_SUB_KEY|KEY_QUERY_VALUE|READ_CONTROL|KEY_WOW64_64KEY,&parent.Value));CheckRegistry(parent.Value);
             Key existing;
             if(OpenOwned(prepared.ClassName,existing))throw std::runtime_error("Retire the existing profile before registering a replacement");
-            RequireIdle(prepared.ClassName);
+            // A new class does not modify any existing active registration.
             std::wstring sddl=L"O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)";
             for(auto const& sid:prepared.Principals)sddl+=L"(A;;KR;;;"+sid+L")";
             Local security;if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&security.Value,nullptr))
