@@ -74,6 +74,7 @@
     <ClInclude Include="RuntimeControl.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeControlProtocol.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemHost.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemDesktopLaunch.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeStorageTrust.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemRuntimeBinding.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="AbsolutePath.h" />

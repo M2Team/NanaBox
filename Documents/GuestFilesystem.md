@@ -85,6 +85,19 @@ WinFSP supplies filesystem callbacks, UNC prefix registration and the filesystem
 
 The existing WinFsp network provider is not a server-root inventory API: its [NPOpenEnum implementation](https://github.com/winfsp/winfsp/blob/master/src/dll/np.c) supports `RESOURCE_CONNECTED` and `RESOURCE_CONTEXT`, and rejects other scopes including `RESOURCE_GLOBALNET`. Its volume enumeration must not be treated as an authorization-filtered list of running VMs. NanaBox server-root browsing therefore still needs an authorized inventory and appropriate Windows namespace integration; mounting individual UNC aliases alone does not satisfy that requirement.
 
+Enabled approvals reserve their alias within the protected runtime-service
+catalog, including while a VM is stopped. Alias comparison uses Windows ordinal
+case-insensitive Unicode comparison. A second VM cannot reserve the same name,
+even for different users; a UNC prefix must identify one VM. Approval checks
+this in the same catalog transaction before publication. Mount authorization
+also checks the reservation on every protected policy read, so conflicting
+legacy records fail closed rather than selecting one VM. Revocation does not
+scan other approvals and remains possible when their metadata is damaged.
+This catalog rule does not implement server-root browsing or coordinate aliases
+across independently installed test services. Changing an approval also does
+not prove that an older mounted prefix has disappeared: mount lifecycle
+integration must confirm its actual removal before reusing that prefix.
+
 ## Transport and trust boundaries
 
 The guest service listens on port 27458 using a Parent-only Hyper-V socket on Windows, or a vsock listener restricted to host CID 2 on Linux. This endpoint always enforces read-only access, even with `-allow-write`. Explicitly enabling writes adds a separate endpoint on port 27459. Read/write host profiles select that second endpoint; both listeners must bind before readiness is reported, and they share a total limit of 32 connections. Failure to bind either required listener fails startup instead of announcing partial readiness. There is no automatic TCP fallback. `-test-tcp` accepts only a literal loopback address, retains its single endpoint and requested access mode, and is for isolated tests, not guest deployment.
@@ -407,7 +420,7 @@ hosted entry pins the adjacent protected `NanaBox.DesktopHost.exe` and uses it
 to create the private window station and desktop. The main broker never changes
 its own process window station. The small SYSTEM/session-zero helper checks for
 one actual thread before switching its own station, restores its previous
-station, then holds the new objects until the decoder lifetime ends. The same
+station and thread desktop, then holds the new objects until the decoder lifetime ends. The same
 pair is moved into the session after authorization. An already queued
 cancellation never resumes the child and reports success only after its actual
 exit.
@@ -417,7 +430,7 @@ handles: ready, stop, and a synchronize-only handle to the actual broker process
 Only these four handles appear in the child inheritance list. The section
 contains host-created descriptors and a random new station name, never a guest
 request. The helper is assigned atomically to a one-process job with kill on
-close and may not create children. It does not initialize XAML, COM, RPC or WinFsp.
+close and no breakaway permission. It does not initialize XAML, COM, RPC or WinFsp.
 Setup waits are bounded and observe cancellation. Unexpected helper exit denies
 new decoder authorization and revokes the session. The helper image remains
 pinned for that lifetime. Service installation deploys it beside the protected
@@ -429,6 +442,20 @@ or an interactive desktop handle. Windows chooses the noninteractive logon
 session's initial station before the helper creates its private objects; see
 [desktop selection](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw)
 and [window-station connection rules](https://learn.microsoft.com/en-us/windows/win32/winstation/process-connection-to-a-window-station).
+
+The trusted desktop holder does not use the process-creation child-policy
+attribute: a SYSTEM/session-zero probe on Windows 10 reached its entry point
+with the explicit handle list and single-process job, but failed during DLL
+initialization with `STATUS_DLL_INIT_FAILED` when that attribute alone was
+added. The holder still receives only SYSTEM-created descriptors and control
+handles, never guest file traffic. The restricted filesystem decoder is a
+separate security boundary and retains its child-process mitigation; this
+holder-specific launch change does not relax decoder authorization checks.
+
+The SYSTEM setup thread is not left on the decoder's desktop. Both station and
+thread associations are restored before success is signaled; restoration failure
+fails setup. This accounts for [CreateDesktop's thread association](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-createdesktopw),
+rather than assuming that restoring the process window station restores both.
 
 The Host creates SYSTEM-owned Initialized, Busy and Completed events. Users have
 only synchronize/read-control rights to those results and can modify only their
@@ -450,6 +477,21 @@ can return ERROR_IO_PENDING. Busy/timeout do not mean the mount has exited.
 `--hosted-start` acknowledges process creation, not initialization. Registration
 requires an administrator and protected local executables. These backend
 commands do not replace application settings or install a Guest Tool in a VM.
+
+The management frontend can request `NanaBox.exe --guest-files-desktop-start
+PROFILE_GUID INSTANCE_GUID MOUNTPOINT`. This delegates the fixed
+`--hosted-start` command to the existing unelevated Explorer desktop through
+the [Windows Shell automation API](https://learn.microsoft.com/en-us/windows/win32/shell/samples-execinexplorer).
+The desktop must belong to the same Windows account and session. The registered
+frontend image is pinned before dispatch; an impersonating caller, another
+account's desktop, an elevated shell or a missing desktop is refused. There is
+no elevated launch fallback or stored credential. The automation code belongs
+to the management application, not the restricted filesystem decoder; its Shell
+and USER dependencies are not added to the decoder's startup imports.
+Shell dispatch success does not confirm that the
+normal-user process started or that a volume initialized; status and actual
+namespace access remain separate checks. This command provides the launch
+boundary for management integration, not a complete mount management UI.
 
 `--hosted-status PROFILE_GUID INSTANCE_GUID` returns a single JSON document on
 standard output. `Phase` is `NotRunning`, `Starting`, `Initialized`, or

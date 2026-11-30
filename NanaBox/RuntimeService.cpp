@@ -751,6 +751,11 @@ nlohmann::json NanaBox::ReadRuntimeGuestFilesystemState(std::wstring const& Root
         {
             for (auto const& Entry : Data.at("Machines"))
                 if (winrt::guid(Entry.at("Id").get<std::string>()) == winrt::guid(ManagedId)) { Selected = Entry; ++Count; }
+            if(Count==1)
+            {
+                auto Access=RequireApprovedGuestFilesystemAccess(Selected.at("GuestFilesystemApproval"),Sid);
+                ValidateGuestFilesystemAliasReservation(Data.at("Machines"),Selected.at("Id").get<std::string>(),Access);
+            }
         }, false, 1000);
         if (Count != 1) throw winrt::hresult_access_denied(L"The managed virtual machine identity is ambiguous or missing.");
         return Selected;
@@ -872,6 +877,9 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
                 try { Approval = UpdateGuestFilesystemApproval(Entry.value("GuestFilesystemApproval", Json()), Expected, Access); }
                 catch (GuestFilesystemApprovalConflict const&)
                 { throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH), L"Guest file access approval changed; reload it before applying changes."); }
+                try {ValidateGuestFilesystemAliasReservation(Data.at("Machines"),Entry.at("Id").get<std::string>(),Access);}
+                catch(GuestFilesystemAliasConflict const&)
+                {throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_DUP_NAME),L"Another virtual machine already uses this guest file access name.");}
                 Entry["GuestFilesystemApproval"] = Approval; Found = true; break;
             }
         });

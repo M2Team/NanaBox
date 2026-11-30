@@ -64,7 +64,7 @@ static DWORD CreateObjects(NBGFS_DESKTOP_SETUP* request,HANDLE parent,HANDLE sto
     HWINSTA* station,HDESK* desktop)
 {
     static const WCHAR prefix[]=L"NanaBox.GuestFiles.";
-    SIZE_T i;DWORD error;HWINSTA previous;
+    SIZE_T i;DWORD error;HWINSTA previous;HDESK previousDesktop;
     SECURITY_ATTRIBUTES stationAttributes,desktopAttributes;
     if(request->Magic!=NBGFS_DESKTOP_MAGIC||request->Size!=sizeof(*request))return ERROR_INVALID_DATA;
     for(i=0;i<ARRAYSIZE(prefix)-1;++i)if(request->Name[i]!=prefix[i])return ERROR_INVALID_NAME;
@@ -78,6 +78,7 @@ static DWORD CreateObjects(NBGFS_DESKTOP_SETUP* request,HANDLE parent,HANDLE sto
     if(!ValidDescriptor(request->StationSecurity,request->StationBytes)||
         !ValidDescriptor(request->DesktopSecurity,request->DesktopBytes))return ERROR_INVALID_SECURITY_DESCR;
     previous=GetProcessWindowStation();if(!previous)return ERROR_INVALID_HANDLE;
+    previousDesktop=GetThreadDesktop(GetCurrentThreadId());if(!previousDesktop)return ERROR_INVALID_HANDLE;
     stationAttributes.nLength=sizeof(stationAttributes);stationAttributes.lpSecurityDescriptor=request->StationSecurity;stationAttributes.bInheritHandle=FALSE;
     desktopAttributes.nLength=sizeof(desktopAttributes);desktopAttributes.lpSecurityDescriptor=request->DesktopSecurity;desktopAttributes.bInheritHandle=FALSE;
     *station=CreateWindowStationW(request->Name,CWF_CREATE_ONLY,WINSTA_ALL_ACCESS|READ_CONTROL,&stationAttributes);
@@ -87,6 +88,9 @@ static DWORD CreateObjects(NBGFS_DESKTOP_SETUP* request,HANDLE parent,HANDLE sto
     *desktop=CreateDesktopW(L"Default",NULL,NULL,0,0x01ff|READ_CONTROL,&desktopAttributes);
     error=*desktop?ERROR_SUCCESS:GetLastError();
     if(!SetProcessWindowStation(previous))return GetLastError();
+    // CreateDesktop can assign its new desktop to this SYSTEM thread. Restore
+    // that association as well; the holder must not run on the decoder's desk.
+    if(GetThreadDesktop(GetCurrentThreadId())!=previousDesktop&&!SetThreadDesktop(previousDesktop))return GetLastError();
     return error;
 }
 

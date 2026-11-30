@@ -209,14 +209,17 @@ namespace NanaBox::GuestFilesystemRpc
                     throw Error("Cannot pass desktop setup controls",::GetLastError());
                 values[i]=inherited[i].Value;
             }
-            SIZE_T bytes=0;::InitializeProcThreadAttributeList(nullptr,3,0,&bytes);
+            SIZE_T bytes=0;::InitializeProcThreadAttributeList(nullptr,2,0,&bytes);
             std::vector<BYTE> storage(bytes);auto list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-            if(!::InitializeProcThreadAttributeList(list,3,0,&bytes))throw Error("Cannot prepare desktop setup attributes",::GetLastError());
+            if(!::InitializeProcThreadAttributeList(list,2,0,&bytes))throw Error("Cannot prepare desktop setup attributes",::GetLastError());
             struct AttributeList{LPPROC_THREAD_ATTRIBUTE_LIST Value;~AttributeList(){::DeleteProcThreadAttributeList(Value);}} listOwner{list};
-            DWORD childPolicy=PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
+            // This trusted SYSTEM holder receives no guest bytes. Its one-
+            // process, non-breakaway job constrains process creation. Adding
+            // the child-process-policy attribute caused STATUS_DLL_INIT_FAILED
+            // before helper entry on the tested Windows 10 host. The separate
+            // restricted decoder retains its own strict child-process policy.
             if(!::UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,values,sizeof(values),nullptr,nullptr)||
-                !::UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,&Remote->Job.Value,sizeof(HANDLE),nullptr,nullptr)||
-                !::UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,&childPolicy,sizeof(childPolicy),nullptr,nullptr))
+                !::UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_JOB_LIST,&Remote->Job.Value,sizeof(HANDLE),nullptr,nullptr))
                 throw Error("Cannot isolate desktop setup process",::GetLastError());
             auto executable=Remote->Image.Path();auto command=L"\""+executable+L"\" --decoder-desktop-setup";
             for(auto value:values)command+=L" "+std::to_wstring(reinterpret_cast<ULONG_PTR>(value));
@@ -272,6 +275,8 @@ namespace NanaBox::GuestFilesystemRpc
             auto StationAttributes = StationSecurity.Attributes(), DesktopAttributes = DesktopSecurity.Attributes();
             auto Previous = ::GetProcessWindowStation();
             if (!Previous) throw Error("Cannot retain decoder setup window station", ERROR_INVALID_HANDLE);
+            auto PreviousDesktop=::GetThreadDesktop(::GetCurrentThreadId());
+            if(!PreviousDesktop)throw Error("Cannot retain decoder setup thread desktop",ERROR_INVALID_HANDLE);
             WindowStation.Value = ::CreateWindowStationW(Name.c_str(), CWF_CREATE_ONLY, WINSTA_ALL_ACCESS | READ_CONTROL, &StationAttributes);
             if (!WindowStation.Value) throw Error("Cannot create private decoder window station", ::GetLastError());
             // Creating a new object does not switch the process station (the
@@ -286,6 +291,8 @@ namespace NanaBox::GuestFilesystemRpc
             // Restore before throwing or allowing any listener/child code to run.
             if (!::SetProcessWindowStation(Previous))
                 throw Error("Cannot restore headless setup window station; exit the setup helper", ::GetLastError());
+            if(::GetThreadDesktop(::GetCurrentThreadId())!=PreviousDesktop&&!::SetThreadDesktop(PreviousDesktop))
+                throw Error("Cannot restore setup thread desktop; exit the setup helper",::GetLastError());
             if (!Desktop.Value) throw Error("Cannot create private decoder desktop", DesktopError);
             QualifiedName = Name + L"\\Default";
         }

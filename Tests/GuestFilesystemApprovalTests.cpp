@@ -36,7 +36,10 @@ namespace
         bool Threw = false;
         try { Operation(); }
         catch (NanaBox::GuestFilesystemApprovalConflict const&) { Threw = true; }
-        catch (...) {}
+        catch (NanaBox::GuestFilesystemAliasConflict const&) { Threw = true; }
+        catch (std::exception const& Error)
+        { std::cerr << "UNEXPECTED: " << Label << ": " << Error.what() << '\n'; }
+        catch (...) { std::cerr << "UNEXPECTED: " << Label << ": non-standard exception\n"; }
         Check(Threw, Label);
     }
 
@@ -145,6 +148,69 @@ namespace
             (void)NanaBox::UpdateGuestFilesystemApproval(json(), json(Maximum), EnabledAccess());
         });
     }
+
+    json Machine(char const* Id, NanaBox::GuestFilesystemAccessConfiguration const& Access)
+    {
+        return {{"Id", Id}, {"GuestFilesystemApproval", {
+            {"Revision", 1}, {"Access", NanaBox::FromGuestFilesystemAccess(Access)}}}};
+    }
+
+    void TestAliasReservations()
+    {
+        auto Candidate = EnabledAccess();
+        auto Other = EnabledAccess();
+        Other.AuthorizedUserSids = {"S-1-5-21-999-888-777-1002"};
+        json Machines = json::array({Machine("other-vm", Other)});
+        auto Before = Machines;
+        Conflict("an exact alias is globally reserved", [&] {
+            NanaBox::ValidateGuestFilesystemAliasReservation(Machines, "candidate-vm", Candidate);
+        });
+        Check(Machines == Before, "alias conflict leaves the protected catalog object unchanged");
+
+        Other.Alias = "guest-资料";
+        Machines = json::array({Machine("other-vm", Other)});
+        Conflict("ordinal case-insensitive alias conflicts across different users", [&] {
+            NanaBox::ValidateGuestFilesystemAliasReservation(Machines, "candidate-vm", Candidate);
+        });
+
+        Candidate.Alias = "Ångström";
+        Other.Alias = "ångström";
+        Machines = json::array({Machine("other-vm", Other)});
+        Conflict("Unicode case variants conflict using ordinal comparison", [&] {
+            NanaBox::ValidateGuestFilesystemAliasReservation(Machines, "candidate-vm", Candidate);
+        });
+
+        Machines = json::array({Machine("candidate-vm", Candidate)});
+        bool SelfUpdateAllowed = true;
+        try { NanaBox::ValidateGuestFilesystemAliasReservation(Machines, "candidate-vm", Candidate); }
+        catch (...) { SelfUpdateAllowed = false; }
+        Check(SelfUpdateAllowed, "updating the current VM approval does not conflict with itself");
+
+        auto Disabled = Other;
+        Disabled.Enabled = false;
+        Machines = json::array({Machine("other-vm", Disabled)});
+        bool DisabledNameAvailable = true;
+        try { NanaBox::ValidateGuestFilesystemAliasReservation(Machines, "candidate-vm", Candidate); }
+        catch (...) { DisabledNameAvailable = false; }
+        Check(DisabledNameAvailable, "disabled approvals do not reserve an alias");
+
+        auto Damaged = json{{"Id", "damaged-vm"}, {"GuestFilesystemApproval", {
+            {"Revision", "invalid"}, {"Access", json::object()}}}};
+        Machines = json::array({Damaged});
+        NanaBox::GuestFilesystemAccessConfiguration Revoked;
+        bool RevocationSkippedDamagedOther = true;
+        try { NanaBox::ValidateGuestFilesystemAliasReservation(Machines, "candidate-vm", Revoked); }
+        catch (...) { RevocationSkippedDamagedOther = false; }
+        Check(RevocationSkippedDamagedOther, "revocation does not inspect damaged unrelated approvals");
+
+        Machines = json::array({json{{"Id", "damaged-vm"}, {"GuestFilesystemApproval", {
+            {"Revision", 1}, {"Access", json{{"Enabled", true}, {"ReadOnly", "invalid"}}}}}}});
+        auto DamagedBefore = Machines;
+        Reject("enabled approval with damaged access fails closed", [&] {
+            NanaBox::ValidateGuestFilesystemAliasReservation(Machines, "candidate-vm", Candidate);
+        });
+        Check(Machines == DamagedBefore, "damaged enabled approval check does not mutate catalog");
+    }
 }
 
 int main()
@@ -153,6 +219,7 @@ int main()
     TestRevisionAndRevoke();
     TestStaleRevisionAndProtectedRecordValidation();
     TestRevisionTypeAndOverflowRejection();
+    TestAliasReservations();
     std::cout << Cases << " GuestFilesystemApproval checks; " << Failures << " failed\n";
     return Failures == 0 ? 0 : 1;
 }

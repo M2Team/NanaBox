@@ -25,6 +25,7 @@
 #include "RuntimeControl.h"
 #include "RuntimeService.h"
 #include "GuestFilesystemHost.h"
+#include "GuestFilesystemDesktopLaunch.h"
 #include "PowerTransition.h"
 #include "Plan9Reconciliation.h"
 #include "CheckpointTree.h"
@@ -130,6 +131,18 @@ int WINAPI wWinMain(
         auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Arguments); });
         if (Count > 1 && 0 == ::wcscmp(Arguments[1], L"--guest-broker-host"))
             return NanaBox::RunGuestFilesystemHost(Count,Arguments);
+        if (Count > 1 && 0 == ::wcscmp(Arguments[1], L"--guest-files-desktop-start"))
+        {
+            if (Count != 5) return ERROR_INVALID_PARAMETER;
+            try
+            {
+                NanaBox::GuestFilesystemHosted::StartBootstrapFromDesktop(Arguments[2],Arguments[3],Arguments[4]);
+                return ERROR_SUCCESS;
+            }
+            catch (NanaBox::GuestFilesystemHosted::Failure const& Failure) { return static_cast<int>(Failure.Code); }
+            catch (std::bad_alloc const&) { return ERROR_NOT_ENOUGH_MEMORY; }
+            catch (...) { return ERROR_INVALID_PARAMETER; }
+        }
         if (Count > 1 && 0 == ::_wcsicmp(Arguments[1], L"--self-test-checkpoint-storage"))
         {
             if (Count != 3) return ERROR_INVALID_PARAMETER;
