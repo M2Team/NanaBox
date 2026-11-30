@@ -51,8 +51,12 @@ jobs:
               apk add --no-cache g++ libstdc++-dev musl-dev linux-headers openssl-dev openssl-libs-static boost-dev nlohmann-json python3 pkgconf binutils
               g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror Tests/GuestLinuxRandomTests.cpp -Wl,--wrap=fstat -o /tmp/guest-linux-random-tests
               /tmp/guest-linux-random-tests
-              musl_version=$(apk info -v musl | sed -n "s/^musl-\([0-9]*\.[0-9]*\.[0-9]*\)-r[0-9]*$/\1/p")
-              test -n "$musl_version"
+              musl_package=$(apk info --installed -v musl)
+              musl_version=$(printf "%s\n" "$musl_package" | sed -n "s/^musl-\([0-9]*\.[0-9]*\.[0-9]*\)-r[0-9]*$/\1/p")
+              if test -z "$musl_version"; then
+                printf "Cannot determine installed musl source version from: %s\n" "$musl_package" >&2
+                exit 1
+              fi
               python3 GuestTool/CollectLinuxGuestLicenses.py --output /out/notices --musl-version "$musl_version"
               sh GuestTool/BuildLinuxGuestPackage.sh --output /out/linux-guest --license-directory /out/notices
               tar -czf /out/nanabox-linux-guest.tar.gz -C /out/linux-guest .
