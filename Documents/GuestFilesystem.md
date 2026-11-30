@@ -296,3 +296,30 @@ point or an authorized mounted filesystem.
 
 References: [WinFsp service architecture](https://winfsp.dev/doc/WinFsp-Service-Architecture/)
 and [Launcher API](https://winfsp.dev/doc/WinFsp-API-launch.h/).
+
+## Native approval and live runtime binding
+
+`ReadRuntimeGuestFilesystemState` is a privileged native API for a broker with
+an independently authenticated primary user token. It obtains the caller SID
+from Windows, requires that exact account in protected approval, and never
+accepts a caller SID from guest messages or VM preferences. It validates the
+service registration, existing catalog, unique managed GUID, exact protected
+configuration snapshot, installed worker image and matching VM name. A missing
+catalog is rejected without initialization. Worker access uses query and
+synchronize rights only; this read API does not request process termination.
+
+The API derives the owner PID and creation time from a retained live process
+handle, queries Status through the owner-pinned client, then performs a final Status query requiring the same full runtime epoch.
+Only after that query does it reread and compare protected approval and
+configuration identity, rejecting revocation during the final status call. Paused,
+stopping, restart-pending, special partition IDs and changed approvals are
+rejected. `BindGuestFilesystemRuntime` returns only the runtime tuple, approval
+revision, ready flag, access mode and alias, without configuration paths or
+account inventories. Account authorization happens before snapshot/runtime I/O.
+Catalog locking and HCS status are separate operations, so this is not an atomic
+transaction with future worker or approval changes. The broker must continue
+checking authoritative state and revoke an old session when it changes.
+
+These APIs are not yet wired into the `BrokerSession` / Launcher caller path.
+Synthetic mapper tests and static reader review do not prove a deployed SYSTEM
+broker, a live guest mount, or the runtime behavior of catalog/SCM races.

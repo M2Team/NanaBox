@@ -18,6 +18,11 @@ on:
       - 'NanaBox/NanaBox.Configuration.Specification.h'
       - 'NanaBox/RuntimeService.cpp'
       - 'NanaBox/RuntimeService.h'
+      - 'NanaBox/RuntimeControlClient.*'
+      - 'NanaBox/RuntimeControlProtocol.h'
+      - 'NanaBox/RuntimeStorageTrust.h'
+      - 'NanaBox/GuestFilesystemRuntimeBinding.h'
+      - 'NanaBox/AbsolutePath.*'
       - 'NanaBox/NanaBox.vcxproj'
       - 'Documents/ConfigurationSchema.json'
       - 'Documents/GuestFilesystem.md'
@@ -32,6 +37,9 @@ on:
       - 'Tests/GuestFilesystemRpcIntegration*'
       - 'Tests/GuestFilesystemRpcServer*'
       - 'Tests/GuestFilesystemDecoder*'
+      - 'Tests/RuntimeControlClient.Tests.*'
+      - 'Tests/RuntimeStorageTrust.Tests.*'
+      - 'Tests/GuestFilesystemRuntimeBinding.Tests.*'
       - 'Tests/SocketTransferTests*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
@@ -54,6 +62,11 @@ on:
       - 'NanaBox/NanaBox.Configuration.Specification.h'
       - 'NanaBox/RuntimeService.cpp'
       - 'NanaBox/RuntimeService.h'
+      - 'NanaBox/RuntimeControlClient.*'
+      - 'NanaBox/RuntimeControlProtocol.h'
+      - 'NanaBox/RuntimeStorageTrust.h'
+      - 'NanaBox/GuestFilesystemRuntimeBinding.h'
+      - 'NanaBox/AbsolutePath.*'
       - 'NanaBox/NanaBox.vcxproj'
       - 'Documents/ConfigurationSchema.json'
       - 'Documents/GuestFilesystem.md'
@@ -68,6 +81,9 @@ on:
       - 'Tests/GuestFilesystemRpcIntegration*'
       - 'Tests/GuestFilesystemRpcServer*'
       - 'Tests/GuestFilesystemDecoder*'
+      - 'Tests/RuntimeControlClient.Tests.*'
+      - 'Tests/RuntimeStorageTrust.Tests.*'
+      - 'Tests/GuestFilesystemRuntimeBinding.Tests.*'
       - 'Tests/SocketTransferTests*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
@@ -123,6 +139,16 @@ jobs:
           ./Tests/GuestFilesystemUsersTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemUsersTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./Tests/GuestFilesystemApproval.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemApprovalTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test runtime control, protected storage and binding
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./Tests/RuntimeControlClient.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'RuntimeControlClientTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/RuntimeStorageTrust.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'RuntimeStorageTrustTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemRuntimeBinding.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemRuntimeBindingTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test authenticated local RPC and socket transfer
         if: runner.os == 'Windows'

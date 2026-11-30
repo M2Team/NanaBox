@@ -224,6 +224,7 @@
     <ClInclude Include="RuntimeControl.h" />
     <ClInclude Include="RuntimeControlProtocol.h" />
     <ClInclude Include="RuntimeStorageTrust.h" />
+    <ClInclude Include="GuestFilesystemRuntimeBinding.h" />
     <ClInclude Include="AbsolutePath.h" />
     <ClInclude Include="GuestFilesystemAccess.h" />
     <ClInclude Include="GuestFilesystemApproval.h" />

@@ -65,6 +65,7 @@
     <ClInclude Include="RuntimeControl.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeControlProtocol.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="RuntimeStorageTrust.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemRuntimeBinding.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="AbsolutePath.h" />
     <ClInclude Include="RuntimeService.h" />
     <ClInclude Include="ConfigurationManager.h">
