@@ -4,6 +4,10 @@ $installer = Join-Path $repo 'GuestTool\InstallWindowsGuestFilesystem.ps1'
 $registerHost = Join-Path $repo 'GuestTool\RegisterHost.ps1'
 $validation = Join-Path $env:TEMP ('NanaBoxGuestInstallTest-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $validation | Out-Null
+# Runners can expose TEMP through an 8.3 alias. Use the same provider-resolved
+# spelling as the installer so command-line quoting and reparse mocks compare
+# canonical paths, rather than a short alias with its long-name equivalent.
+$validation = (Get-Item -LiteralPath $validation).FullName
 
 class InstallHarnessService {
     [string]$Name
