@@ -26,7 +26,8 @@ namespace winrt::NanaBox::implementation
             _In_ HWND WindowHandle = nullptr,
             _Out_opt_ std::wstring* ConfigurationFilePath = nullptr,
             std::wstring const& HistoryKey = {},
-            std::function<void(std::wstring const&)> Launcher = {});
+            std::function<void(std::wstring const&)> Launcher = {},
+            std::function<std::string(std::string const&)> GuestFilesystemAction = {});
 
         ~QuickStartPage();
 
@@ -70,6 +71,7 @@ namespace winrt::NanaBox::implementation
             winrt::RoutedEventArgs const& e);
 
         void HostNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget GuestFilesButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
 
         void AboutButtonClick(
             winrt::IInspectable const& sender,
@@ -85,6 +87,8 @@ namespace winrt::NanaBox::implementation
             bool Exists = false, Valid = false;
         };
         std::function<void(std::wstring const&)> m_Launcher;
+        std::function<std::string(std::string const&)> m_GuestFilesystemAction;
+        bool m_DefaultDesktopFilesystemBackend = false;
         std::wstring m_HistoryKey;
         std::vector<std::wstring> m_HistoryPaths, m_FolderPaths;
         std::wstring m_ActiveFolder;

@@ -480,7 +480,7 @@ namespace
         ::ReleaseMutex(Mutex.get()); return false;
     }
 
-    bool Stop(Worker const& Vm, ULONGLONG ServiceDeadline = 0)
+    bool Stop(Worker const& Vm, ULONGLONG ServiceDeadline = 0, std::string* ControlFailure = nullptr)
     {
         if (!Alive(Vm)) return true;
         auto const& Policy = Vm.Profile.at("Policy");
@@ -491,7 +491,12 @@ namespace
         auto Before = ::GetTickCount64();
         DWORD Remaining = Before >= Deadline ? 0 : static_cast<DWORD>(Deadline - Before);
         try { if (Remaining) Control(Vm, Command, Action == "Save" ? Remaining : (std::min)(10000UL, Remaining)); }
-        catch (...) {}
+        catch (...)
+        {
+            auto Error = Mile::WinRT::ToHResultError();
+            if (ControlFailure) *ControlFailure = "The stop request failed (HRESULT " +
+                std::to_string(static_cast<std::uint32_t>(Error.code())) + "): " + winrt::to_string(Error.message());
+        }
         if (!Alive(Vm)) return true;
         auto Now = ::GetTickCount64();
         if (::WaitForSingleObject(Vm.Process.get(), Now >= Deadline ? 0 : static_cast<DWORD>(Deadline - Now)) == WAIT_OBJECT_0) return true;
@@ -667,8 +672,14 @@ namespace
                 {
                     Delayed.erase(Id);
                     State.Store.Patch(Id, [](Json& Vm) { Vm["WasRunning"] = false; });
-                    if (Found != Workers.end() && !Stop(Found->second))
-                        State.Store.Patch(Id, [](Json& Vm) { Vm["LastError"] = "The virtual machine did not stop within its configured timeout."; });
+                    std::string ControlFailure;
+                    if (Found != Workers.end() && !Stop(Found->second, 0, &ControlFailure))
+                        State.Store.Patch(Id, [&](Json& Vm)
+                        {
+                            Vm["LastError"] = ControlFailure.empty()
+                                ? "The virtual machine did not stop within its configured timeout."
+                                : ControlFailure + " The runtime was retained after the stop timeout.";
+                        });
                 }
                 auto Scheduled = Delayed.find(Id);
                 if (Scheduled != Delayed.end() && Scheduled->second <= ::GetTickCount64())

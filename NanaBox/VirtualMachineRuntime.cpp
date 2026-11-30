@@ -485,37 +485,59 @@ void NanaBox::VirtualMachineRuntime::RequestShutdown()
     bool GuestShutdownSubmitted = false;
     try
     {
-        try { this->m_VirtualMachine->Shutdown(); }
-        catch (winrt::hresult_error const& NativeError)
+        auto Runtime = winrt::guid(this->m_VirtualMachineGuid);
+        nlohmann::json Capabilities;
+        // A successful native request need not mean that the guest has a
+        // shutdown integration device. Select the explicitly enabled provider
+        // before submitting any power operation when that channel is absent.
+        try { Capabilities = NanaBox::QueryGuestLinuxLifecycle(Runtime); }
+        catch (...) {} // Guests without this optional service keep native power.
+        auto GuestAvailable = [&]()
         {
-            // Only an explicit unsupported result permits another provider.
-            // A timeout or an unknown native outcome may already be shutting
-            // the guest down and must never start a second power operation.
-            if (NativeError.code() != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) &&
-                NativeError.code() != E_NOTIMPL) throw;
-            auto Runtime = winrt::guid(this->m_VirtualMachineGuid);
-            auto Capabilities = NanaBox::QueryGuestLinuxLifecycle(Runtime);
-            if (!Capabilities.value("Supported", false) ||
-                !Capabilities.contains("GuestToolShutdown") ||
-                !Capabilities.at("GuestToolShutdown").is_object())
+            return Capabilities.is_object() && Capabilities.value("Supported", false) &&
+                Capabilities.contains("GuestToolShutdown") &&
+                Capabilities.at("GuestToolShutdown").is_object() &&
+                Capabilities.at("GuestToolShutdown").value("Enabled", false) &&
+                Capabilities.at("GuestToolShutdown").value("Available", false);
+        };
+        auto SubmitGuestShutdown = [&]()
+        {
+            if (!GuestAvailable())
                 throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
                     L"Native shutdown is unavailable. Enable normal shutdown in a compatible NanaBox guest service.");
-            auto const& Shutdown = Capabilities.at("GuestToolShutdown");
-            if (!Shutdown.value("Enabled", false) || !Shutdown.value("Available", false))
-                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
-                    L"Native shutdown is unavailable. Enable normal shutdown in the NanaBox guest service first.");
-            auto Boot = Shutdown.at("BootId").get<std::string>();
+            auto Boot = Capabilities.at("GuestToolShutdown").at("BootId").get<std::string>();
             if (CanonicalNativeCheckpointId(Boot) != Boot)
                 throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_DATA),
                     L"The guest did not provide a valid boot identity for normal shutdown.");
             GUID Operation{};winrt::check_hresult(::CoCreateGuid(&Operation));
             auto Nonce = CanonicalNativeCheckpointId(winrt::to_string(::FromGuid(Operation)));
-            // Once sent, a lost acknowledgement cannot prove that shutdown
-            // did not start. Retain pending state and do not re-pause a guest
-            // which may be stopping. Actual HCS exit clears this state.
+            // Lost acknowledgement cannot prove that shutdown did not start.
             GuestShutdownSubmitted = true;
             this->m_PowerTransitionPending = true;
             (void)NanaBox::RequestGuestLinuxShutdown(Runtime, Boot, Nonce);
+        };
+        auto ExplicitlyAbsent = [&](char const* Key)
+        {
+            return Capabilities.contains(Key) && Capabilities.at(Key).is_boolean() &&
+                !Capabilities.at(Key).get<bool>();
+        };
+        if (GuestAvailable() && (ExplicitlyAbsent("ShutdownIntegrationDeviceExposed") ||
+            ExplicitlyAbsent("ShutdownIntegrationDriverBound")))
+        {
+            SubmitGuestShutdown();
+        }
+        else
+        {
+            try { this->m_VirtualMachine->Shutdown(); }
+            catch (winrt::hresult_error const& NativeError)
+            {
+                // Never issue a second operation after native success, timeout
+                // or an uncertain failure. Only unsupported permits fallback.
+                if (NativeError.code() != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) &&
+                    NativeError.code() != E_NOTIMPL) throw;
+                if (!GuestAvailable()) Capabilities = NanaBox::QueryGuestLinuxLifecycle(Runtime);
+                SubmitGuestShutdown();
+            }
         }
     }
     catch (...)

@@ -13,6 +13,8 @@
 #include "ConfigurationManager.h"
 #include "WorkspaceHistory.h"
 #include "WorkspaceCatalog.h"
+#include "GuestFilesystemCatalogView.h"
+#include "GuestFilesystemSessionClient.h"
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <filesystem>
 #include <shellapi.h>
@@ -43,6 +45,7 @@ namespace
         {L"WorkspaceSubtitle", L"Pick up where you left off, or organize machines into a workspace.", L"\u7ee7\u7eed\u6700\u8fd1\u7684\u5de5\u4f5c\uff0c\u6216\u901a\u8fc7\u5de5\u4f5c\u533a\u76ee\u5f55\u7ec4\u7ec7\u865a\u62df\u673a\u3002"},
         {L"WorkspaceActions", L"Get started", L"\u5feb\u901f\u5f00\u59cb"},
         {L"WorkspaceHostNetwork", L"Host network manager", L"宿主网络管理"},
+        {L"WorkspaceGuestFiles", L"Guest files", L"客体文件"},
         {L"WorkspaceTools", L"Virtual disk tools", L"\u865a\u62df\u78c1\u76d8\u5de5\u5177"},
         {L"WorkspaceOpen", L"Open and start", L"\u6253\u5f00\u5e76\u542f\u52a8"},
         {L"WorkspaceNew", L"Create virtual machine", L"\u521b\u5efa\u865a\u62df\u673a"},
@@ -105,6 +108,8 @@ namespace
         {L"QuickStartVirtualMachineSettingsButtonText", L"WorkspaceBrowseSettings", L"Text"},
         {L"QuickStartVirtualMachineSettingsButton", L"WorkspaceBrowseSettings", L"Name"},
         {L"QuickStartHostNetworkButtonText", L"WorkspaceHostNetwork", L"Text"},
+        {L"QuickStartGuestFilesButtonText", L"WorkspaceGuestFiles", L"Text"},
+        {L"QuickStartGuestFilesButton", L"WorkspaceGuestFiles", L"Name"},
         {L"ToolsLabel", L"WorkspaceTools", L"Text"},
         {L"QuickStartCreateVirtualHardDiskButtonText", L"WorkspaceCreateDisk", L"Text"},
         {L"QuickStartCreateVirtualHardDiskButton", L"WorkspaceCreateDisk", L"Name"},
@@ -151,12 +156,15 @@ namespace winrt::NanaBox::implementation
         _In_ HWND WindowHandle,
         _Out_opt_ std::wstring* ConfigurationFilePath,
         std::wstring const& HistoryKey,
-        std::function<void(std::wstring const&)> Launcher) :
+        std::function<void(std::wstring const&)> Launcher,
+        std::function<std::string(std::string const&)> GuestFilesystemAction) :
         m_Launcher(std::move(Launcher)),
+        m_GuestFilesystemAction(std::move(GuestFilesystemAction)),
         m_HistoryKey(HistoryKey.empty() ? ::NanaBox::WorkspaceHistory::DefaultKey : HistoryKey),
         m_WindowHandle(WindowHandle),
         m_ConfigurationFilePath(ConfigurationFilePath)
     {
+        this->m_DefaultDesktopFilesystemBackend=HistoryKey.empty()&&!this->m_Launcher;
         ::SetWindowTextW(
             this->m_WindowHandle,
             ::WelcomeText(L"WorkspaceTitle").c_str());
@@ -239,7 +247,8 @@ namespace winrt::NanaBox::implementation
                     Page->QuickStartCreateVirtualMachineButton(), Page->QuickStartLaunchVirtualMachineButton(),
                     Page->QuickStartAddWorkspaceButton(), Page->QuickStartVirtualMachineSettingsButton(),
                     Page->QuickStartCreateVirtualHardDiskButton(), Page->QuickStartResizeVirtualHardDiskButton(),
-                    Page->QuickStartCompactVirtualHardDiskButton(), Page->QuickStartAboutButton(), Page->QuickStartHostNetworkButton()
+                    Page->QuickStartCompactVirtualHardDiskButton(), Page->QuickStartAboutButton(), Page->QuickStartHostNetworkButton(),
+                    Page->QuickStartGuestFilesButton()
                 };
                 for (auto const& Action : Actions) Action.MinHeight(Compact ? 32 : 36);
                 Page->WelcomeWordmark().Visibility(Visibility);
@@ -779,6 +788,22 @@ namespace winrt::NanaBox::implementation
         UNREFERENCED_PARAMETER(e);
 
         ::ShowCompactVirtualHardDiskDialog(this->m_WindowHandle);
+    }
+
+    winrt::fire_and_forget QuickStartPage::GuestFilesButtonClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->QuickStartGuestFilesButton();if(!button.IsEnabled())co_return;
+        button.IsEnabled(false);auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            auto custom=this->m_GuestFilesystemAction;
+            if(!custom&&!this->m_DefaultDesktopFilesystemBackend)
+                throw winrt::hresult_not_implemented(L"This embedded workspace has no desktop guest-file backend.");
+            auto execute=[custom](nlohmann::json const& request)
+            {return custom ? nlohmann::json::parse(custom(request.dump())) : ::NanaBox::ExecuteGuestFilesystemSessionAction(request);};
+            co_await ::NanaBox::ShowGuestFilesystemCatalog(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(execute));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }
 
     void QuickStartPage::HostNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)

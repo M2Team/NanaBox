@@ -313,6 +313,7 @@
     <ClInclude Include="GuestGpuPackageView.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestGpuPackageManagement.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HeadlessGuestQuery.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemCatalogView.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcnGuestNetworkNotifications.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="NativeCheckpointProcessorRequirements.h"><Filter>HostCompute</Filter></ClInclude>

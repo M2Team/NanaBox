@@ -30,7 +30,7 @@ the same packages work in every standalone Linux guest.
 
 ## Normal shutdown
 
-The connection's normal shutdown uses native Hyper-V integration first. Linux's
+The connection's normal shutdown uses native Hyper-V integration when available. Linux's
 Hyper-V utility driver implements that channel and delegates orderly shutdown to
 the guest operating system. Capability observations show whether the device and
 driver are exposed; only the host's observed stopped runtime confirms completion.
@@ -54,7 +54,7 @@ clears that in-memory history, while the boot identity still prevents requests
 from an earlier boot being applied to a new guest boot.
 
 The installed service manager owns service shutdown and filesystem cleanup.
-NanaBox's normal power actions first request native HCS guest shutdown. Only an
+When an enabled, available guest service explicitly reports its native shutdown device or driver absent, NanaBox selects that service before submitting a power operation. Otherwise normal power actions first request native HCS guest shutdown. Only an
 explicit unsupported/not-implemented result selects the guest-tool provider,
 and that provider must report normal shutdown both enabled and available. The
 request uses the observed guest boot identity and a fresh operation nonce.
