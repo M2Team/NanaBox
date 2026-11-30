@@ -24,6 +24,7 @@
 #include "ScsiReconciliation.h"
 #include "RuntimeControl.h"
 #include "RuntimeService.h"
+#include "HeadlessGuestQuery.h"
 #include "GuestFilesystemHost.h"
 #include "GuestFilesystemDesktopLaunch.h"
 #include "GuestFilesystemInventoryRpc.h"
@@ -133,6 +134,16 @@ int WINAPI wWinMain(
         auto Arguments = ::CommandLineToArgvW(::GetCommandLineW(), &Count);
         if (!Arguments) return static_cast<int>(::GetLastError());
         auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Arguments); });
+        if(Count>1&&0==::_wcsicmp(Arguments[1],L"--query-guest"))
+        {
+            if(Count!=5)
+            {
+                std::fprintf(stderr,"%s\n",nlohmann::json{{"Version",1},{"Success",false},{"HResult",static_cast<std::uint32_t>(E_INVALIDARG)},
+                    {"Error","Use --query-guest <absolute worker configuration> <lifecycle|system|heartbeat> <absolute report.json>"}}.dump().c_str());
+                return ERROR_INVALID_PARAMETER;
+            }
+            return NanaBox::RunHeadlessGuestQuery(Arguments[2],winrt::to_string(Arguments[3]),Arguments[4]);
+        }
         if(Count>1&&0==::_wcsicmp(Arguments[1],L"--guest-files-install-support"))
         {
             if(Count!=2)return ERROR_INVALID_PARAMETER;
