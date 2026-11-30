@@ -229,6 +229,7 @@ namespace
 
     struct Context
     {
+        Handle Ready;
         Connection Wire;
         Client P9;
         bool ReadOnly,HcsServer;
@@ -239,14 +240,15 @@ namespace
         bool Closing=false;
         std::thread Watch,KeepAlive;
         std::atomic<bool> StartFailed{false};
-        Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr,bool trace=false,std::wstring const& brokerEndpoint={},std::wstring const& alias={}):
+        Context(unsigned port,bool loopback,bool readOnly,std::wstring const& event,std::wstring const& busy,GUID const* runtime=nullptr,bool trace=false,std::wstring const& brokerEndpoint={},std::wstring const& alias={},std::wstring const& readyEvent={}):
+            Ready(readyEvent.empty()?nullptr:OpenEventW(EVENT_MODIFY_STATE,FALSE,readyEvent.c_str())),
             Wire(port,loopback,runtime,trace,brokerEndpoint,readOnly,alias),
             P9([this](Bytes const& bytes,std::uint32_t max){return Wire.Exchange(bytes,max);},!loopback&&!runtime),
             ReadOnly(readOnly),HcsServer(!loopback&&!runtime),Stop(event.empty()?nullptr:OpenEventW(SYNCHRONIZE,FALSE,event.c_str())),
             Busy(busy.empty()?nullptr:OpenEventW(EVENT_MODIFY_STATE,FALSE,busy.c_str())),
             Done(CreateEventW(nullptr,TRUE,FALSE,nullptr))
         {
-            if(!Done.Value||(!event.empty()&&(!Stop.Value||!Busy.Value)))
+            if(!Done.Value||(!readyEvent.empty()&&!Ready.Value)||(!event.empty()&&(!Stop.Value||!Busy.Value)))
                 throw ProtocolError("Cannot open mount control events");
         }
         ~Context(){StopWatch();}
@@ -574,6 +576,7 @@ namespace
                     }
                 });
             }
+            if(ctx.Ready.Value&&!SetEvent(ctx.Ready.Value))throw ProtocolError("Cannot publish filesystem readiness");
         }
         catch(...){ctx.StartFailed=true;fuse_exit(fs);}
         return &ctx;
@@ -606,7 +609,7 @@ int wmain(int argc,wchar_t** argv)
                 <<"       nanabox-plan9-winfsp --launcher-start PROFILE_GUID INSTANCE_GUID MOUNTPOINT\n"
                 <<"       nanabox-plan9-winfsp --launcher-register PROFILE_GUID RUNTIME_GUID VM_ALIAS USER_SID [--read-write]\n"
                 <<"       nanabox-plan9-winfsp --launcher-retire PROFILE_GUID\n"
-                <<"       Add --trace-protocol for bounded header-only diagnostic output.\n";
+                <<"       Add --ready-event NAME for initialization notification; --trace-protocol enables bounded header-only diagnostic output.\n";
             return 0;
         }
         if(argc>=2&&std::wstring_view(argv[1]).substr(0,11)==L"--launcher-")
@@ -676,7 +679,7 @@ int wmain(int argc,wchar_t** argv)
         if(!port||port>=NoFid||(loopback&&port>65535))throw ProtocolError("Invalid 9P port");
         auto share=Utf8(argv[portIndex+1]);if(!ValidName(share)||share.size()>200||share.find_first_of(",;")!=std::string::npos)throw ProtocolError("Invalid 9P share name");
         auto mount=Utf8(argv[portIndex+2]);
-        bool readOnly=guest,allUsers=false,trace=false;std::wstring stopEvent,busyEvent,brokerEndpoint;std::string volumeAlias;
+        bool readOnly=guest,allUsers=false,trace=false;std::wstring stopEvent,busyEvent,brokerEndpoint,readyEvent;std::string volumeAlias;
         for(int i=portIndex+3;i<argc;++i)
         {
             auto arg=std::wstring_view(argv[i]);
@@ -697,6 +700,12 @@ int wmain(int argc,wchar_t** argv)
             }
             else if(arg==L"--all-users")allUsers=true;
             else if(arg==L"--trace-protocol")trace=true;
+            else if(arg==L"--ready-event"&&i+1<argc)
+            {
+                if(!readyEvent.empty())throw ProtocolError("Only one readiness event may be specified");
+                readyEvent=argv[++i];
+                if(readyEvent.empty())throw ProtocolError("A readiness event name is required");
+            }
             else if(arg==L"--stop-event"&&i+1<argc)stopEvent=argv[++i];
             else if(arg==L"--busy-event"&&i+1<argc)busyEvent=argv[++i];
             else throw ProtocolError("Unknown 9P option");
@@ -715,7 +724,7 @@ int wmain(int argc,wchar_t** argv)
         // Resolve only the registered WinFsp installation, without searching the
         // working directory for DLLs in a privileged guest service process.
         (void)LoadWinFsp();
-        Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr,trace,brokerEndpoint,Wide(volumeAlias));
+        Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr,trace,brokerEndpoint,Wide(volumeAlias),readyEvent);
         ctx.Wire.Stage("attach");
         ctx.P9.Connect(share);
         ctx.Wire.Stage("root-metadata");

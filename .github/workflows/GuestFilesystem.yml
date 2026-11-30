@@ -30,6 +30,7 @@ on:
       - 'Tests/GuestFilesystemApprovalTests.cpp'
       - 'Tests/GuestFilesystemApproval.Tests.ps1'
       - 'Tests/GuestFilesystemRpcIntegration*'
+      - 'Tests/GuestFilesystemRpcServer*'
       - 'Tests/GuestFilesystemDecoder*'
       - 'Tests/SocketTransferTests*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
@@ -65,6 +66,7 @@ on:
       - 'Tests/GuestFilesystemApprovalTests.cpp'
       - 'Tests/GuestFilesystemApproval.Tests.ps1'
       - 'Tests/GuestFilesystemRpcIntegration*'
+      - 'Tests/GuestFilesystemRpcServer*'
       - 'Tests/GuestFilesystemDecoder*'
       - 'Tests/SocketTransferTests*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
@@ -129,6 +131,8 @@ jobs:
           ./Tests/SocketTransferTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'SocketTransferTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./Tests/GuestFilesystemRpcIntegration.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemRpcTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemRpcServer.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemRpcServerTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./Tests/GuestFilesystemDecoderToken.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemDecoderTokenTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

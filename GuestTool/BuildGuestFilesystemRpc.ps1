@@ -21,11 +21,11 @@ $compile = if ($GenerateOnly) { '' } else {
 @"
 cd /d "$OutputDirectory"
 if errorlevel 1 exit /b %errorlevel%
-cl /nologo /c /std:c++17 /EHsc /W4 /O2 /MT /GS /guard:cf /I"$OutputDirectory" /I"$PSScriptRoot" "$PSScriptRoot\GuestFilesystemRpcClient.cpp" "$PSScriptRoot\GuestFilesystemRpcMemory.cpp"
+cl /nologo /c /std:c++17 /EHsc /W4 /O2 /MT /GS /guard:cf /I"$OutputDirectory" /I"$PSScriptRoot" "$PSScriptRoot\GuestFilesystemRpcClient.cpp" "$PSScriptRoot\GuestFilesystemRpcMemory.cpp" "$PSScriptRoot\GuestFilesystemRpcServer.cpp"
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /c /W3 /O2 /MT /GS /guard:cf /I"$OutputDirectory" "$OutputDirectory\NanaBox.GuestFilesystemRpc_c.c" "$OutputDirectory\NanaBox.GuestFilesystemRpc_s.c"
 if errorlevel 1 exit /b %errorlevel%
-lib /nologo /out:"$OutputDirectory\NanaBox.GuestFilesystemRpc.lib" GuestFilesystemRpcClient.obj GuestFilesystemRpcMemory.obj NanaBox.GuestFilesystemRpc_c.obj NanaBox.GuestFilesystemRpc_s.obj
+lib /nologo /out:"$OutputDirectory\NanaBox.GuestFilesystemRpc.lib" GuestFilesystemRpcClient.obj GuestFilesystemRpcMemory.obj GuestFilesystemRpcServer.obj NanaBox.GuestFilesystemRpc_c.obj NanaBox.GuestFilesystemRpc_s.obj
 if errorlevel 1 exit /b %errorlevel%
 "@
 }

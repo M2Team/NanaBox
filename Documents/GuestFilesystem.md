@@ -202,3 +202,67 @@ cross-token launch, actual WinFsp initialization on the private desktop, broader
 network-credential isolation, Win32k lockdown and an authorized guest mount
 remain separate deployment gates. They must not be inferred from header
 compilation or ordinary-token rejection tests.
+
+## Broker server and session composition
+
+`GuestFilesystemRpcServer` hosts the generated asynchronous interface using
+Windows RPC automatic listening. It registers only local, authenticated calls,
+disables security-callback caching, caps concurrent calls and incoming messages,
+and constructs an exact endpoint/interface ACL for SYSTEM, the selected user
+and this decoder restriction. It inspects the OS caller on every operation.
+Manager callbacks must independently authorize that caller, remain bounded and
+roll back any allocation when throwing. Failed asynchronous acquire replies call
+`Abandon` on the issued lease. Shutdown unregisters this interface rather than
+stopping unrelated process RPC listeners. Use one manager in a dedicated helper;
+endpoint ACLs alone are not operation authorization.
+
+`GuestFilesystemRpcBroker` implements the connection manager for a retained
+`DecoderProcess`. It binds the initial approval revision, access mode, alias and
+complete runtime epoch. It rereads authoritative protected state before and
+after connecting to the fixed AF_HYPERV read-only or write endpoint, validates
+the actual peer and authenticates the particular child before exporting a
+socket. A session issues only one connection and does not reconnect silently.
+The caller must drive `Tick` on policy/owner-change signals and a bounded
+fallback timer. Revocation immediately shuts down the shared connection and
+requests termination of only that decoder.
+
+The broker retains its original socket and Winsock lifetime until the decoder
+exits. This avoids closing it while a receiver can race changes to shared socket
+options such as SO_LINGER. A normal release permits the unmounting process to
+exit cleanly; the driven retirement deadline is five seconds. Failed replies
+and policy/owner changes instead retire forcibly. The privileged manager does
+not decode guest paths or 9P file messages.
+
+`GuestFilesystemBrokerSession` composes token, private desktop, control events,
+suspended decoder, broker and RPC server. Construction keeps the child
+suspended. Its one-shot `Run` establishes the observation loop and startup budget
+before resuming the known child. It watches bootstrap/child exit, initialization,
+busy-unmount notifications and auto-reset policy wakeups. After revocation it
+removes permanently signaled owner/policy notifications while waiting for child
+exit. The default startup budget is
+30 seconds. RequestStop uses the existing client unmount event; Busy reports a
+refused unmount while handles remain open. Control code must honor that result
+before requesting a forced Launcher stop. Mount targets are automatic (`*`) or
+an unused drive letter; arbitrary host directory mount targets are not accepted.
+
+The frontend's `--ready-event NAME` is an **initialization notification**. It is
+signaled only after the 9P setup and FUSE initialization have succeeded. FUSE may
+publish the Windows namespace afterward. `IsInitialized` therefore does not mean
+a drive or UNC share is already accessible; a frontend must separately verify
+mount visibility before displaying a mounted state.
+
+The decoder token's default object DACL grants full access only to SYSTEM, its
+user and its own derived restriction. The token object's capability ACE remains
+query-only. Tests verify unnamed event creation and exact access to precreated
+control objects. On the tested host the unnamed event did not materialize a
+DACL; its creation alone is not an ACL-isolation assertion. Named controls use
+explicit descriptors. Creating arbitrary new names in the shared Local namespace is
+not required or enabled; it remains denied. These checks do not establish that
+every WinFsp runtime dependency works under the restricted token.
+
+The server library has real ncalrpc and cross-process loopback socket tests.
+Session composition currently has compilation and static-review coverage only;
+no SYSTEM/Session 0 decoder, live Hyper-V socket broker or managed native service
+entry point has been deployed by this change. Native catalog/Launcher bridging,
+actual restricted WinFsp startup, revocation lifecycle and the authorized
+`\\vm$\` inventory remain integration requirements.

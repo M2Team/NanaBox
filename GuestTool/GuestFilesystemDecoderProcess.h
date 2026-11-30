@@ -212,6 +212,12 @@ namespace NanaBox::GuestFilesystemRpc
         void Stop() noexcept
         { Stopping.store(true); if (Job.Value) (void)::TerminateJobObject(Job.Value, ERROR_CANCELLED); }
         bool HasExited() const noexcept { return ProcessHandle() && ::WaitForSingleObject(ProcessHandle(), 0) == WAIT_OBJECT_0; }
+        bool IsLive() const noexcept
+        {
+            auto Child = ProcessHandle();
+            return Child && Started.load() && !Stopping.load() && ::WaitForSingleObject(Child, 0) == WAIT_TIMEOUT &&
+                ::WaitForSingleObject(Parent.Value, 0) == WAIT_TIMEOUT;
+        }
         bool StopAndWait(DWORD TimeoutMilliseconds) noexcept
         { Stop(); return ProcessHandle() && ::WaitForSingleObject(ProcessHandle(), TimeoutMilliseconds) == WAIT_OBJECT_0; }
         // The broker separately validates current policy/runtime identity. Call

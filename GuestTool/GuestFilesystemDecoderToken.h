@@ -91,6 +91,20 @@ namespace NanaBox::GuestFilesystemRpc
             // requiring WRITE_DAC on the authenticated source token handle.
             if (!::DuplicateTokenEx(Token, TOKEN_ALL_ACCESS, &Attributes, SecurityImpersonation, TokenPrimary, &Copy))
                 throw Error("Cannot create protected decoder token", ::GetLastError());
+            try
+            {
+                // Objects created with default security must be usable by this
+                // decoder too. Keep this separate from the token object's own
+                // query-only capability ACE; do not grant broad BU/WD access.
+                for (auto& Entry : Entries) Entry.grfAccessPermissions = GENERIC_ALL;
+                Acl Defaults;
+                Result = ::SetEntriesInAclW(ARRAYSIZE(Entries), Entries, nullptr, &Defaults.Value);
+                if (Result != ERROR_SUCCESS) throw Error("Cannot create decoder default object ACL", Result);
+                TOKEN_DEFAULT_DACL Default{Defaults.Value};
+                if (!::SetTokenInformation(Copy, TokenDefaultDacl, &Default, sizeof(Default)))
+                    throw Error("Cannot set decoder default object ACL", ::GetLastError());
+            }
+            catch (...) { ::CloseHandle(Copy); throw; }
             return Copy;
         }
     public:

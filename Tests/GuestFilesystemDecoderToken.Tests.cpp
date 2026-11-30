@@ -1,4 +1,4 @@
-#include "GuestFilesystemDecoderProcess.h"
+#include "GuestFilesystemBrokerSession.h"
 #include <sddl.h>
 #include <aclapi.h>
 #include <array>
@@ -174,6 +174,180 @@ namespace
             "named capability can query its decoder token");
         Check(!AccessAllowed(&AbsoluteToken, Impersonation, TOKEN_ADJUST_PRIVILEGES, TokenMapping),
             "named capability cannot adjust decoder token privileges");
+    }
+
+    void TestDefaultDaclNamedEvent(NanaBox::GuestFilesystemRpc::DecoderToken const& Decoder,
+        NanaBox::GuestFilesystemRpc::DecoderToken const& OtherDecoder, HANDLE Source)
+    {
+        auto System = ParseSid(L"S-1-5-18"); SidGuard SystemGuard{System};
+        auto CheckThreeTrustees = [&](PACL Dacl, char const* Description)
+        {
+            if (!Dacl || !::IsValidAcl(Dacl))
+            {
+                Check(false, Description);
+                return;
+            }
+            ACL_SIZE_INFORMATION Info{};
+            if (!::GetAclInformation(Dacl, &Info, sizeof(Info), AclSizeInformation))
+                throw std::runtime_error("Cannot inspect default DACL entries");
+            bool HasSystem = false, HasUser = false, HasCapability = false, Unexpected = Info.AceCount != 3;
+            for (DWORD Index = 0; Index < Info.AceCount; ++Index)
+            {
+                void* RawAce = nullptr;
+                if (!::GetAce(Dacl, Index, &RawAce)) throw std::runtime_error("Cannot read default DACL entry");
+                auto Ace = static_cast<ACCESS_ALLOWED_ACE*>(RawAce);
+                if (Ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE) { Unexpected = true; continue; }
+                auto Sid = reinterpret_cast<PSID>(&Ace->SidStart);
+                if (::EqualSid(Sid, System)) HasSystem = true;
+                else if (::EqualSid(Sid, Decoder.UserIdentity())) HasUser = true;
+                else if (::EqualSid(Sid, Decoder.Capability())) HasCapability = true;
+                else Unexpected = true;
+            }
+            Check(HasSystem && HasUser && HasCapability && !Unexpected, Description);
+        };
+
+        auto DefaultTokenData = TokenInformation(Decoder.Get(), TokenDefaultDacl);
+        auto DefaultTokenDacl = reinterpret_cast<TOKEN_DEFAULT_DACL const*>(DefaultTokenData.data())->DefaultDacl;
+        CheckThreeTrustees(DefaultTokenDacl,
+            "factory token's stored default DACL contains only SYSTEM, user, and its capability");
+
+        GUID Id{}; wchar_t Guid[39]{};
+        if (FAILED(::CoCreateGuid(&Id)) || !::StringFromGUID2(Id, Guid, ARRAYSIZE(Guid)))
+            throw std::runtime_error("Cannot allocate unique named-event fixture name");
+        std::wstring Name = L"Local\\NanaBox.DecoderTokenTest.";
+        Name += Guid;
+
+        if (!::ImpersonateLoggedOnUser(Decoder.Get()))
+            throw std::runtime_error("Cannot impersonate factory token for named-object isolation test");
+        ::SetLastError(ERROR_SUCCESS);
+        HANDLE Created = ::CreateEventW(nullptr, FALSE, FALSE, Name.c_str());
+        DWORD CreateError = ::GetLastError();
+        BOOL Reverted = ::RevertToSelf();
+        if (!Reverted)
+        {
+            if (Created) ::CloseHandle(Created);
+            throw std::runtime_error("Cannot restore process context after named-event creation");
+        }
+        Check(Created == nullptr && CreateError == ERROR_ACCESS_DENIED,
+            "restricted decoder cannot create a shared Local named event");
+        if (Created) ::CloseHandle(Created);
+
+        if (!::ImpersonateLoggedOnUser(Decoder.Get()))
+            throw std::runtime_error("Cannot impersonate factory token for unnamed event probe");
+        HANDLE Unnamed = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        DWORD UnnamedError = ::GetLastError();
+        Reverted = ::RevertToSelf();
+        if (!Reverted)
+        {
+            if (Unnamed) ::CloseHandle(Unnamed);
+            throw std::runtime_error("Cannot restore process context after unnamed event probe");
+        }
+        Check(Unnamed != nullptr, "factory token can create an unnamed event using its default DACL");
+        if (!Unnamed)
+        {
+            std::cout << "INFO: unnamed event creation denied (Win32 " << UnnamedError << ").\n";
+            return;
+        }
+
+        PACL DefaultDacl = nullptr; PSECURITY_DESCRIPTOR DefaultDescriptor = nullptr;
+        auto SecurityResult = ::GetSecurityInfo(Unnamed, SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, nullptr, nullptr, &DefaultDacl,
+            nullptr, &DefaultDescriptor);
+        if (SecurityResult != ERROR_SUCCESS)
+        {
+            ::CloseHandle(Unnamed);
+            throw std::runtime_error("Cannot inspect unnamed event default DACL (Win32 " + std::to_string(SecurityResult) + ")");
+        }
+        struct DescriptorOwner { PSECURITY_DESCRIPTOR Value; ~DescriptorOwner() { if (Value) ::LocalFree(Value); } } DefaultDescriptorOwner{DefaultDescriptor};
+        std::cout << (DefaultDacl ?
+            "INFO: unnamed event reports a materialized DACL; isolation is asserted on the explicit named fixture.\n" :
+            "INFO: unnamed event reports a null/unmaterialized DACL; isolation is asserted on the explicit named fixture.\n");
+        ::CloseHandle(Unnamed);
+
+        EXPLICIT_ACCESSW Entries[3]{};
+        PSID Trustees[]{System, Decoder.UserIdentity(), Decoder.Capability()};
+        for (size_t Index = 0; Index < ARRAYSIZE(Entries); ++Index)
+        {
+            Entries[Index].grfAccessPermissions = GENERIC_ALL;
+            Entries[Index].grfAccessMode = SET_ACCESS;
+            Entries[Index].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+            Entries[Index].Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+            Entries[Index].Trustee.ptstrName = static_cast<LPWSTR>(Trustees[Index]);
+        }
+        PACL ExplicitDacl = nullptr;
+        auto AclResult = ::SetEntriesInAclW(ARRAYSIZE(Entries), Entries, nullptr, &ExplicitDacl);
+        if (AclResult != ERROR_SUCCESS) throw std::runtime_error("Cannot construct synthetic event DACL");
+        struct AclOwner { PACL Value; ~AclOwner() { if (Value) ::LocalFree(Value); } } ExplicitDaclOwner{ExplicitDacl};
+        SECURITY_DESCRIPTOR ExplicitDescriptor{};
+        if (!::InitializeSecurityDescriptor(&ExplicitDescriptor, SECURITY_DESCRIPTOR_REVISION) ||
+            !::SetSecurityDescriptorOwner(&ExplicitDescriptor, Decoder.UserIdentity(), FALSE) ||
+            !::SetSecurityDescriptorGroup(&ExplicitDescriptor, Decoder.UserIdentity(), FALSE) ||
+            !::SetSecurityDescriptorDacl(&ExplicitDescriptor, TRUE, ExplicitDacl, FALSE) ||
+            !::SetSecurityDescriptorControl(&ExplicitDescriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED))
+            throw std::runtime_error("Cannot initialize synthetic event security descriptor");
+        SECURITY_ATTRIBUTES Attributes{sizeof(SECURITY_ATTRIBUTES), &ExplicitDescriptor, FALSE};
+        if (!::ImpersonateLoggedOnUser(Source))
+            throw std::runtime_error("Cannot impersonate source user to create synthetic control event");
+        ::SetLastError(ERROR_SUCCESS);
+        HANDLE CreatedByUser = ::CreateEventW(&Attributes, FALSE, FALSE, Name.c_str());
+        DWORD ExplicitCreateError = ::GetLastError();
+        Reverted = ::RevertToSelf();
+        if (!Reverted)
+        {
+            if (CreatedByUser) ::CloseHandle(CreatedByUser);
+            throw std::runtime_error("Cannot restore process context after explicit event creation");
+        }
+        Check(CreatedByUser != nullptr && ExplicitCreateError != ERROR_ALREADY_EXISTS,
+            "source user creates a unique event with explicit SYSTEM/user/own-capability DACL");
+        if (!CreatedByUser)
+        {
+            std::cout << "INFO: explicit event creation failed (Win32 " << ExplicitCreateError << ").\n";
+            return;
+        }
+
+        if (!::ImpersonateLoggedOnUser(Decoder.Get()))
+        {
+            auto Code = ::GetLastError(); ::CloseHandle(CreatedByUser);
+            std::cout << "INFO: factory-token impersonation for reopen unavailable (Win32 " << Code << ").\n";
+            Check(false, "factory token impersonates to reopen its own named event");
+            return;
+        }
+        HANDLE Reopened = ::OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, Name.c_str());
+        DWORD ReopenError = ::GetLastError();
+        Reverted = ::RevertToSelf();
+        if (!Reverted)
+        {
+            if (Reopened) ::CloseHandle(Reopened);
+            ::CloseHandle(CreatedByUser);
+            throw std::runtime_error("Cannot restore process context after event reopen");
+        }
+        Check(Reopened != nullptr,
+            "factory token can open an explicitly delegated named event");
+        if (!Reopened) std::cout << "INFO: own-event reopen denied (Win32 " << ReopenError << ").\n";
+        if (Reopened) ::CloseHandle(Reopened);
+
+        if (!::ImpersonateLoggedOnUser(OtherDecoder.Get()))
+        {
+            auto Code = ::GetLastError(); ::CloseHandle(CreatedByUser);
+            std::cout << "INFO: second factory-token impersonation unavailable (Win32 " << Code << ").\n";
+            Check(false, "second factory token impersonates to test event isolation");
+            return;
+        }
+        HANDLE Foreign = ::OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, Name.c_str());
+        DWORD ForeignError = ::GetLastError();
+        Reverted = ::RevertToSelf();
+        if (!Reverted)
+        {
+            if (Foreign) ::CloseHandle(Foreign);
+            ::CloseHandle(CreatedByUser);
+            throw std::runtime_error("Cannot restore process context after cross-token event check");
+        }
+        Check(Foreign == nullptr && ForeignError == ERROR_ACCESS_DENIED,
+            "different factory restriction cannot open the first token's event");
+        if (Foreign) ::CloseHandle(Foreign);
+        else if (ForeignError != ERROR_ACCESS_DENIED)
+            std::cout << "INFO: cross-token event open rejected with Win32 " << ForeignError << ".\n";
+        ::CloseHandle(CreatedByUser);
     }
 
     void TestElevationSourceIfAvailable(HANDLE Source)
@@ -396,6 +570,7 @@ int wmain()
         Check(OnlyTraverse, "factory token retains only SeChangeNotifyPrivilege");
 
         TestAccessChecks(Decoder);
+        TestDefaultDaclNamedEvent(Decoder, OtherDecoder, Source);
         TestObjectSecurity(Decoder, Source);
         TestElevationSourceIfAvailable(Source);
 

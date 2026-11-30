@@ -48,7 +48,7 @@ class Node:
         return P("BIQ", 128 if self.directory else 0, 0, self.id)
 
 class Server:
-    def __init__(self):
+    def __init__(self, pause_after_version=False):
         self.root = Node(True)
         self.root.children["hello.txt"] = Node(contents=b"Hello 9P")
         self.root.children["comma,semicolon;.txt"] = Node(contents=b"valid punctuation")
@@ -56,6 +56,9 @@ class Server:
         self.fids = {}
         self.error = None
         self.calls = []
+        self.pause_after_version = pause_after_version
+        self.version_seen = threading.Event()
+        self.release_version = threading.Event()
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
         self.listener.listen(1)
@@ -191,6 +194,10 @@ class Server:
                     assert 7<=size<=1024*1024
                     r=Message(self.receive(connection,size-4))
                     typ,tag=r.get("BH")
+                    if typ==100 and self.pause_after_version:
+                        self.version_seen.set()
+                        if not self.release_version.wait(20):
+                            raise TimeoutError("Timed out waiting to release the gated 9P version reply")
                     try:
                         if typ==120:
                             fid=r.get("I");self.node(fid);del self.fids[fid];body=b""
@@ -382,11 +389,15 @@ def run_cli_rejections(exe):
             ("semicolon in volume alias",["--test-loopback","1","TestShare",mount,"--volume-prefix","Bad;Alias"]),
             ("slash in volume alias",["--test-loopback","1","TestShare",mount,"--volume-prefix","Bad/Alias"]),
             ("backslash in volume alias",["--test-loopback","1","TestShare",mount,"--volume-prefix","Bad\\Alias"]),
+            ("empty ready event",["--test-loopback","1","TestShare",mount,"--ready-event",""]),
+            ("duplicate ready event",["--test-loopback","1","TestShare",mount,"--ready-event","NanaBox.Test.Ready.One","--ready-event","NanaBox.Test.Ready.Two"]),
         ]
         for label,args in invalid:
             result=subprocess.run([exe,*args],capture_output=True,text=True,timeout=15)
             if result.returncode==0:
                 raise AssertionError(f"Invalid CLI case was accepted: {label}")
+            if pathlib.Path(mount).exists():
+                raise AssertionError(f"Invalid CLI case created a mount point: {label}")
             print("Rejected invalid CLI case:",label)
 
         # Broker-backed guest mounts must only run under the confined decoder
@@ -434,6 +445,78 @@ def run_cli_rejections(exe):
             raise AssertionError("Rejected broker request created a mount point")
         print("Rejected broker mount under ordinary unrestricted token before RPC or mount")
 
+def run_ready_event(exe):
+    """Require readiness to remain unset until filesystem init completes."""
+    server=Server(pause_after_version=True)
+    event_name="Local\\NanaBox.Plan9.Ready."+uuid.uuid4().hex
+    stop_name="Local\\NanaBox.Plan9.Stop."+uuid.uuid4().hex
+    busy_name=stop_name+".Busy"
+    ready=kernel.CreateEventW(None,0,0,event_name)
+    stop=kernel.CreateEventW(None,0,0,stop_name)
+    busy=kernel.CreateEventW(None,0,0,busy_name)
+    if not ready or not stop or not busy:
+        raise ctypes.WinError(ctypes.get_last_error())
+    with tempfile.TemporaryDirectory(prefix="NanaBox9P-ready-") as temp:
+        mount=pathlib.Path(temp)/"mount"
+        log=pathlib.Path(temp)/"client.log"
+        command=[exe,"--test-loopback",str(server.port),"TestShare",str(mount),
+                 "--stop-event",stop_name,"--busy-event",busy_name,"--ready-event",event_name]
+        process=None
+        try:
+            with log.open("wb") as output:
+                process=subprocess.Popen(command,stdout=output,stderr=subprocess.STDOUT)
+                if not server.version_seen.wait(10):
+                    raise TimeoutError("Client did not reach gated 9P version negotiation")
+                if kernel.WaitForSingleObject(ready,0)!=258:
+                    raise AssertionError("Readiness event signaled before 9P initialization was allowed to continue")
+                server.release_version.set()
+                if kernel.WaitForSingleObject(ready,25000)!=0:
+                    raise TimeoutError("Readiness event was not signaled after filesystem initialization")
+                if not all(typ in server.calls for typ in (100,104,110,24)):
+                    raise AssertionError(f"Ready event preceded 9P root initialization: {server.calls}")
+                mount_deadline=time.monotonic()+10
+                while not (mount/"hello.txt").exists() and process.poll() is None and time.monotonic()<mount_deadline:
+                    time.sleep(.05)
+                if not (mount/"hello.txt").exists() or (mount/"hello.txt").read_bytes()!=b"Hello 9P":
+                    details=log.read_text(encoding="utf-8",errors="replace")
+                    raise AssertionError(f"Filesystem did not become usable after ready event; process={process.poll()}; calls={server.calls}; log={details!r}")
+                if not kernel.SetEvent(stop):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                if process.wait(timeout=20)!=0:
+                    raise AssertionError(f"Ready-event test client exited {process.returncode}: {log.read_text(encoding='utf-8',errors='replace')}")
+                server.thread.join(10)
+                if server.thread.is_alive() or server.error:
+                    raise AssertionError(f"Ready-event 9P server did not close cleanly: {server.error!r}")
+                deadline=time.monotonic()+10
+                while mount.exists() and time.monotonic()<deadline:time.sleep(.1)
+                if mount.exists():
+                    raise AssertionError("Ready-event test mount remained after stop")
+        finally:
+            server.release_version.set()
+            if process and process.poll() is None:
+                kernel.SetEvent(stop)
+                try:process.wait(timeout=10)
+                except subprocess.TimeoutExpired:process.kill();process.wait()
+            for handle in (ready,stop,busy):
+                if handle:kernel.CloseHandle(handle)
+    print("Readiness event remained unset before 9P initialization and signaled after mount init")
+
+def run_invalid_ready_event(exe):
+    server=Server()
+    missing="Local\\NanaBox.Plan9.Ready.Missing."+uuid.uuid4().hex
+    with tempfile.TemporaryDirectory(prefix="NanaBox9P-ready-invalid-") as temp:
+        mount=pathlib.Path(temp)/"mount"
+        command=[exe,"--test-loopback",str(server.port),"TestShare",str(mount),"--ready-event",missing]
+        result=subprocess.run(command,capture_output=True,text=True,timeout=15)
+        if result.returncode==0 or "Cannot open mount control events" not in (result.stdout+result.stderr):
+            raise AssertionError(f"Invalid readiness event was not rejected cleanly: exit={result.returncode}; out={result.stdout!r}; err={result.stderr!r}")
+        if mount.exists():
+            raise AssertionError("Invalid readiness event created a mount point")
+        server.thread.join(10)
+        if server.thread.is_alive() or server.error or server.calls:
+            raise AssertionError(f"Invalid readiness event did not clean up before 9P mount: {server.error!r}; calls={server.calls}")
+    print("Invalid readiness event exited without 9P initialization or mount")
+
 if __name__=="__main__":
     if len(sys.argv)==3 and sys.argv[1]=="--check-read-maps":
         mount=pathlib.Path(sys.argv[2])
@@ -451,6 +534,8 @@ if __name__=="__main__":
     else:
         binary=str(pathlib.Path(sys.argv[1]).resolve())
         run_cli_rejections(binary)
+        run_ready_event(binary)
+        run_invalid_ready_event(binary)
         run(binary,False)
         run(binary,True)
         run(binary,False,mappings=True)
