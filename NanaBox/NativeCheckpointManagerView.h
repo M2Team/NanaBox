@@ -76,8 +76,10 @@ namespace NanaBox
                 for(auto const& [id,entry]:layout.Entries)
                 {
                     Controls::TreeViewNode node;node.IsExpanded(true);Controls::StackPanel panel;panel.Spacing(2);panel.Tag(winrt::box_value(winrt::to_hstring(id)));
-                    Controls::TextBlock name;name.Text(winrt::to_hstring(entry.Name+(id==layout.CurrentParentId?(Chinese?" · 当前位置":" · Current"):"")));
-                    Controls::TextBlock detail;detail.FontSize(12);detail.Opacity(0.7);detail.Text(winrt::to_hstring(entry.CreatedUtc+" · "+entry.Mode));
+                    auto label=winrt::to_hstring(entry.Name);
+                    if(id==layout.CurrentParentId)label=label+(Chinese?L" · 当前位置":L" · Current");
+                    Controls::TextBlock name;name.Text(label);
+                    Controls::TextBlock detail;detail.FontSize(12);detail.Opacity(0.7);detail.Text(winrt::to_hstring(entry.CreatedUtc)+L" · "+winrt::to_hstring(entry.Mode));
                     panel.Children().Append(name);panel.Children().Append(detail);node.Content(panel);nodes.emplace(id,node);
                 }
                 for(auto const& [id,children]:layout.Children)for(auto const& child:children)nodes.at(id).Children().Append(nodes.at(child));

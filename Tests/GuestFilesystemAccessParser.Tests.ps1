@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OutputDirectory,
     [string]$MileJsonIncludeDirectory
@@ -53,7 +53,9 @@ function Invoke-NativeTest([string]$Name, [string[]]$Sources) {
     $executable = Join-Path $OutputDirectory "$Name.exe"
     $pdb = Join-Path $OutputDirectory "$Name.pdb"
     $arguments = @(
-        '/nologo', '/std:c++17', '/EHsc', '/W4', '/utf-8', '/DUNICODE', '/D_UNICODE',
+        # Match the application's v143 C++20 setting. C++/WinRT configuration
+        # headers must use standard coroutines, not the retired C++17 TS path.
+        '/nologo', '/std:c++20', '/EHsc', '/W4', '/utf-8', '/DUNICODE', '/D_UNICODE',
         "/I$nativeIncludeDirectory", "/I$MileJsonIncludeDirectory"
     ) + $Sources + @("/Fd$pdb", "/Fe$executable")
 
@@ -79,7 +81,7 @@ call "$vsvars" >nul
 if errorlevel 1 exit /b %errorlevel%
 cd /d "$OutputDirectory"
 if errorlevel 1 exit /b %errorlevel%
-cl /nologo /std:c++17 /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE $includeArgs $sourceArgs /Fd"$pdb" /Fe"$executable"
+cl /nologo /std:c++20 /EHsc /W4 /utf-8 /DUNICODE /D_UNICODE $includeArgs $sourceArgs /Fd"$pdb" /Fe"$executable"
 if errorlevel 1 exit /b %errorlevel%
 "$executable"
 exit /b %errorlevel%
