@@ -69,6 +69,7 @@
 #include "GuestCheckpointQuiesce.h"
 #include "GuestLinuxPlatform.h"
 #include "GuestLinuxRandom.h"
+#include "GuestLinuxInstallationProfile.h"
 
 namespace
 {
@@ -1228,6 +1229,12 @@ int main(int argc, char** argv)
             if (arg == "--bind-self-test") { BindSelfTest(); return 0; }
             if (arg == "--network-self-test") { NativeNetworkIntegrationTest(); return 0; }
             if(arg=="--diagnose-platform"){if(argc!=2)GuestFail("Platform diagnostics take no additional arguments");std::cout<<NanaBox::GuestLinux::Inspect().dump(2)<<'\n';return 0;}
+            if(arg=="--print-install-profile")
+            {
+                if(argc!=3||i!=1)GuestFail("Use --print-install-profile with one protected absolute profile path");
+                auto profile=NanaBox::GuestLinux::InstallationProfile::ReadProtected(fs::path(argv[2]).string());
+                profile.RequireCompatible(NanaBox::GuestLinux::Inspect());std::cout<<profile.InstallerValues();return 0;
+            }
             if (arg == "--loopback-self-test") { NativeLoopbackIntegrationTest(); return 0; }
             if (arg == "--clear-loopback" && i + 1 < argc) { LoopbackRouting(fs::path(argv[++i])).Clear(); return 0; }
 #endif

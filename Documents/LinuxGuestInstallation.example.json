@@ -1,0 +1,14 @@
+{
+  "Version": 1,
+  "Architecture": "auto",
+  "ServiceBackend": "auto",
+  "StartAfterInstall": false,
+  "GuestFilesystem": true,
+  "AllowFilesystemWrite": false,
+  "Network": false,
+  "Plan9": false,
+  "FileExchange": false,
+  "ClockSet": false,
+  "CheckpointQuiesce": false,
+  "RequireHyperVTransport": true
+}

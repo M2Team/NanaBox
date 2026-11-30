@@ -21,6 +21,7 @@
 #include "NativeCheckpointListing.h"
 #include "CheckpointArtifactManagement.h"
 #include "CheckpointArtifactManagerView.h"
+#include "LinuxGuestInstallationView.h"
 #include "NativeCheckpointPolicyView.h"
 #include "HcsComputeOptionsView.h"
 #include "HcsGuestServicesOptionsView.h"
@@ -3663,6 +3664,32 @@ namespace winrt::NanaBox::implementation
                 throw winrt::hresult_illegal_method_call(L"The settings test backend requires an explicit checkpoint storage operation.");
             else execute=[](auto const& request){return ::NanaBox::ExecuteCheckpointArtifactRequest(request);};
             co_await ::NanaBox::ShowCheckpointArtifactManager(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(execute));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::LinuxGuestProfileClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->LinuxGuestProfileButton();if(!button.IsEnabled())co_return;button.IsEnabled(false);
+        auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            auto profile=co_await ::NanaBox::ShowLinuxGuestInstallationProfile(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>());if(profile.empty())co_return;
+            auto operations=this->m_HostOperations;
+            if(operations->LinuxGuestProfileExport)
+            {
+                auto result=nlohmann::json::parse(operations->LinuxGuestProfileExport(winrt::to_string(profile)));
+                if(!result.value("Success",false))throw winrt::hresult_error(E_FAIL,L"The guest installation profile was not exported.");
+            }
+            else
+            {
+                if(operations->RuntimeServiceAction)throw winrt::hresult_illegal_method_call(L"The settings test backend requires an explicit Linux profile export operation.");
+                COMDLG_FILTERSPEC types[]={{L"JSON installation profile (*.json)",L"*.json"}};LPWSTR raw=nullptr;
+                auto status=::ShowFileDialog(this->m_WindowHandle,TRUE,ARRAYSIZE(types),types,L"Export Linux guest installation profile",L"json",L"LinuxGuestInstallation.json",&raw);
+                auto free=Mile::ScopeExitTaskHandler([&](){::CoTaskMemFree(raw);});if(status==HRESULT_FROM_WIN32(ERROR_CANCELLED))co_return;winrt::check_hresult(status);
+                if(!raw)throw winrt::hresult_error(E_UNEXPECTED);::WriteAllTextToUtf8TextFile(raw,winrt::to_string(profile));
+            }
+            this->SetOperationResult(L"GuestToolsResult",::GetSettingsString(L"LinuxGuestProfileExported"));
         }
         catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }

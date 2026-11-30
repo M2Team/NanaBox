@@ -3,7 +3,7 @@ set -eu
 if [ "$(id -u)" -ne 0 ]; then echo 'Run as root.' >&2; exit 1; fi
 portable=0
 for option do
-    case "$option" in --offline-package|--service-backend|--no-start) portable=1 ;; esac
+    case "$option" in --offline-package|--service-backend|--no-start|--profile) portable=1 ;; esac
 done
 if [ "$portable" = 1 ]; then
     portable_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/InstallLinuxGuestPackage.sh

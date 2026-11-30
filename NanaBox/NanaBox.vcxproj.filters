@@ -274,4 +274,10 @@
     <ClInclude Include="CheckpointVmmsExposure.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="CheckpointArtifactReferenceRecovery.h"><Filter>HostCompute</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="LinuxGuestInstallationView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="..\GuestTool\GuestLinuxInstallationOptions.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="..\GuestTool\GuestLinuxInstallationProfile.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="..\GuestTool\GuestLinuxDevices.h"><Filter>HostCompute</Filter></ClInclude>
+  </ItemGroup>
 </Project>

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <algorithm>
 #include <string>
+#include "GuestLinuxDevices.h"
 #ifdef __GLIBC__
 #include <gnu/libc-version.h>
 #endif
@@ -54,7 +55,7 @@ namespace NanaBox::GuestLinux
 #else
         result["CompiledLibc"]="non-glibc";
 #endif
-        result["ShutdownConfirmed"]=false;return result;
+        result["ShutdownConfirmed"]=false;result["DeviceCapabilities"]=Devices::Inspect();return result;
     }
 }
 #endif

@@ -1131,4 +1131,6 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="NetworkMacStaticPlaceholder" xml:space="preserve"><value>Example: 02-00-00-00-00-01</value></data>
   <data name="NetworkMacInvalid" xml:space="preserve"><value>Enter a nonzero unicast MAC address containing six hexadecimal octets.</value></data>
   <data name="CheckpointArtifactsButton.Text" xml:space="preserve"><value>Review checkpoint storage reclamation</value></data>
+  <data name="LinuxGuestProfileButton.Content" xml:space="preserve"><value>Prepare offline Linux guest installation</value></data>
+  <data name="LinuxGuestProfileExported" xml:space="preserve"><value>Installation profile exported. Copy it with the matching offline package into a protected root-owned guest directory, then run the package installer with --profile. No guest service was changed here.</value></data>
 </root>

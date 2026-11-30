@@ -40,6 +40,7 @@ namespace NanaBox
         std::function<std::string(std::string const&)> GuestFilesystemMaintenance;
         std::function<std::string(std::string const&)> NativeCheckpointAction;
         std::function<std::string(std::string const&)> CheckpointArtifactAction;
+        std::function<std::string(std::string const&)> LinuxGuestProfileExport;
     };
 }
 
@@ -94,6 +95,7 @@ namespace winrt::NanaBox::implementation
         winrt::fire_and_forget GuestFilesystemMaintenanceActionClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget NativeCheckpointsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget CheckpointArtifactsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget LinuxGuestProfileClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
 
         void OpenButtonClick(
             winrt::IInspectable const& Sender,

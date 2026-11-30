@@ -439,4 +439,10 @@
     <ClInclude Include="CheckpointVmmsExposure.h" />
     <ClInclude Include="CheckpointArtifactReferenceRecovery.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="LinuxGuestInstallationView.h" />
+    <ClInclude Include="..\GuestTool\GuestLinuxInstallationOptions.h" />
+    <ClInclude Include="..\GuestTool\GuestLinuxInstallationProfile.h" />
+    <ClInclude Include="..\GuestTool\GuestLinuxDevices.h" />
+  </ItemGroup>
 </Project>

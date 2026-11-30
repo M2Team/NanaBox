@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "VirtualMachineSettingsPage.h"
 #include "CheckpointArtifactRequest.h"
+#include "../GuestTool/GuestLinuxInstallationOptions.h"
 #include <Mile.Json.h>
 #include <map>
 #include <mutex>
@@ -42,6 +43,8 @@ namespace NanaBox
         if (!RuntimeConfigurationPath.empty())
             Data->RuntimeConfigurationPath = winrt::to_string(winrt::hstring(RuntimeConfigurationPath));
         auto Operations = std::make_shared<SettingsHostOperations>();
+        Operations->LinuxGuestProfileExport=[](std::string const& profile)
+        {auto options=GuestLinux::InstallationOptions::Parse(Json::parse(profile));return Json{{"Success",true},{"Synthetic",true},{"Profile",options.Describe()}}.dump();};
         Operations->CheckpointArtifactAction=[Data](std::string const& input)
         {
             auto request=ParseCheckpointArtifactRequest(Json::parse(input));std::lock_guard lock(Data->Mutex);

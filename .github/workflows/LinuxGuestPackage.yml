@@ -5,6 +5,9 @@ on:
     paths:
       - 'GuestTool/GuestTool.cpp'
       - 'GuestTool/GuestLinuxPlatform.h'
+      - 'GuestTool/GuestLinuxDevices.h'
+      - 'GuestTool/GuestLinuxInstallationOptions.h'
+      - 'GuestTool/GuestLinuxInstallationProfile.h'
       - 'GuestTool/GuestServiceSupervisor.cpp'
       - 'GuestTool/GuestCheckpointQuiesce.h'
       - 'GuestTool/GuestLinuxRandom.h'
@@ -13,6 +16,7 @@ on:
       - 'GuestTool/*LinuxGuest*'
       - 'GuestTool/nanabox-guest-service.sh'
       - 'Documents/LinuxGuestCompatibility.md'
+      - 'Documents/LinuxGuestInstallation.example.json'
       - 'Tests/GuestLinuxRandomTests.cpp'
       - 'Tests/GuestLinuxRandom.Tests.sh'
       - 'License.md'

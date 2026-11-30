@@ -15,25 +15,29 @@ plan9=false
 exchange=false
 clock=false
 checkpoint=false
+profile=
+explicit_settings=false
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --package|--offline-package) shift; [ "$#" -gt 0 ] || exit 2; package=$1 ;;
-        --backend|--service-backend) shift; [ "$#" -gt 0 ] || exit 2; backend=$1 ;;
-        --no-start) start=0 ;;
-        --enable-guest-filesystem) files=true ;;
-        --allow-guest-filesystem-write) write=true ;;
-        --enable-network) network=true ;;
-        --enable-plan9) plan9=true ;;
-        --disable-plan9) plan9=false ;;
-        --enable-file-exchange) exchange=true ;;
-        --allow-clock-set) clock=true ;;
-        --allow-checkpoint-quiesce) checkpoint=true ;;
+        --profile) shift; [ "$#" -gt 0 ] && [ -z "$profile" ] || exit 2; profile=$1 ;;
+        --backend|--service-backend) shift; [ "$#" -gt 0 ] || exit 2; backend=$1; explicit_settings=true ;;
+        --no-start) start=0; explicit_settings=true ;;
+        --enable-guest-filesystem) files=true; explicit_settings=true ;;
+        --allow-guest-filesystem-write) write=true; explicit_settings=true ;;
+        --enable-network) network=true; explicit_settings=true ;;
+        --enable-plan9) plan9=true; explicit_settings=true ;;
+        --disable-plan9) plan9=false; explicit_settings=true ;;
+        --enable-file-exchange) exchange=true; explicit_settings=true ;;
+        --allow-clock-set) clock=true; explicit_settings=true ;;
+        --allow-checkpoint-quiesce) checkpoint=true; explicit_settings=true ;;
         --enable-dns-tunnel|--enable-loopback-routing|--enable-bind-coordination)
             echo 'This portable service backend does not yet configure resolver, loopback or bind interception; use the dedicated supported backend.' >&2; exit 2 ;;
         *) echo "Unknown guest package option: $1" >&2; exit 2 ;;
     esac
     shift
 done
+[ -z "$profile" ] || [ "$explicit_settings" = false ] || { echo 'Use a complete profile or individual service options, not both.' >&2; exit 2; }
 [ "$write" = false ] || [ "$files" = true ] || { echo 'Writable guest files require --enable-guest-filesystem.' >&2; exit 2; }
 for tool in stat sha256sum awk grep uname cp mv mkdir chmod cat dirname mktemp; do command -v "$tool" >/dev/null || { echo "Missing installation tool: $tool" >&2; exit 1; }; done
 protected() {
@@ -64,7 +68,7 @@ while read -r checksum name; do
     case "$checksum" in *[!a-fA-F0-9]*) echo 'Invalid package digest.' >&2; exit 1 ;; esac
     case "/$name/" in *'/../'*|*'/./'*|*'//'*) echo 'Invalid package path.' >&2; exit 1 ;; esac
     case "$name" in
-        architecture.txt|package.json|License.md|LinuxGuestCompatibility.md|InstallLinuxGuestPackage.sh|UninstallLinuxGuestPackage.sh|nanabox-guest-service.sh|bin/nanabox-guest-tool|bin/nanabox-guest-supervisor|bin/nanabox-plan9|bin/nanabox-guest-files) ;;
+        architecture.txt|package.json|License.md|LinuxGuestCompatibility.md|LinuxGuestInstallation.example.json|InstallLinuxGuestPackage.sh|UninstallLinuxGuestPackage.sh|nanabox-guest-service.sh|bin/nanabox-guest-tool|bin/nanabox-guest-supervisor|bin/nanabox-plan9|bin/nanabox-guest-files) ;;
         licenses/*) case "${name#licenses/}" in ''|*/*|*[!A-Za-z0-9._@-]*) echo 'Invalid notice filename.' >&2; exit 1 ;; esac ;;
         *) echo 'The package contains an unexpected manifest entry.' >&2; exit 1 ;;
     esac
@@ -75,10 +79,31 @@ for binary in nanabox-guest-tool nanabox-guest-supervisor nanabox-guest-files na
     regular "$package/bin/$binary"
     grep -Eq "^[a-fA-F0-9]{64}  bin/$binary\$" "$package/SHA256SUMS" || { echo 'A required executable is absent from the manifest.' >&2; exit 1; }
 done
-for name in architecture.txt package.json License.md LinuxGuestCompatibility.md InstallLinuxGuestPackage.sh UninstallLinuxGuestPackage.sh nanabox-guest-service.sh; do
+for name in architecture.txt package.json License.md LinuxGuestCompatibility.md LinuxGuestInstallation.example.json InstallLinuxGuestPackage.sh UninstallLinuxGuestPackage.sh nanabox-guest-service.sh; do
     regular "$package/$name"
     grep -Eq "^[a-fA-F0-9]{64}  $name\$" "$package/SHA256SUMS" || { echo 'A required package component is absent from the manifest.' >&2; exit 1; }
 done
+if [ -n "$profile" ]; then
+    # The verified native tool reads only a protected root-owned regular file
+    # and emits fixed names/Boolean literals. Never source/eval profile content.
+    values=$("$package/bin/nanabox-guest-tool" --print-install-profile "$profile")
+    while IFS='=' read -r name value; do
+        case "$name:$value" in
+            backend:auto|backend:systemd|backend:openrc|backend:sysv|backend:manual) backend=$value ;;
+            start:true) start=1 ;; start:false) start=0 ;;
+            files:true|files:false) files=$value ;;
+            write:true|write:false) write=$value ;;
+            network:true|network:false) network=$value ;;
+            plan9:true|plan9:false) plan9=$value ;;
+            exchange:true|exchange:false) exchange=$value ;;
+            clock:true|clock:false) clock=$value ;;
+            checkpoint:true|checkpoint:false) checkpoint=$value ;;
+            *) echo 'The verified profile result has an unexpected field.' >&2; exit 1 ;;
+        esac
+    done <<EOF
+$values
+EOF
+fi
 "$package/bin/nanabox-guest-tool" --diagnose-platform
 "$package/bin/nanabox-guest-supervisor" --diagnose-platform >/dev/null
 if [ "$backend" = auto ]; then

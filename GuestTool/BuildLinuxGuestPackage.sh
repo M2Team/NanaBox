@@ -67,6 +67,7 @@ cp "$source_dir/UninstallLinuxGuestPackage.sh" "$output/UninstallLinuxGuestPacka
 cp "$source_dir/nanabox-guest-service.sh" "$output/nanabox-guest-service.sh"
 cp "$repository/License.md" "$output/License.md"
 cp "$repository/Documents/LinuxGuestCompatibility.md" "$output/LinuxGuestCompatibility.md"
+cp "$repository/Documents/LinuxGuestInstallation.example.json" "$output/LinuxGuestInstallation.example.json"
 cp "$licenses"/* "$output/licenses/"
 printf '%s\n' "$architecture" > "$output/architecture.txt"
 python3 - "$output" "$architecture" <<'PY'

@@ -107,3 +107,44 @@ The shutdown class identifier follows the Linux kernel's
 A bound shutdown integration driver is evidence of exposure, not a successful
 end-to-end host shutdown handshake. Actual lifecycle, reconnect, filesystem and
 shutdown checks require a separately authorized disposable guest.
+
+## Reusable appliance installation profile
+
+The settings page's guest agent section can export a portable Linux installation
+profile. It contains only architecture, startup-manager selection and Boolean
+capability choices. It does not contain a VM identity, a host/guest path, network
+addresses or credentials. The default profile enables read-only guest filesystem
+service, leaves network/legacy shares/clock changes/quiescing disabled and does
+not start services automatically.
+
+Copy the matching offline package and the exported profile to a root-owned
+directory inside the guest whose ancestors do not allow other users to write.
+For example, after reviewing and editing a protected profile:
+
+```sh
+sh /root/linux-guest/InstallLinuxGuestPackage.sh --profile /root/guest-install.json
+```
+
+The package also includes `LinuxGuestInstallation.example.json`. A profile
+cannot be mixed with individual startup/capability flags; there is no hidden
+command-line precedence. The verified native tool opens the profile and each
+ancestor without following links, requires a root-owned regular file with one
+link, bounds its size, checks identity and modification stamps while reading,
+and rejects unknown fields and non-Boolean capability values. Its fixed output
+names and Boolean literals are parsed without `source` or `eval`.
+
+`RequireHyperVTransport` defaults to true. If the kernel does not expose VMBus
+and VSOCK, profile validation stops before installation changes. This observes
+kernel exposure; it does not connect a socket, load a module or prove a working
+host transport. Set this field to false only for a deliberate staged/manual
+installation or diagnosis; it does not add a missing kernel driver. A vendor
+kernel needs its own supported, matching Hyper-V driver build. An offline static
+userspace package cannot supply a compatible kernel driver for every appliance.
+
+Platform diagnosis now includes bounded PCI display-device bindings, DRM primary
+and render-node exposure, `/dev/dxg` exposure and the fixed Hyper-V module/driver
+directories. It reads sysfs and file metadata without opening GPU device nodes,
+issuing ioctls, loading modules or running workloads. A present driver or node
+does not confirm GPU rendering, guest/host protocol compatibility or successful
+passthrough. See the Linux kernel's [DRM userspace interface documentation](https://www.kernel.org/doc/html/latest/gpu/drm-uapi.html)
+and [Hyper-V guest overview](https://docs.kernel.org/virt/hyperv/overview.html).
