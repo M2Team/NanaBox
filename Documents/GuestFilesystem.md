@@ -150,3 +150,55 @@ tokens. `GuestFilesystemRpcIntegration.Tests.ps1` exercises local RPC and a
 connected loopback TCP socket across processes. Neither suite proves connected
 Hyper-V socket transfer, LocalSystem deployment, WinFsp operation under the
 restricted token, or the full authorized UNC namespace.
+
+## Restricted decoder construction
+
+The security adapters separate the authorized Launcher bootstrap from its guest
+protocol decoder. `GuestFilesystemDecoderToken.h` constructs a restricted primary
+token from an authenticated, unelevated user primary token. Its restricting SIDs
+are Users, Everyone and a unique group derived using Windows
+`DeriveCapabilitySidsFromName`. It uses the NT-authority group SID. Local API
+checks found that adding the AppAuthority capability SID instead fails with
+error 87. The broker validator requires the particular child's retained derived
+group, rather than discovering and accepting any caller-supplied restriction.
+
+Administrators and Hyper-V Administrators are deny-only, and privileges other
+than Traverse are removed. The token object grants its decoder restriction only
+query access. A new primary token is created with the protected object DACL at
+duplication time; the authenticated source token needs query/duplicate access,
+not WRITE_DAC, and its ACL is not changed. Client startup can recognize its own
+restriction; this does not replace the broker's exact-child authorization.
+
+`GuestFilesystemDecoderDesktop.h` supplies fixed descriptors for the window
+station, desktop, process, thread, control events and resource job. They have a
+SYSTEM owner and protected ACLs for SYSTEM and the exact user/restriction pair,
+with no broad Users/Everyone ACEs. The desktop creator accepts only a dedicated,
+single-threaded SYSTEM helper in Session 0 without impersonation. It creates new
+objects and restores its own prior window station before returning. It does not
+change ACLs on existing interactive objects. A restoration failure requires
+exiting that dedicated setup helper.
+
+`GuestFilesystemDecoderProcess.h` retains the protected installed helper image,
+token and private desktop. It creates a suspended child using
+`CreateProcessAsUserW`, no inherited handles, the authenticated Launcher
+bootstrap as parent, an atomically assigned resource job and process
+mitigations. The broker must record the real child before resuming it. The job
+permits one process, kills on close, and applies a caller-selectable memory
+budget (512 MiB by default, at least 64 MiB). The minimal environment does not
+inherit the SYSTEM helper's environment. Input must be the actual Session 0
+Launcher bootstrap, not an interactive-session substitute. Stopping requests
+job termination; a preallocated Windows threadpool wait retains desktop, token
+and image ownership until the process is actually signaled, without blocking a
+destructor indefinitely. Before connection handoff, `Authorize` checks the actual
+RPC caller against the retained child's PID, creation time, user, restriction,
+resource job and child/dynamic-code mitigations. Stopping prevents further
+authorization. The broker must still validate current VM policy and serialize
+ownership teardown against active manager calls.
+
+These constructors are not yet wired into a deployed broker. Local tests cover
+token/object access checks, including denial of implicit owner ACL mutation,
+and parent-job inheritance with handle inheritance disabled. SYSTEM/Session 0
+cross-token launch, actual WinFsp initialization on the private desktop, broader
+network-credential isolation, Win32k lockdown and an authorized guest mount
+remain separate deployment gates. They must not be inferred from header
+compilation or ordinary-token rejection tests.

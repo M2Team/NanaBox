@@ -710,7 +710,7 @@ int wmain(int argc,wchar_t** argv)
             Handle token;
             if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token.Value))
                 throw ProtocolError("Cannot inspect the filesystem decoder token");
-            NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderToken(token.Value);
+            NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderClientToken(token.Value);
         }
         // Resolve only the registered WinFsp installation, without searching the
         // working directory for DLLs in a privileged guest service process.

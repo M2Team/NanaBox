@@ -2,6 +2,7 @@
 // This fake RPC manager exercises the generated local wire stubs and socket
 // capability handoff. It does not implement or validate production policy.
 #include "GuestFilesystemRpcPeer.h"
+#include "GuestFilesystemDecoderToken.h"
 #include <rpcasync.h>
 #include <winsock2.h>
 #include <windows.h>
@@ -28,6 +29,7 @@ namespace
 {
     using NanaBox::GuestFilesystemRpc::Caller;
     using NanaBox::GuestFilesystemRpc::Client;
+    using NanaBox::GuestFilesystemRpc::DecoderToken;
     using NanaBox::SocketTransfer::Socket;
 
     constexpr std::uint64_t HighGeneration = 0x0020000000001234ULL;
@@ -48,6 +50,9 @@ namespace
     std::atomic<bool> SlowQueryFinished{true};
     std::atomic<int> TicketFault{0}; // 1: bad Size, 2: zero LeaseId
     std::atomic<bool> RequireRestricted{false};
+    std::atomic<bool> RequireRestrictedQuery{false};
+    std::atomic<bool> RestrictedQuerySeen{false};
+    std::vector<BYTE> ExpectedRestrictionSid;
     int Failures = 0;
 
     void Check(bool Value, char const* Label)
@@ -136,10 +141,10 @@ namespace
         bool Registered = false;
         bool Listening = false;
     public:
-        explicit LocalRpcHost(std::wstring Value) : Endpoint(std::move(Value))
+        explicit LocalRpcHost(std::wstring Value, PSECURITY_DESCRIPTOR SecurityDescriptor = nullptr) : Endpoint(std::move(Value))
         {
             RpcStart(::RpcServerUseProtseqEpW(reinterpret_cast<RPC_WSTR>(const_cast<wchar_t*>(L"ncalrpc")),
-                RPC_C_PROTSEQ_MAX_REQS_DEFAULT, reinterpret_cast<RPC_WSTR>(const_cast<wchar_t*>(Endpoint.c_str())), nullptr),
+                RPC_C_PROTSEQ_MAX_REQS_DEFAULT, reinterpret_cast<RPC_WSTR>(const_cast<wchar_t*>(Endpoint.c_str())), SecurityDescriptor),
                 "RpcServerUseProtseqEpW");
             RpcStart(::RpcServerRegisterIfEx(NbgfsServer_NanaBoxGuestFilesystemRpc_v1_0_s_ifspec,
                 nullptr, nullptr, RPC_IF_ALLOW_LOCAL_ONLY, RPC_C_LISTEN_MAX_CALLS_DEFAULT, nullptr), "RpcServerRegisterIfEx");
@@ -162,9 +167,99 @@ namespace
         if (::UuidCreate(&Id) != RPC_S_OK) throw std::runtime_error("Endpoint fixture generation failed");
         wchar_t Text[40]{};
         if (!::StringFromGUID2(Id, Text, static_cast<int>(std::size(Text)))) throw std::runtime_error("Endpoint fixture formatting failed");
-        std::wstring Result = L"NanaBox.GuestFilesystemRpc.Test.";
+        std::wstring Result = L"Nbgfs.";
         for (auto Ch : std::wstring_view(Text)) if (Ch != L'{' && Ch != L'}' && Ch != L'-' && Ch != L'\0') Result += Ch;
         return Result;
+    }
+
+    std::wstring SidText(PSID Sid)
+    {
+        LPWSTR Text = nullptr;
+        if (!::ConvertSidToStringSidW(Sid, &Text)) throw std::runtime_error("Cannot construct private RPC endpoint ACL");
+        struct Owner { LPWSTR Value; ~Owner(){ if(Value) ::LocalFree(Value); } } owner{Text};
+        return Text;
+    }
+
+    struct LocalSecurityDescriptor
+    {
+        PSECURITY_DESCRIPTOR Relative = nullptr;
+        SECURITY_DESCRIPTOR Absolute{};
+        PSECURITY_DESCRIPTOR Value = &Absolute;
+        ~LocalSecurityDescriptor(){ if(Relative) ::LocalFree(Relative); }
+        LocalSecurityDescriptor() = default;
+        LocalSecurityDescriptor(LocalSecurityDescriptor const&) = delete;
+        LocalSecurityDescriptor& operator=(LocalSecurityDescriptor const&) = delete;
+    };
+
+    void BuildRestrictedEndpointSecurity(PSID User, PSID Restriction, LocalSecurityDescriptor& Result)
+    {
+        auto Sddl = std::wstring(L"O:") + SidText(User) + L"G:BUD:P(A;;GA;;;SY)(A;;GA;;;" + SidText(User) +
+            L")(A;;GA;;;" + SidText(Restriction) + L")";
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(Sddl.c_str(), SDDL_REVISION_1, &Result.Relative, nullptr))
+            throw std::runtime_error("Cannot create exact restricted RPC endpoint descriptor");
+        if (!::IsValidSecurityDescriptor(Result.Relative)) throw std::runtime_error("Generated RPC endpoint descriptor is invalid");
+        BOOL Present = FALSE, Defaulted = FALSE; PACL Dacl = nullptr;
+        PSID Owner=nullptr,Group=nullptr;
+        if (!::GetSecurityDescriptorOwner(Result.Relative,&Owner,&Defaulted)||!Owner||!::EqualSid(Owner,User)||
+            !::GetSecurityDescriptorGroup(Result.Relative,&Group,&Defaulted)||!Group||!::IsWellKnownSid(Group,WinBuiltinUsersSid)||
+            !::GetSecurityDescriptorDacl(Result.Relative, &Present, &Dacl, &Defaulted) || !Present || !Dacl || Dacl->AceCount != 3)
+            throw std::runtime_error("Private RPC endpoint descriptor has an unexpected ACE set");
+        bool System=false,Source=false,Restricted=false;
+        for (DWORD Index=0; Index<Dacl->AceCount; ++Index)
+        {
+            void* Raw=nullptr;
+            if (!::GetAce(Dacl,Index,&Raw)) throw std::runtime_error("Cannot inspect private RPC endpoint ACL");
+            auto Ace=static_cast<ACCESS_ALLOWED_ACE*>(Raw);
+            if (Ace->Header.AceType!=ACCESS_ALLOWED_ACE_TYPE) throw std::runtime_error("Private RPC endpoint ACL is not allow-only");
+            auto AceSid=reinterpret_cast<PSID>(&Ace->SidStart);
+            if (::IsWellKnownSid(AceSid,WinBuiltinUsersSid)||::IsWellKnownSid(AceSid,WinWorldSid))
+                throw std::runtime_error("Private RPC endpoint ACL contains a broad trustee");
+            if (::IsWellKnownSid(AceSid,WinLocalSystemSid)) System=true;
+            else if (::EqualSid(AceSid,User)) Source=true;
+            else if (::EqualSid(AceSid,Restriction)) Restricted=true;
+            else throw std::runtime_error("Private RPC endpoint ACL contains an unexpected trustee");
+        }
+        if(!System||!Source||!Restricted) throw std::runtime_error("Private RPC endpoint ACL is missing an exact principal");
+        if (!::InitializeSecurityDescriptor(&Result.Absolute,SECURITY_DESCRIPTOR_REVISION)||
+            !::SetSecurityDescriptorOwner(&Result.Absolute,Owner,FALSE)||
+            !::SetSecurityDescriptorGroup(&Result.Absolute,Group,FALSE)||
+            !::SetSecurityDescriptorDacl(&Result.Absolute,TRUE,Dacl,FALSE)||
+            !::IsValidSecurityDescriptor(&Result.Absolute))
+            throw std::runtime_error("Could not create absolute RPC endpoint descriptor");
+    }
+
+    bool ServerSawFactoryRestriction(handle_t Binding)
+    {
+        if (::RpcImpersonateClient(Binding)!=RPC_S_OK) return false;
+        bool Valid=false;
+        HANDLE Token=nullptr;
+        if (::OpenThreadToken(::GetCurrentThread(),TOKEN_QUERY,TRUE,&Token))
+        {
+            DWORD Bytes=0; ::GetTokenInformation(Token,TokenRestrictedSids,nullptr,0,&Bytes);
+            if (::GetLastError()==ERROR_INSUFFICIENT_BUFFER&&Bytes>=sizeof(DWORD)&&Bytes<=65536)
+            {
+                std::vector<BYTE> Data(Bytes);
+                if (::GetTokenInformation(Token,TokenRestrictedSids,Data.data(),Bytes,&Bytes))
+                {
+                    auto Groups=reinterpret_cast<TOKEN_GROUPS const*>(Data.data());
+                    bool User=false,World=false,Restriction=false;
+                    if (Groups->GroupCount==3&&offsetof(TOKEN_GROUPS,Groups)+Groups->GroupCount*sizeof(SID_AND_ATTRIBUTES)<=Data.size())
+                    {
+                        for(DWORD Index=0;Index<Groups->GroupCount;++Index)
+                        {
+                            auto Sid=Groups->Groups[Index].Sid;
+                            if (::IsWellKnownSid(Sid,WinBuiltinUsersSid)) User=true;
+                            else if (::IsWellKnownSid(Sid,WinWorldSid)) World=true;
+                            else if (!ExpectedRestrictionSid.empty()&&::EqualSid(Sid,ExpectedRestrictionSid.data())) Restriction=true;
+                        }
+                        Valid=User&&World&&Restriction;
+                    }
+                }
+            }
+            ::CloseHandle(Token);
+        }
+        auto Reverted=::RpcRevertToSelfEx(Binding)==RPC_S_OK;
+        return Valid&&Reverted;
     }
 
     std::wstring ExecutablePath()
@@ -279,11 +374,53 @@ namespace
         return false;
     }
 
+    void TestRestrictedTransportQuery(std::wstring const& Endpoint, PSID ServerSid, DecoderToken const& Decoder)
+    {
+        HANDLE Impersonation=nullptr;
+        if (!::DuplicateTokenEx(Decoder.Get(),TOKEN_QUERY|TOKEN_IMPERSONATE,nullptr,SecurityImpersonation,TokenImpersonation,&Impersonation))
+            throw std::runtime_error("Cannot prepare restricted RPC transport token");
+        Handle TokenGuard; TokenGuard.Value=Impersonation;
+        HANDLE Existing=nullptr;
+        if (::OpenThreadToken(::GetCurrentThread(),TOKEN_QUERY,TRUE,&Existing))
+        { ::CloseHandle(Existing); throw std::runtime_error("RPC transport test thread unexpectedly already impersonates"); }
+        if (::GetLastError()!=ERROR_NO_TOKEN) throw std::runtime_error("Cannot inspect RPC transport test thread token");
+        if (!::SetThreadToken(nullptr,Impersonation)) throw std::runtime_error("Cannot install factory token for RPC transport test");
+        struct Revert { ~Revert(){ (void)::RevertToSelf(); } } RevertToken;
+        RequireRestrictedQuery=true; RestrictedQuerySeen=false;
+        auto Before=QueryCalls.load();
+        bool Success=false;
+        try
+        {
+            // The client binding is intentionally created while the factory token
+            // is effective; it uses static SSPI identity tracking.
+            Client Restricted(Endpoint,ServerSid,3000);
+            auto Status=Restricted.Query();
+            Success=Status.Ready==1&&Status.ReadOnly==1&&Status.Instance.Generation==HighGeneration;
+        }
+        catch (NanaBox::GuestFilesystemRpc::Error const& Failure)
+        {
+            std::cerr<<"Restricted local RPC Query failed with RPC status "<<Failure.Code<<".\n";
+        }
+        RequireRestrictedQuery=false;
+        Check(Success,"factory-token impersonation authenticates a pinned-server local RPC Query");
+        Check(RestrictedQuerySeen.load(),"RPC server observed the factory restriction set on the caller token");
+        Check(QueryCalls.load()==Before+1,"restricted RPC Query reached the mock endpoint manager");
+    }
+
     void TestClientAndServer()
     {
         auto Endpoint = NewEndpoint();
-        LocalRpcHost Host(Endpoint);
         auto ServerSid = CurrentProcessSid();
+        Handle SourceToken;
+        if (!::OpenProcessToken(::GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE,&SourceToken.Value))
+            throw std::runtime_error("Cannot open source token for restricted RPC transport fixture");
+        DecoderToken Factory(SourceToken.Value);
+        ExpectedRestrictionSid.resize(::GetLengthSid(Factory.Capability()));
+        if (!::CopySid(static_cast<DWORD>(ExpectedRestrictionSid.size()),ExpectedRestrictionSid.data(),Factory.Capability()))
+            throw std::runtime_error("Cannot retain private RPC endpoint restriction fixture");
+        LocalSecurityDescriptor EndpointSecurity;
+        BuildRestrictedEndpointSecurity(ServerSid.data(),Factory.Capability(),EndpointSecurity);
+        LocalRpcHost Host(Endpoint,EndpointSecurity.Value);
 
         Check(ExpectClientError([] { Caller NoRpcCall; }), "Caller rejects missing RPC call context");
 
@@ -294,6 +431,7 @@ namespace
         Check(Status.Instance.Generation == HighGeneration && Status.Instance.OwnerCreationTime == HighCreationTime &&
             Status.ApprovalRevision == HighApprovalRevision, "Query preserves high uint64 instance and revision values");
         Check(QueryCalls.load() == BeforeQuery + 1, "Query reaches only the registered mock server");
+        TestRestrictedTransportQuery(Endpoint,ServerSid.data(),Factory);
 
         auto WrongServerSid = SidFromText(L"S-1-5-18");
         bool WrongPinRejected = false;
@@ -562,10 +700,15 @@ namespace
 
 namespace
 {
-error_status_t ManageQuery(NBGFS_STATUS* Status)
+error_status_t ManageQuery(handle_t Binding, NBGFS_STATUS* Status)
 {
     if (!Status) return RPC_S_INVALID_ARG;
     ++QueryCalls;
+    if (RequireRestrictedQuery.load())
+    {
+        if (!ServerSawFactoryRestriction(Binding)) return RPC_S_ACCESS_DENIED;
+        RestrictedQuerySeen=true;
+    }
     auto Delay = SlowQueryMilliseconds.exchange(0);
     if (Delay)
     {
@@ -616,9 +759,9 @@ error_status_t ManageRelease(GUID const* LeaseId)
 }
 }
 
-extern "C" error_status_t NbgfsServer_Query(PRPC_ASYNC_STATE Async, handle_t, NBGFS_STATUS* Status)
+extern "C" error_status_t NbgfsServer_Query(PRPC_ASYNC_STATE Async, handle_t Binding, NBGFS_STATUS* Status)
 {
-    auto Result = ManageQuery(Status);
+    auto Result = ManageQuery(Binding,Status);
     return ::RpcAsyncCompleteCall(Async, &Result);
 }
 

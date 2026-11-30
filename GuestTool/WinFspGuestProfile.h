@@ -168,7 +168,24 @@ namespace NanaBox::WinFsp
             if(!className)throw std::runtime_error("Invalid launcher inventory");
         }
     public:
+        class PinnedExecutable
+        {
+            friend class GuestProfiles;
+            std::wstring Image;
+            std::vector<std::unique_ptr<File>> Guards;
+            PinnedExecutable(std::wstring image,std::vector<std::unique_ptr<File>> guards):
+                Image(std::move(image)),Guards(std::move(guards)){}
+        public:
+            PinnedExecutable(PinnedExecutable&&)=default;
+            PinnedExecutable& operator=(PinnedExecutable&&)=default;
+            PinnedExecutable(PinnedExecutable const&)=delete;
+            PinnedExecutable& operator=(PinnedExecutable const&)=delete;
+            std::wstring const& Path()const noexcept{return Image;}
+        };
         explicit GuestProfiles(HMODULE module,std::wstring helper):Module(module),Executable(std::move(helper)){}
+        // Retain the same protected-image guards used for Launcher registration
+        // while creating and owning a restricted child of that helper.
+        PinnedExecutable PinExecutable()const{return {Executable,ProtectExecutable()};}
         static PreparedGuestProfile Prepare(GuestProfile const& profile)
         {
             PreparedGuestProfile result;

@@ -87,6 +87,30 @@ namespace NanaBox::GuestFilesystemRpc
             ValidateDecoderToken(Token.Value, AdditionalRestriction);
         }
 
+        // Client-side startup only. The broker must use its retained capability
+        // for the specific child, rather than trusting a capability discovered
+        // in an arbitrary caller's token.
+        static void ValidateDecoderClientToken(HANDLE DecoderToken)
+        {
+            auto Data = Information(DecoderToken, TokenRestrictedSids);
+            auto Groups = reinterpret_cast<TOKEN_GROUPS const*>(Data.data());
+            PSID Capability = nullptr;
+            if (Data.size() >= sizeof(TOKEN_GROUPS) && Groups->GroupCount == 3 &&
+                offsetof(TOKEN_GROUPS, Groups) + 3 * sizeof(SID_AND_ATTRIBUTES) <= Data.size())
+            {
+                for (DWORD Index = 0; Index < Groups->GroupCount; ++Index)
+                {
+                    auto Sid = Groups->Groups[Index].Sid;
+                    if (!::IsWellKnownSid(Sid, WinBuiltinUsersSid) && !::IsWellKnownSid(Sid, WinWorldSid))
+                    {
+                        if (Capability) throw Error("Invalid decoder capability set", ERROR_ACCESS_DENIED);
+                        Capability = Sid;
+                    }
+                }
+            }
+            ValidateDecoderToken(DecoderToken, Capability);
+        }
+
         static void ValidateDecoderToken(HANDLE DecoderToken, PSID AdditionalRestriction = nullptr)
         {
             auto Identity = UserSid(DecoderToken);
@@ -97,13 +121,12 @@ namespace NanaBox::GuestFilesystemRpc
                 throw Error("An unelevated user decoder is required", ERROR_ACCESS_DENIED);
             if (AdditionalRestriction)
             {
-                SID_IDENTIFIER_AUTHORITY CapabilityAuthority = SECURITY_APP_PACKAGE_AUTHORITY;
+                SID_IDENTIFIER_AUTHORITY CapabilityAuthority = SECURITY_NT_AUTHORITY;
                 if (!::IsValidSid(AdditionalRestriction) ||
                     std::memcmp(::GetSidIdentifierAuthority(AdditionalRestriction), &CapabilityAuthority, sizeof(CapabilityAuthority)) ||
-                    *::GetSidSubAuthorityCount(AdditionalRestriction) != 10 ||
-                    *::GetSidSubAuthority(AdditionalRestriction, 0) != SECURITY_CAPABILITY_BASE_RID ||
-                    *::GetSidSubAuthority(AdditionalRestriction, 1) != 1024)
-                    throw Error("A profile-specific named capability restriction is required", ERROR_ACCESS_DENIED);
+                    *::GetSidSubAuthorityCount(AdditionalRestriction) != 9 ||
+                    *::GetSidSubAuthority(AdditionalRestriction, 0) != SECURITY_BUILTIN_DOMAIN_RID)
+                    throw Error("A decoder-specific derived capability group restriction is required", ERROR_ACCESS_DENIED);
             }
             auto Restricted = Information(DecoderToken, TokenRestrictedSids);
             auto Groups = reinterpret_cast<TOKEN_GROUPS const*>(Restricted.data());

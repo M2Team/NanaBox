@@ -8,6 +8,7 @@ on:
       - 'GuestTool/*GuestFilesystem*'
       - 'GuestTool/SocketTransfer.h'
       - 'GuestTool/WinFspPlan9.cpp'
+      - 'GuestTool/WinFspGuestProfile.h'
       - 'GuestTool/BuildWindowsPlan9.ps1'
       - 'GuestTool/*WindowsGuest.ps1'
       - 'GuestTool/*LinuxGuest.sh'
@@ -29,6 +30,7 @@ on:
       - 'Tests/GuestFilesystemApprovalTests.cpp'
       - 'Tests/GuestFilesystemApproval.Tests.ps1'
       - 'Tests/GuestFilesystemRpcIntegration*'
+      - 'Tests/GuestFilesystemDecoder*'
       - 'Tests/SocketTransferTests*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
@@ -41,6 +43,7 @@ on:
       - 'GuestTool/*GuestFilesystem*'
       - 'GuestTool/SocketTransfer.h'
       - 'GuestTool/WinFspPlan9.cpp'
+      - 'GuestTool/WinFspGuestProfile.h'
       - 'GuestTool/BuildWindowsPlan9.ps1'
       - 'GuestTool/*WindowsGuest.ps1'
       - 'GuestTool/*LinuxGuest.sh'
@@ -62,6 +65,7 @@ on:
       - 'Tests/GuestFilesystemApprovalTests.cpp'
       - 'Tests/GuestFilesystemApproval.Tests.ps1'
       - 'Tests/GuestFilesystemRpcIntegration*'
+      - 'Tests/GuestFilesystemDecoder*'
       - 'Tests/SocketTransferTests*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
@@ -125,6 +129,10 @@ jobs:
           ./Tests/SocketTransferTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'SocketTransferTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./Tests/GuestFilesystemRpcIntegration.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemRpcTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemDecoderToken.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemDecoderTokenTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemDecoderDesktop.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemDecoderDesktopTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check code and rooted-filesystem behavior
         working-directory: GuestTool/FilesystemServer
