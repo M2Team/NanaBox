@@ -221,9 +221,14 @@ namespace NanaBox::GuestFilesystemRpc
             auto executable=Remote->Image.Path();auto command=L"\""+executable+L"\" --decoder-desktop-setup";
             for(auto value:values)command+=L" "+std::to_wstring(reinterpret_cast<ULONG_PTR>(value));
             STARTUPINFOEXW startup{};startup.StartupInfo.cb=sizeof(startup);startup.lpAttributeList=list;
+            // No USER object handle is inherited. Explicitly select the
+            // SYSTEM logon session's default noninteractive station instead
+            // of inheriting the full broker's desktop association (NULL).
+            wchar_t initialDesktop[]=L"";startup.StartupInfo.lpDesktop=initialDesktop;
+            auto directory=std::filesystem::path(executable).parent_path().wstring();
             PROCESS_INFORMATION process{};
             if(!::CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,TRUE,EXTENDED_STARTUPINFO_PRESENT|CREATE_SUSPENDED|CREATE_NO_WINDOW,
-                nullptr,nullptr,&startup.StartupInfo,&process))throw Error("Cannot start private desktop setup",::GetLastError());
+                nullptr,directory.c_str(),&startup.StartupInfo,&process))throw Error("Cannot start private desktop setup",::GetLastError());
             Remote->Process.Value=process.hProcess;Handle thread{process.hThread};
             if(::ResumeThread(thread.Value)==MAXDWORD)throw Error("Cannot resume desktop setup",::GetLastError());
             HANDLE waits[]{ready.Value,Remote->Process.Value,Owner,Cancel};DWORD count=2;
@@ -266,7 +271,7 @@ namespace NanaBox::GuestFilesystemRpc
             DecoderObjectSecurity DesktopSecurity(Token, DecoderObject::Desktop);
             auto StationAttributes = StationSecurity.Attributes(), DesktopAttributes = DesktopSecurity.Attributes();
             auto Previous = ::GetProcessWindowStation();
-            if (!Previous) throw Error("Cannot retain decoder setup window station", ::GetLastError());
+            if (!Previous) throw Error("Cannot retain decoder setup window station", ERROR_INVALID_HANDLE);
             WindowStation.Value = ::CreateWindowStationW(Name.c_str(), CWF_CREATE_ONLY, WINSTA_ALL_ACCESS | READ_CONTROL, &StationAttributes);
             if (!WindowStation.Value) throw Error("Cannot create private decoder window station", ::GetLastError());
             // Creating a new object does not switch the process station (the

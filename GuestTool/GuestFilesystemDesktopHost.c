@@ -77,7 +77,7 @@ static DWORD CreateObjects(NBGFS_DESKTOP_SETUP* request,HANDLE parent,HANDLE sto
     if(i==ARRAYSIZE(request->Name)||i==ARRAYSIZE(prefix)-1)return ERROR_INVALID_NAME;
     if(!ValidDescriptor(request->StationSecurity,request->StationBytes)||
         !ValidDescriptor(request->DesktopSecurity,request->DesktopBytes))return ERROR_INVALID_SECURITY_DESCR;
-    previous=GetProcessWindowStation();if(!previous)return GetLastError();
+    previous=GetProcessWindowStation();if(!previous)return ERROR_INVALID_HANDLE;
     stationAttributes.nLength=sizeof(stationAttributes);stationAttributes.lpSecurityDescriptor=request->StationSecurity;stationAttributes.bInheritHandle=FALSE;
     desktopAttributes.nLength=sizeof(desktopAttributes);desktopAttributes.lpSecurityDescriptor=request->DesktopSecurity;desktopAttributes.bInheritHandle=FALSE;
     *station=CreateWindowStationW(request->Name,CWF_CREATE_ONLY,WINSTA_ALL_ACCESS|READ_CONTROL,&stationAttributes);

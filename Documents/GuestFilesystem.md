@@ -388,6 +388,14 @@ and requires SYSTEM/session zero and its protected registered image. The Host
 gets its bootstrap PID from Windows, retains the actual process and primary
 token, and checks session, user SID and image.
 
+The user bootstrap validates the protected Host registration and its
+`LocalSystem` role, but does not open the privileged runtime installation files.
+The SYSTEM Host pins its own executable and the adjacent desktop holder.
+Runtime catalog and executable directories retain their Administrators/SYSTEM
+ACLs; guest filesystem access does not grant users directory read permissions.
+The bootstrap authenticates its rendezvous through Windows' SYSTEM pipe owner
+and server session, rather than requesting the SYSTEM process's primary token.
+
 A fixed one-byte marker is read before `ImpersonateNamedPipeClient`, because
 that API authenticates the last message read. The subject SID must match the
 process SID, followed by `RevertToSelf` before isolation setup. No claimed PID,
@@ -414,6 +422,13 @@ Setup waits are bounded and observe cancellation. Unexpected helper exit denies
 new decoder authorization and revokes the session. The helper image remains
 pinned for that lifetime. Service installation deploys it beside the protected
 NanaBox executable; incomplete packages are refused.
+
+The creator starts with an explicitly empty desktop name and a protected
+working directory. It does not inherit the broker's USER desktop association
+or an interactive desktop handle. Windows chooses the noninteractive logon
+session's initial station before the helper creates its private objects; see
+[desktop selection](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw)
+and [window-station connection rules](https://learn.microsoft.com/en-us/windows/win32/winstation/process-connection-to-a-window-station).
 
 The Host creates SYSTEM-owned Initialized, Busy and Completed events. Users have
 only synchronize/read-control rights to those results and can modify only their
@@ -464,3 +479,9 @@ with ERROR_BUSY. The dedicated desktop-holder implementation replaces that
 process-wide switch; its actual SYSTEM startup and lifecycle validation remain
 pending. Hosted mounts are not deployment-ready until those gates pass. The
 guard must not be weakened or classified as an unsupported-OS feature.
+
+The headless Host writes a fixed startup-stage name and numeric error code to
+standard error when it fails. It does not log account identifiers, VM names,
+paths or guest input. A Launcher start acknowledgement and the process exit
+code alone should not be interpreted as successful initialization; capture the
+stage output when diagnosing an installation.

@@ -11,6 +11,7 @@
 #include "RuntimeService.h"
 #include <winrt/base.h>
 #include <optional>
+#include <cstdio>
 
 namespace
 {
@@ -39,10 +40,22 @@ namespace
 }
 int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
 {
+    char const* stage="argument validation";
+    auto failed=[&](DWORD code)noexcept
+    {
+        if(!code)code=ERROR_GEN_FAILURE;
+        // Fixed stage names and numeric codes only. Do not log the profile,
+        // account, guest alias, filesystem path, or request contents.
+        std::fprintf(stderr,"Guest filesystem host failed at %s: 0x%08lX\n",stage,code);
+        std::fflush(stderr);
+        return static_cast<int>(code);
+    };
     try
     {
         auto args=Arguments::Parse(Count,Values);if(!args.Host)throw Failure("Expected a hosted broker entry",ERROR_INVALID_PARAMETER);
+        stage="SYSTEM context";
         RequireSystem();
+        stage="protected executable validation";
         auto host=WinFsp::GuestProfiles::HostedExecutable(args.Profile,WinFsp::HostedProfileRole::Host);
         if(::_wcsicmp(Image(::GetCurrentProcess()).c_str(),host.c_str()))throw Failure("Unexpected hosted broker image");
         auto hostPin=WinFsp::GuestProfiles(nullptr,host).PinExecutable();
@@ -50,12 +63,15 @@ int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
         auto image=WinFsp::GuestProfiles(nullptr,bootstrap).PinExecutable();
         auto desktopPath=(std::filesystem::path(host).parent_path()/L"NanaBox.DesktopHost.exe").wstring();
         auto desktopImage=WinFsp::GuestProfiles(nullptr,desktopPath).PinExecutable();
+        stage="bootstrap authentication";
         auto identity=AcceptBootstrap(args,image.Path());
+        stage="owner controls";
         auto stop=OwnerEvent(args,L"Stop",false),ready=OwnerEvent(args,L"Initialized",true,true),busy=OwnerEvent(args,L"Busy",true);
         auto completed=OwnerEvent(args,L"Completed",true,true);
         // Desktop creation runs in its own minimal SYSTEM process. This broker
         // does not switch its station and can retain its normal loader threads.
         std::optional<BrokerSession::PreparedIsolation> isolation;
+        stage="private desktop preparation";
         try {isolation.emplace(BrokerSession::PrepareIsolation(identity.Token.Value,std::move(desktopImage),identity.Process.Value,stop.Value));}
         catch(Error const& error)
         {
@@ -65,6 +81,7 @@ int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
         }
         // The GUI executable attaches only in this dedicated headless mode.
         // Event-based owner control remains usable if no console is available.
+        stage="console controls";
         if(::AttachConsole(ATTACH_PARENT_PROCESS)||::GetLastError()==ERROR_ACCESS_DENIED)
         {
             HANDLE retained=nullptr;
@@ -78,6 +95,7 @@ int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
             HANDLE Value=INVALID_HANDLE_VALUE;
             ~Changes(){if(Value!=INVALID_HANDLE_VALUE)::FindCloseChangeNotification(Value);}
         } changes;
+        stage="policy observation";
         changes.Value=::FindFirstChangeNotificationW(args.Root.c_str(),FALSE,
             FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_LAST_WRITE|FILE_NOTIFY_CHANGE_SECURITY);
         if(changes.Value==INVALID_HANDLE_VALUE)throw Failure("Cannot observe runtime policy changes",::GetLastError());
@@ -88,14 +106,19 @@ int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
             if(!::FindNextChangeNotification(changes.Value))throw Failure("Cannot rearm runtime policy observation",::GetLastError());
             return State(ReadRuntimeGuestFilesystemState(args.Root,args.Service,winrt::to_string(args.Managed),identity.Token.Value));
         };
+        stage="initial runtime authorization";
         auto approved=read();
+        stage="restricted decoder creation";
         BrokerSession session(identity.Process.Value,std::move(*isolation),std::move(image),approved,read,args.Mount);
+        stage="filesystem session";
         auto code=session.Run(changes.Value,30000,stop.Value,ready.Value,busy.Value);
+        if(code)return failed(code);
+        stage="clean completion publication";
         if(code==0&&!::SetEvent(completed.Value))throw Failure("Cannot publish clean filesystem exit",::GetLastError());
         return static_cast<int>(code);
     }
-    catch(Failure const& error){return static_cast<int>(error.Code);}
-    catch(Error const& error){return static_cast<int>(error.Code);}
-    catch(winrt::hresult_error const& error){return static_cast<int>(error.code());}
-    catch(...){return ERROR_ACCESS_DENIED;}
+    catch(Failure const& error){return failed(error.Code);}
+    catch(Error const& error){return failed(error.Code);}
+    catch(winrt::hresult_error const& error){return failed(static_cast<DWORD>(error.code()));}
+    catch(...){return failed(ERROR_ACCESS_DENIED);}
 }

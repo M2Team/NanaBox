@@ -115,8 +115,12 @@ namespace NanaBox::GuestFilesystemHosted
         auto executable=WinFsp::GuestProfiles::HostedExecutable(args.Profile,WinFsp::HostedProfileRole::Bootstrap);
         if(::_wcsicmp(executable.c_str(),Image(::GetCurrentProcess()).c_str()))throw Failure("Unexpected bootstrap executable");
         auto selfPin=WinFsp::GuestProfiles(module,executable).PinExecutable();
-        auto host=WinFsp::GuestProfiles::HostedExecutable(args.Profile,WinFsp::HostedProfileRole::Host);
-        auto hostPin=WinFsp::GuestProfiles(module,host).PinExecutable();
+        // Validate the protected host registration and its LocalSystem role.
+        // The runtime host directory intentionally denies ordinary accounts.
+        // Its SYSTEM entry pins its own executable and desktop helper; asking
+        // this user bootstrap to open those files would require broadening the
+        // service store ACL. The rendezvous below authenticates SYSTEM/session0.
+        (void)WinFsp::GuestProfiles::HostedExecutable(args.Profile,WinFsp::HostedProfileRole::Host);
         auto stop=OwnerEvent(args,L"Stop",true);
         HANDLE retained=nullptr;
         if(!::DuplicateHandle(::GetCurrentProcess(),stop.Value,::GetCurrentProcess(),&retained,EVENT_MODIFY_STATE,FALSE,0))throw Failure("Cannot retain bootstrap stop control",::GetLastError());
