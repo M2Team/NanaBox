@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "RuntimeService.h"
 #include "HcsNamespaceConfiguration.h"
+#include "HcsStoppedOwnership.h"
 #include "NativeCheckpointRequest.h"
 #include "CheckpointArtifactNative.h"
 #include "VirtualMachineRuntime.h"
@@ -521,6 +522,8 @@ namespace
         }
         return false;
     }
+#include "RuntimeServiceRefresh.inl"
+
     DWORD WINAPI Handler(DWORD ControlCode, DWORD, void*, void* Data)
     {
         auto& State = *static_cast<Context*>(Data);
@@ -933,6 +936,7 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
         winrt::check_bool(::DeleteService(Service.get())); return {{"Success", true}};
     }
     Store.Check();
+    if (Action == "RefreshConfiguration") return RefreshRuntimeServiceConfiguration(Store, Request);
     if (Action == "List") { auto Data = Store.Edit([](Json&) {}); Data["Success"] = true; return Data; }
     if(Action=="GuestProcess"||Action=="GuestProcessStatus"||Action=="GuestRuntimeStatus")
     {
