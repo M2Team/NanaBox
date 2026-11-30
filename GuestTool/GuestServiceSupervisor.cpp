@@ -1,5 +1,6 @@
 ﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #include "GuestLinuxPlatform.h"
+#include "GuestLinuxCapabilities.h"
 #include "GuestLinuxRandom.h"
 #include <sys/file.h>
 #include <sys/prctl.h>
@@ -153,11 +154,12 @@ namespace
         std::vector<Component> result;
         auto add=[&](char const* name,char const* path,std::vector<std::string> args)
         {Component item;item.Name=name;item.Path=path;item.Arguments=std::move(args);item.Image=OpenFile(path,O_RDONLY);result.emplace_back(std::move(item));};
-        auto core=configuration.value("Core",Json::object());Fields(core,{"Enabled","FileExchange","AllowClockSet","CheckpointQuiesce"});
+        auto core=configuration.value("Core",Json::object());Fields(core,{"Enabled","FileExchange","AllowClockSet","CheckpointQuiesce","AllowShutdown"});
         if(Option(core,"Enabled",true))
         {
             std::vector<std::string> args{"--serve"};if(Option(core,"FileExchange")){auto exchange=OpenDirectory("/var/lib/nanabox-gns/exchange",true);args.insert(args.end(),{"--exchange-root","/var/lib/nanabox-gns/exchange"});}
             if(Option(core,"AllowClockSet"))args.emplace_back("--allow-clock-set");if(Option(core,"CheckpointQuiesce"))args.emplace_back("--allow-checkpoint-quiesce");
+            if(Option(core,"AllowShutdown"))args.emplace_back("--allow-shutdown");
             add("Core","/opt/nanabox-gns/nanabox-guest-tool",std::move(args));
         }
         auto network=configuration.value("Network",Json::object());Fields(network,{"Enabled"});
@@ -272,7 +274,7 @@ int main(int count,char** arguments)
     try
     {
         if(count!=2)throw std::runtime_error("Use --serve, --start, --stop, --status, --sync-install or --diagnose-platform");auto action=std::string(arguments[1]);
-        if(action=="--diagnose-platform"){std::cout<<NanaBox::GuestLinux::Inspect().dump(2)<<'\n';return 0;}
+        if(action=="--diagnose-platform"){std::cout<<NanaBox::GuestLinux::Capabilities::Inspect().dump(2)<<'\n';return 0;}
         if(::geteuid())throw std::runtime_error("Guest service lifecycle control requires root");
         ::umask(0077);if(action=="--serve")return Serve();if(action=="--start")return Start();if(action=="--stop")return Stop();
         if(action=="--sync-install")return SyncInstallation();

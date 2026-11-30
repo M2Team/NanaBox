@@ -1255,6 +1255,7 @@
             <Button x:Name="GuestLifecycleControl" x:Uid="/VirtualMachineSettingsPage/GuestLifecycle" Content="Check Linux service and shutdown support" Tag="GuestLifecycle" Click="GuestToolsButtonClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="GuestLifecycleButton" />
             <TextBlock x:Name="GuestLifecycleNote" x:Uid="/VirtualMachineSettingsPage/GuestLifecycleNote" Text="Read-only guest checks. Driver exposure does not confirm a successful shutdown. No shutdown command is run." TextWrapping="Wrap" Opacity="0.75" />
             <Button x:Name="LinuxGuestProfileButton" x:Uid="/VirtualMachineSettingsPage/LinuxGuestProfileButton" Content="Prepare offline Linux guest installation" Click="LinuxGuestProfileClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="LinuxGuestProfileButton" />
+            <Button x:Name="GuestLinuxLifecycleButton" x:Uid="/VirtualMachineSettingsPage/GuestLinuxLifecycleButton" Content="Linux lifecycle, GPU support and normal shutdown" Click="GuestLinuxLifecycleClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="GuestLinuxLifecycleButton" />
 
 </StackPanel>
 <StackPanel x:Name="GuestMountToolsPanel" Spacing="8">

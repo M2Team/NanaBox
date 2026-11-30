@@ -910,11 +910,11 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
     }
     Store.Check();
     if (Action == "List") { auto Data = Store.Edit([](Json&) {}); Data["Success"] = true; return Data; }
-    if(Action=="GuestProcess"||Action=="GuestProcessStatus")
+    if(Action=="GuestProcess"||Action=="GuestProcessStatus"||Action=="GuestRuntimeStatus")
     {
         for(auto const& [key,value]:Request.items())if(key!="Action"&&key!="Id"&&key!="Request"&&
             key!="ExpectedInstance"&&key!="Root"&&key!="ServiceName")throw winrt::hresult_invalid_argument(L"Unexpected process management argument.");
-        bool statusOnly=Action=="GuestProcessStatus";
+        bool statusOnly=Action!="GuestProcess";
         if(!statusOnly)(void)HcsWorkflows::ParseProcessRequest(Request.at("Request"));
         else if(Request.contains("Request")||Request.contains("ExpectedInstance"))throw winrt::hresult_invalid_argument();
         auto deadline=::GetTickCount64()+30000;

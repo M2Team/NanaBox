@@ -38,7 +38,10 @@ for path in root.iterdir():
         raise SystemExit('Only collected regular notice files are allowed')
     if path.stat().st_size>1024*1024: raise SystemExit('A dependency notice exceeds its size limit')
     fixed=set(required+['OpenSSL.NOTICE','DependencyVersions.json','NoticeSources.json'])
-    module_notice=re.fullmatch(r'(github\.com_|golang\.org_)[A-Za-z0-9._-]+\.(LICENSE|COPYING|NOTICE)[A-Za-z0-9._-]*',path.name,re.I)
+    # The collector includes the selected transitive module graph. Valid Go
+    # module hosts are not limited to github.com and golang.org; retain the
+    # collector's safe encoded path + exact v-prefixed version + notice name.
+    module_notice=re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*_v[0-9][A-Za-z0-9._-]*\.(LICENSE|COPYING|NOTICE)[A-Za-z0-9._-]*',path.name,re.I)
     if path.name not in fixed and not module_notice: raise SystemExit('Unrecognized dependency notice filename: '+path.name)
 for name in required:
     path=root/name
@@ -67,6 +70,7 @@ cp "$source_dir/UninstallLinuxGuestPackage.sh" "$output/UninstallLinuxGuestPacka
 cp "$source_dir/nanabox-guest-service.sh" "$output/nanabox-guest-service.sh"
 cp "$repository/License.md" "$output/License.md"
 cp "$repository/Documents/LinuxGuestCompatibility.md" "$output/LinuxGuestCompatibility.md"
+cp "$repository/Documents/LinuxGuestLifecycle.md" "$output/LinuxGuestLifecycle.md"
 cp "$repository/Documents/LinuxGuestInstallation.example.json" "$output/LinuxGuestInstallation.example.json"
 cp "$licenses"/* "$output/licenses/"
 printf '%s\n' "$architecture" > "$output/architecture.txt"

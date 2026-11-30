@@ -70,6 +70,8 @@
 #include "GuestLinuxPlatform.h"
 #include "GuestLinuxRandom.h"
 #include "GuestLinuxInstallationProfile.h"
+#include "GuestLinuxCapabilities.h"
+#include "GuestLinuxShutdown.h"
 
 namespace
 {
@@ -688,19 +690,44 @@ namespace
         bool Clock;
         bool UnicodeInput;
         NanaBox::GuestCheckpoint::Quiescer Checkpoint;
+#ifndef _WIN32
+        NanaBox::GuestLinux::ShutdownController Shutdown;
+        std::string ShutdownReplyNonce;
+#endif
         std::unique_ptr<Network> Net;
     public:
         Agent(fs::path const& root, bool clock, bool network = false, fs::path const& loopback = {},
-            bool unicodeInput = false, bool checkpointQuiesce = false) : Clock(clock), UnicodeInput(unicodeInput && !network),
+            bool unicodeInput = false, bool checkpointQuiesce = false, bool allowShutdown = false) : Clock(clock), UnicodeInput(unicodeInput && !network),
             Checkpoint(checkpointQuiesce && !network)
+#ifndef _WIN32
+            ,Shutdown(allowShutdown && !network)
+#endif
         {
+#ifdef _WIN32
+            (void)allowShutdown;
+#endif
             if (!root.empty()) Files = std::make_unique<Exchange>(root);
             if (network) Net = std::make_unique<Network>(loopback);
         }
-        void Reap() { if (Files) Files->Reap(); }
+        void Reap()
+        {
+            if(Files)Files->Reap();
+#ifndef _WIN32
+            Shutdown.Reap();
+#endif
+        }
+        void AfterReply()
+        {
+#ifndef _WIN32
+            auto nonce=std::move(ShutdownReplyNonce);ShutdownReplyNonce.clear();if(!nonce.empty())Shutdown.AfterReply(nonce);
+#endif
+        }
         void EnableDns() { if (Net) Net->EnableDns(); }
         Json Dispatch(Json const& request)
         {
+#ifndef _WIN32
+            ShutdownReplyNonce.clear();
+#endif
             try
             {
                 if (!request.is_object()) GuestFail("Invalid GuestTool request");
@@ -723,14 +750,30 @@ namespace
                     Fields(settings, {});
                     result = Information(static_cast<bool>(Files), Clock);
                     result["Capabilities"]["UnicodeInput"] = UnicodeInput;
+                    result["Capabilities"]["HcsGuestComputeProtocolProvided"]=false;
+                    result["QueryCapabilities"].push_back("GuestLifecycle");
+#ifndef _WIN32
+                    result["Capabilities"]["GuestToolShutdown"]=Shutdown.Query();
+#endif
                 }
                 else if(resource=="GuestLifecycle")
                 {
-                    Fields(settings,{});if(action!="Query")GuestFail("Guest lifecycle diagnostics support Query only");
 #ifdef _WIN32
+                    Fields(settings,{});if(action!="Query")GuestFail("Guest-tool shutdown is available only on enabled Linux services");
                     result={{"ReadOnly",true},{"Supported",false},{"Platform","Windows"},{"ShutdownCommandExecuted",false}};
 #else
-                    result=NanaBox::GuestLinux::Inspect();result["Supported"]=true;
+                    if(action=="Query")
+                    {Fields(settings,{});result=NanaBox::GuestLinux::Capabilities::Inspect();result["Supported"]=true;result["GuestToolShutdown"]=Shutdown.Query();}
+                    else if(action=="Shutdown")
+                    {
+                        auto quiesce=Checkpoint.Query();
+                        if(quiesce.value("Active",false)||quiesce.value("RecoveryPending",false)||!quiesce.value("RecoveryConfirmed",false))
+                            GuestFail("Finish and confirm checkpoint thaw before guest-tool shutdown");
+                        Fields(settings,{"ExpectedBootId","OperationNonce"});auto nonce=settings.at("OperationNonce").get<std::string>();
+                        result={{"GuestToolShutdown",Shutdown.Prepare(settings.at("ExpectedBootId").get<std::string>(),nonce)},
+                            {"ShutdownConfirmed",false},{"ForceFallback",false}};ShutdownReplyNonce=std::move(nonce);
+                    }
+                    else GuestFail("Unsupported guest lifecycle operation");
 #endif
                 }
                 else if (resource == "TimeSync")
@@ -903,6 +946,7 @@ namespace
         try { response = agent.Dispatch(Receive(s, end)); }
         catch (std::exception const& e) { response = {{"Version", 1}, {"Success", false}, {"Error", e.what()}}; }
         Send(s, response, Mono::now() + std::chrono::seconds(5));
+        if(response.value("Success",false))agent.AfterReply();
     }
 
     std::unique_ptr<Socket> OpenParentListener(unsigned port,int backlog)
@@ -1149,6 +1193,7 @@ namespace
     bool AllowClock = false;
     bool AllowUnicodeInput = false;
     bool AllowCheckpointQuiesce = false;
+    bool AllowShutdown = false;
     bool NetworkMode = false;
     bool DnsMode = false;
     bool BindMode = false;
@@ -1228,7 +1273,7 @@ int main(int argc, char** argv)
             if (arg == "--check-bind-support") { CheckBindSupport(); return 0; }
             if (arg == "--bind-self-test") { BindSelfTest(); return 0; }
             if (arg == "--network-self-test") { NativeNetworkIntegrationTest(); return 0; }
-            if(arg=="--diagnose-platform"){if(argc!=2)GuestFail("Platform diagnostics take no additional arguments");std::cout<<NanaBox::GuestLinux::Inspect().dump(2)<<'\n';return 0;}
+            if(arg=="--diagnose-platform"){if(argc!=2)GuestFail("Platform diagnostics take no additional arguments");std::cout<<NanaBox::GuestLinux::Capabilities::Inspect().dump(2)<<'\n';return 0;}
             if(arg=="--print-install-profile")
             {
                 if(argc!=3||i!=1)GuestFail("Use --print-install-profile with one protected absolute profile path");
@@ -1242,6 +1287,14 @@ int main(int argc, char** argv)
             else if (arg == "--allow-clock-set") AllowClock = true;
             else if (arg == "--allow-unicode-input") AllowUnicodeInput = true;
             else if (arg == "--allow-checkpoint-quiesce") AllowCheckpointQuiesce = true;
+            else if(arg=="--allow-shutdown")
+            {
+#ifdef _WIN32
+                GuestFail("Guest-tool shutdown opt-in is Linux-only");
+#else
+                AllowShutdown=true;
+#endif
+            }
             else if (arg == "--service") service = true;
             else if (arg == "--network") NetworkMode = true;
             else if (arg == "--dns-tunnel") DnsMode = true;
@@ -1251,6 +1304,7 @@ int main(int argc, char** argv)
         }
         if ((DnsMode || BindMode || !LoopbackState.empty()) && !NetworkMode) GuestFail("Network integration options require network mode");
         if (AllowCheckpointQuiesce && NetworkMode) GuestFail("Checkpoint quiescing requires the guest integration service");
+        if(AllowShutdown&&NetworkMode)GuestFail("Guest-tool shutdown requires the core integration service");
         if (AllowUnicodeInput && (!service || NetworkMode))
             GuestFail("Unicode input requires the Windows interactive integration service");
 #ifdef _WIN32
@@ -1264,7 +1318,7 @@ int main(int argc, char** argv)
         if (service) GuestFail("Use --serve with systemd");
         signal(SIGTERM, OnSignal); signal(SIGINT, OnSignal);
 #endif
-        Agent agent(ExchangeRoot, AllowClock, NetworkMode, LoopbackState, false, AllowCheckpointQuiesce);
+        Agent agent(ExchangeRoot, AllowClock, NetworkMode, LoopbackState, false, AllowCheckpointQuiesce,AllowShutdown);
         Serve(agent, NetworkMode, DnsMode, BindMode);
         return 0;
     }

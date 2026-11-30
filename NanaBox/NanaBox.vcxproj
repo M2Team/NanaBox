@@ -460,6 +460,8 @@
     <ClInclude Include="HcsProcessOwnerQueue.h" />
     <ClInclude Include="HcsProcessManagement.h" />
     <ClInclude Include="HcsProcessManagerView.h" />
+    <ClInclude Include="GuestLinuxLifecycleView.h" />
+    <ClInclude Include="GuestLinuxLifecycleManagement.h" />
     <ClInclude Include="HcnGuestNetworkNotifications.h" />
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h" />
     <ClInclude Include="NativeCheckpointProcessorRequirements.h" />

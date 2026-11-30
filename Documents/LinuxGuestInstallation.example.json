@@ -10,5 +10,6 @@
   "FileExchange": false,
   "ClockSet": false,
   "CheckpointQuiesce": false,
+  "AllowShutdown": false,
   "RequireHyperVTransport": true
 }

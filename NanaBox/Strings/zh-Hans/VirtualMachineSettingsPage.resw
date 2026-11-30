@@ -1137,4 +1137,5 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="HcnEndpointObservationButton.Content" xml:space="preserve"><value>查看所选端点的地址与活动</value></data>
   <data name="HcnPortReservationsButton.Content" xml:space="preserve"><value>查看宿主客体网络端口预留</value></data>
   <data name="GuestProcessesButton.Text" xml:space="preserve"><value>管理运行中客体的进程</value></data>
+  <data name="GuestLinuxLifecycleButton.Content" xml:space="preserve"><value>Linux 生命周期、GPU 支持与正常关机</value></data>
 </root>

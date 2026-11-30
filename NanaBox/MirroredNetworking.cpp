@@ -18,6 +18,7 @@
 #include "HostCompute.h"
 #include "Utils.h"
 #include "HcnGuestNetworkNotificationRelay.h"
+#include "NativeCheckpointRequest.h"
 
 #include <atomic>
 #include <charconv>
@@ -1950,6 +1951,26 @@ void NanaBox::TypeGuestUnicodeText(winrt::guid const& RuntimeId, std::wstring co
 std::string NanaBox::QueryGuestTools(winrt::guid const& RuntimeId, std::string const& Resource)
 {
     return RunGuestToolsAction(RuntimeId, Resource, L"", "", false);
+}
+
+nlohmann::json NanaBox::QueryGuestLinuxLifecycle(winrt::guid const& runtime)
+{
+    if(runtime==winrt::guid{})throw winrt::hresult_invalid_argument();RegisterGuestSocket(false,false,false,true);
+    WSADATA data{};auto error=::WSAStartup(MAKEWORD(2,2),&data);if(error)winrt::throw_hresult(HRESULT_FROM_WIN32(error));
+    auto cleanup=Mile::ScopeExitTaskHandler([](){::WSACleanup();});std::atomic<bool> stop{false};
+    return GuestRequest(runtime,{{"Version",1},{"ResourceType","GuestLifecycle"},{"RequestType","Query"},{"Settings",Json::object()}},stop,8,GuestToolServiceId);
+}
+nlohmann::json NanaBox::RequestGuestLinuxShutdown(winrt::guid const& runtime,std::string const& boot,std::string const& nonce)
+{
+    if(runtime==winrt::guid{}||CanonicalNativeCheckpointId(boot)!=boot||CanonicalNativeCheckpointId(nonce)!=nonce)throw winrt::hresult_invalid_argument();
+    RegisterGuestSocket(false,false,false,true);WSADATA data{};auto error=::WSAStartup(MAKEWORD(2,2),&data);if(error)winrt::throw_hresult(HRESULT_FROM_WIN32(error));
+    auto cleanup=Mile::ScopeExitTaskHandler([](){::WSACleanup();});std::atomic<bool> stop{false};
+    auto result=GuestRequest(runtime,{{"Version",1},{"ResourceType","GuestLifecycle"},{"RequestType","Shutdown"},
+        {"Settings",{{"ExpectedBootId",boot},{"OperationNonce",nonce}}}},stop,8,GuestToolServiceId);
+    auto const& shutdown=result.at("GuestToolShutdown");
+    if(shutdown.at("BootId")!=boot||shutdown.at("OperationNonce")!=nonce||!shutdown.at("Enabled").get<bool>()||
+        result.at("ShutdownConfirmed")!=false||result.at("ForceFallback")!=false)throw winrt::hresult_access_denied(L"The guest did not acknowledge this exact normal-shutdown request.");
+    return result;
 }
 
 nlohmann::json NanaBox::QueryGuestCheckpointQuiesce(winrt::guid const& runtime)

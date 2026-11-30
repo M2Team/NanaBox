@@ -19,6 +19,7 @@
 #include "GuestFilesystemHostMaintenance.h"
 #include "NativeCheckpointManagement.h"
 #include "HcsProcessManagerView.h"
+#include "GuestLinuxLifecycleManagement.h"
 #include "NativeCheckpointListing.h"
 #include "CheckpointArtifactManagement.h"
 #include "CheckpointArtifactManagerView.h"
@@ -3626,6 +3627,36 @@ namespace winrt::NanaBox::implementation
             if(!message.empty())this->GuestFilesystemHostStatus().Text(message);
         }
         catch(...){/* The settings window or its dispatcher may have closed. */}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::GuestLinuxLifecycleClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->GuestLinuxLifecycleButton();if(!button.IsEnabled())co_return;button.IsEnabled(false);
+        auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            ::NanaBox::GuestLinuxLifecycleOperations actions;auto operations=this->m_HostOperations;
+            auto query=this->m_GuestQuery;
+            if(!query&&operations->GuestAction)
+            {auto execute=operations->GuestAction;query=[execute](std::string const& action){return execute(action,L"","",false,{});};}
+            if(query)
+            {
+                actions.Query=[query](){auto value=nlohmann::json::parse(query("GuestLifecycle"));return value.value("Data",value);};
+                if(operations->GuestLinuxShutdown)
+                {auto execute=operations->GuestLinuxShutdown;actions.Shutdown=[execute](std::string const& boot,std::string const& nonce){return nlohmann::json::parse(execute(boot,nonce));};}
+            }
+            else if(operations->RuntimeServiceAction)
+                throw winrt::hresult_illegal_method_call(L"The settings backend requires explicit guest lifecycle operations.");
+            else if(this->m_MainWindow)
+            {
+                auto runtime=this->m_MainWindow->GuestRuntimeId();
+                actions.Query=[runtime](){return ::NanaBox::QueryGuestLinuxLifecycle(runtime);};
+                actions.Shutdown=[runtime](std::string const& boot,std::string const& nonce){return ::NanaBox::RequestGuestLinuxShutdown(runtime,boot,nonce);};
+            }
+            else actions=::NanaBox::CreateGuestLinuxLifecycleOperations(this->m_ConfigurationFilePath);
+            co_await ::NanaBox::ShowGuestLinuxLifecycle(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(actions));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }
 
     winrt::fire_and_forget VirtualMachineSettingsPage::GuestProcessesClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)

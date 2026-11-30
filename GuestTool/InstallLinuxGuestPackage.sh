@@ -15,6 +15,7 @@ plan9=false
 exchange=false
 clock=false
 checkpoint=false
+shutdown=false
 profile=
 explicit_settings=false
 while [ "$#" -gt 0 ]; do
@@ -31,6 +32,7 @@ while [ "$#" -gt 0 ]; do
         --enable-file-exchange) exchange=true; explicit_settings=true ;;
         --allow-clock-set) clock=true; explicit_settings=true ;;
         --allow-checkpoint-quiesce) checkpoint=true; explicit_settings=true ;;
+        --allow-shutdown) shutdown=true; explicit_settings=true ;;
         --enable-dns-tunnel|--enable-loopback-routing|--enable-bind-coordination)
             echo 'This portable service backend does not yet configure resolver, loopback or bind interception; use the dedicated supported backend.' >&2; exit 2 ;;
         *) echo "Unknown guest package option: $1" >&2; exit 2 ;;
@@ -68,7 +70,7 @@ while read -r checksum name; do
     case "$checksum" in *[!a-fA-F0-9]*) echo 'Invalid package digest.' >&2; exit 1 ;; esac
     case "/$name/" in *'/../'*|*'/./'*|*'//'*) echo 'Invalid package path.' >&2; exit 1 ;; esac
     case "$name" in
-        architecture.txt|package.json|License.md|LinuxGuestCompatibility.md|LinuxGuestInstallation.example.json|InstallLinuxGuestPackage.sh|UninstallLinuxGuestPackage.sh|nanabox-guest-service.sh|bin/nanabox-guest-tool|bin/nanabox-guest-supervisor|bin/nanabox-plan9|bin/nanabox-guest-files) ;;
+        architecture.txt|package.json|License.md|LinuxGuestCompatibility.md|LinuxGuestLifecycle.md|LinuxGuestInstallation.example.json|InstallLinuxGuestPackage.sh|UninstallLinuxGuestPackage.sh|nanabox-guest-service.sh|bin/nanabox-guest-tool|bin/nanabox-guest-supervisor|bin/nanabox-plan9|bin/nanabox-guest-files) ;;
         licenses/*) case "${name#licenses/}" in ''|*/*|*[!A-Za-z0-9._@-]*) echo 'Invalid notice filename.' >&2; exit 1 ;; esac ;;
         *) echo 'The package contains an unexpected manifest entry.' >&2; exit 1 ;;
     esac
@@ -79,7 +81,7 @@ for binary in nanabox-guest-tool nanabox-guest-supervisor nanabox-guest-files na
     regular "$package/bin/$binary"
     grep -Eq "^[a-fA-F0-9]{64}  bin/$binary\$" "$package/SHA256SUMS" || { echo 'A required executable is absent from the manifest.' >&2; exit 1; }
 done
-for name in architecture.txt package.json License.md LinuxGuestCompatibility.md LinuxGuestInstallation.example.json InstallLinuxGuestPackage.sh UninstallLinuxGuestPackage.sh nanabox-guest-service.sh; do
+for name in architecture.txt package.json License.md LinuxGuestCompatibility.md LinuxGuestLifecycle.md LinuxGuestInstallation.example.json InstallLinuxGuestPackage.sh UninstallLinuxGuestPackage.sh nanabox-guest-service.sh; do
     regular "$package/$name"
     grep -Eq "^[a-fA-F0-9]{64}  $name\$" "$package/SHA256SUMS" || { echo 'A required package component is absent from the manifest.' >&2; exit 1; }
 done
@@ -98,6 +100,7 @@ if [ -n "$profile" ]; then
             exchange:true|exchange:false) exchange=$value ;;
             clock:true|clock:false) clock=$value ;;
             checkpoint:true|checkpoint:false) checkpoint=$value ;;
+            shutdown:true|shutdown:false) shutdown=$value ;;
             *) echo 'The verified profile result has an unexpected field.' >&2; exit 1 ;;
         esac
     done <<EOF
@@ -185,7 +188,7 @@ for binary in nanabox-guest-tool nanabox-guest-supervisor nanabox-guest-files na
 stage_file "$package/nanabox-guest-service.sh" /opt/nanabox-gns/nanabox-guest-service 0755
 stage_file "$package/UninstallLinuxGuestPackage.sh" /opt/nanabox-gns/uninstall-guest-package 0755
 temporary=$(mktemp /etc/nanabox-guest/.services.XXXXXXXX)
-printf '{"Version":1,"Core":{"Enabled":true,"FileExchange":%s,"AllowClockSet":%s,"CheckpointQuiesce":%s},"Network":{"Enabled":%s},"Filesystem":{"Enabled":%s,"AllowWrite":%s},"Plan9":{"Enabled":%s}}\n' "$exchange" "$clock" "$checkpoint" "$network" "$files" "$write" "$plan9" > "$temporary"
+printf '{"Version":1,"Core":{"Enabled":true,"FileExchange":%s,"AllowClockSet":%s,"CheckpointQuiesce":%s,"AllowShutdown":%s},"Network":{"Enabled":%s},"Filesystem":{"Enabled":%s,"AllowWrite":%s},"Plan9":{"Enabled":%s}}\n' "$exchange" "$clock" "$checkpoint" "$shutdown" "$network" "$files" "$write" "$plan9" > "$temporary"
 chmod 0600 "$temporary"; mv -f "$temporary" /etc/nanabox-guest/services.json
 metadata_file /etc/nanabox-guest/backend "$backend"
 if [ "$backend" = systemd ]; then

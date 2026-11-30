@@ -18,13 +18,13 @@ namespace NanaBox::GuestLinux
     {
         std::string Architecture="auto",ServiceBackend="auto";
         bool StartAfterInstall=false,GuestFilesystem=false,AllowFilesystemWrite=false,Network=false,Plan9=false,
-            FileExchange=false,ClockSet=false,CheckpointQuiesce=false,RequireHyperVTransport=true;
+            FileExchange=false,ClockSet=false,CheckpointQuiesce=false,AllowShutdown=false,RequireHyperVTransport=true;
         static InstallationOptions Parse(nlohmann::json const& value)
         {
             using Json=nlohmann::json;
             if(!value.is_object()||!value.at("Version").is_number_integer()||value.at("Version")!=1)throw std::runtime_error("Invalid guest installation profile version.");
             std::set<std::string> allowed{"Version","Architecture","ServiceBackend","StartAfterInstall","GuestFilesystem","AllowFilesystemWrite",
-                "Network","Plan9","FileExchange","ClockSet","CheckpointQuiesce","RequireHyperVTransport"};
+                "Network","Plan9","FileExchange","ClockSet","CheckpointQuiesce","AllowShutdown","RequireHyperVTransport"};
             for(auto const& [key,item]:value.items())if(!allowed.count(key))throw std::runtime_error("Unknown guest installation profile field.");
             InstallationOptions result;
             if(value.contains("Architecture"))result.Architecture=value.at("Architecture").get<std::string>();
@@ -33,7 +33,7 @@ namespace NanaBox::GuestLinux
             if(result.ServiceBackend!="auto"&&result.ServiceBackend!="systemd"&&result.ServiceBackend!="openrc"&&result.ServiceBackend!="sysv"&&result.ServiceBackend!="manual")throw std::runtime_error("Unrecognized guest startup backend.");
             for(auto const& field:{std::pair{"StartAfterInstall",&result.StartAfterInstall},{"GuestFilesystem",&result.GuestFilesystem},
                 {"AllowFilesystemWrite",&result.AllowFilesystemWrite},{"Network",&result.Network},{"Plan9",&result.Plan9},{"FileExchange",&result.FileExchange},
-                {"ClockSet",&result.ClockSet},{"CheckpointQuiesce",&result.CheckpointQuiesce},{"RequireHyperVTransport",&result.RequireHyperVTransport}})
+                {"ClockSet",&result.ClockSet},{"CheckpointQuiesce",&result.CheckpointQuiesce},{"AllowShutdown",&result.AllowShutdown},{"RequireHyperVTransport",&result.RequireHyperVTransport}})
                 if(value.contains(field.first))
                 {if(!value.at(field.first).is_boolean())throw std::runtime_error("Guest installation capability flags must be Boolean.");*field.second=value.at(field.first).get<bool>();}
             if(result.AllowFilesystemWrite&&!result.GuestFilesystem)throw std::runtime_error("Writable guest files require the guest filesystem service.");
@@ -43,7 +43,7 @@ namespace NanaBox::GuestLinux
         {
             return {{"Version",1},{"Architecture",Architecture},{"ServiceBackend",ServiceBackend},{"StartAfterInstall",StartAfterInstall},
                 {"GuestFilesystem",GuestFilesystem},{"AllowFilesystemWrite",AllowFilesystemWrite},{"Network",Network},{"Plan9",Plan9},
-                {"FileExchange",FileExchange},{"ClockSet",ClockSet},{"CheckpointQuiesce",CheckpointQuiesce},{"RequireHyperVTransport",RequireHyperVTransport}};
+                {"FileExchange",FileExchange},{"ClockSet",ClockSet},{"CheckpointQuiesce",CheckpointQuiesce},{"AllowShutdown",AllowShutdown},{"RequireHyperVTransport",RequireHyperVTransport}};
         }
         void RequireCompatible(nlohmann::json const& observation)const
         {
@@ -59,7 +59,7 @@ namespace NanaBox::GuestLinux
             // this is neither shell code nor an executable/argument template.
             std::string result="backend="+ServiceBackend+"\n";
             for(auto const& field:{std::pair{"start",StartAfterInstall},{"files",GuestFilesystem},{"write",AllowFilesystemWrite},{"network",Network},
-                {"plan9",Plan9},{"exchange",FileExchange},{"clock",ClockSet},{"checkpoint",CheckpointQuiesce}})
+                {"plan9",Plan9},{"exchange",FileExchange},{"clock",ClockSet},{"checkpoint",CheckpointQuiesce},{"shutdown",AllowShutdown}})
                 result+=std::string(field.first)+(field.second?"=true\n":"=false\n");
             return result;
         }

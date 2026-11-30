@@ -29,7 +29,7 @@ namespace NanaBox
         choices(backend,{{L"auto",text(L"Detect supported manager; manual if unknown",L"检测受支持的管理器，未知时手动启动")},{L"manual",text(L"Manual / platform-managed",L"手动 / 由平台管理")},
             {L"systemd",L"systemd"},{L"openrc",L"OpenRC"},{L"sysv",L"SysV"}});
         panel.Children().Append(architecture);panel.Children().Append(backend);
-        Controls::CheckBox files,write,network,plan9,exchange,clock,checkpoint,start,transport;
+        Controls::CheckBox files,write,network,plan9,exchange,clock,checkpoint,shutdown,start,transport;
         auto check=[&](Controls::CheckBox const& box,wchar_t const* label,wchar_t const* id,bool initial)
         {box.Content(winrt::box_value(label));box.IsChecked(initial);Xaml::Automation::AutomationProperties::SetAutomationId(box,id);panel.Children().Append(box);};
         check(files,text(L"Enable guest filesystem access",L"启用客体文件系统访问"),L"LinuxGuestProfileFilesystem",true);
@@ -39,6 +39,7 @@ namespace NanaBox
         check(exchange,text(L"Enable guest file exchange",L"启用客体文件交换"),L"LinuxGuestProfileExchange",false);
         check(clock,text(L"Allow host clock synchronization",L"允许与主机同步时间"),L"LinuxGuestProfileClock",false);
         check(checkpoint,text(L"Allow guest checkpoint quiescing",L"允许客体检查点静默"),L"LinuxGuestProfileCheckpoint",false);
+        check(shutdown,text(L"Allow explicit normal shutdown through the guest tool",L"允许通过客体工具显式请求正常关机"),L"LinuxGuestProfileShutdown",false);
         check(transport,text(L"Require exposed Hyper-V VMBus and VSOCK before installation",L"安装前要求已提供 Hyper-V VMBus 和 VSOCK"),L"LinuxGuestProfileTransport",true);
         check(start,text(L"Start guest services after installation",L"安装后启动客体服务"),L"LinuxGuestProfileStart",false);
         files.Unchecked([write](auto const&,auto const&){write.IsChecked(false);write.IsEnabled(false);});files.Checked([write](auto const&,auto const&){write.IsEnabled(true);});
@@ -53,6 +54,7 @@ namespace NanaBox
         options.GuestFilesystem=files.IsChecked().Value();options.AllowFilesystemWrite=write.IsChecked().Value();options.Network=network.IsChecked().Value();
         options.Plan9=plan9.IsChecked().Value();options.FileExchange=exchange.IsChecked().Value();options.ClockSet=clock.IsChecked().Value();
         options.CheckpointQuiesce=checkpoint.IsChecked().Value();options.RequireHyperVTransport=transport.IsChecked().Value();options.StartAfterInstall=start.IsChecked().Value();
+        options.AllowShutdown=shutdown.IsChecked().Value();
         auto validated=GuestLinux::InstallationOptions::Parse(options.Describe());co_return winrt::to_hstring(validated.Describe().dump(2));
     }
 }

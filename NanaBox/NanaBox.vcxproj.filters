@@ -295,6 +295,8 @@
     <ClInclude Include="HcsProcessOwnerQueue.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcsProcessManagement.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcsProcessManagerView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestLinuxLifecycleView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestLinuxLifecycleManagement.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcnGuestNetworkNotifications.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="NativeCheckpointProcessorRequirements.h"><Filter>HostCompute</Filter></ClInclude>
