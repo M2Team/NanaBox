@@ -487,11 +487,17 @@ void NanaBox::VirtualMachineRuntime::RequestShutdown()
     {
         auto Runtime = winrt::guid(this->m_VirtualMachineGuid);
         nlohmann::json Capabilities;
+        HRESULT CapabilityError = S_OK;
+        winrt::hstring CapabilityMessage;
         // A successful native request need not mean that the guest has a
         // shutdown integration device. Select the explicitly enabled provider
         // before submitting any power operation when that channel is absent.
         try { Capabilities = NanaBox::QueryGuestLinuxLifecycle(Runtime); }
-        catch (...) {} // Guests without this optional service keep native power.
+        catch (...)
+        {
+            auto Error = Mile::WinRT::ToHResultError();
+            CapabilityError = Error.code(); CapabilityMessage = Error.message();
+        } // Guests without this optional service keep native power.
         auto GuestAvailable = [&]()
         {
             return Capabilities.is_object() && Capabilities.value("Supported", false) &&
@@ -535,7 +541,9 @@ void NanaBox::VirtualMachineRuntime::RequestShutdown()
                 // or an uncertain failure. Only unsupported permits fallback.
                 if (NativeError.code() != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) &&
                     NativeError.code() != E_NOTIMPL) throw;
-                if (!GuestAvailable()) Capabilities = NanaBox::QueryGuestLinuxLifecycle(Runtime);
+                if (FAILED(CapabilityError))
+                    throw winrt::hresult_error(CapabilityError,
+                        winrt::hstring(std::wstring(L"Native shutdown is unavailable; guest capability query failed: ") + CapabilityMessage.c_str()));
                 SubmitGuestShutdown();
             }
         }

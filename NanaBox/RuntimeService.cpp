@@ -356,14 +356,26 @@ namespace
         };
         // Discover the current generation without authorizing a mutation. Pin
         // it to the worker process we launched or adopted before sending work.
-        auto Status = Call({{"Version", 1}, {"Command", "Status"}},
-            Command == "Status" ? Remaining() : (std::min)(1000UL, Remaining()));
+        Json Status;
+        try { Status = Call({{"Version", 1}, {"Command", "Status"}}, Remaining()); }
+        catch (...)
+        {
+            auto Error = Mile::WinRT::ToHResultError();
+            throw winrt::hresult_error(Error.code(), winrt::hstring(
+                std::wstring(L"Runtime owner identity query failed before sending the power command: ") + Error.message().c_str()));
+        }
         auto Identity = NanaBox::RuntimeInstanceFromStatus(Status);
         if (Identity.at("ProcessId").get<DWORD>() != ::GetProcessId(Vm.Process.get()) ||
             Identity.at("ProcessCreationTime").get<std::uint64_t>() != Time)
             throw winrt::hresult_access_denied();
         if (Command == "Status") return Status;
-        return Call({{"Version", 1}, {"Command", Command}, {"ExpectedInstance", Identity}}, Remaining());
+        try { return Call({{"Version", 1}, {"Command", Command}, {"ExpectedInstance", Identity}}, Remaining()); }
+        catch (...)
+        {
+            auto Error = Mile::WinRT::ToHResultError();
+            throw winrt::hresult_error(Error.code(), winrt::hstring(
+                std::wstring(L"Runtime command acknowledgement failed; its outcome may be unconfirmed: ") + Error.message().c_str()));
+        }
     }
     Worker Launch(Catalog const& Store, Json const& Profile)
     {
@@ -490,7 +502,7 @@ namespace
         auto Command = Action == "TurnOff" ? "ForcePowerOff" : Action == "Save" ? "Save" : "Shutdown";
         auto Before = ::GetTickCount64();
         DWORD Remaining = Before >= Deadline ? 0 : static_cast<DWORD>(Deadline - Before);
-        try { if (Remaining) Control(Vm, Command, Action == "Save" ? Remaining : (std::min)(10000UL, Remaining)); }
+        try { if (Remaining) Control(Vm, Command, Remaining); }
         catch (...)
         {
             auto Error = Mile::WinRT::ToHResultError();
