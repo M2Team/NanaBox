@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "VirtualMachineSettingsPage.h"
 #include "CheckpointArtifactRequest.h"
+#include "GpuDeploymentMock.h"
 #include "../GuestTool/GuestLinuxInstallationOptions.h"
 #include <Mile.Json.h>
 #include <map>
@@ -246,6 +247,8 @@ namespace NanaBox
             std::lock_guard Lock(Data->Mutex);
             auto A = Json::parse(winrt::to_string(Arguments));
             auto Action = winrt::to_string(Command);
+            if(Action=="GpuDriverPackageAdapters"||Action=="GpuDriverPackageInspect"||Action=="GpuDriverPackageExport")
+            {A["Action"]=Action;return winrt::to_hstring(ExecuteGpuDeploymentMock(A).dump());}
             auto Text = [&](char const* Key) { return A.at(Key).get<std::string>(); };
             auto Find = [](Json& List, std::string const& Id)
             {

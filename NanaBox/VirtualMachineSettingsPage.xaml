@@ -342,6 +342,7 @@
                 Click="AddGpuDeviceButtonClick"
                 Content="Add graphics adapter" AutomationProperties.AutomationId="AddGpuDeviceButton" />
             </StackPanel>
+            <Button x:Name="GpuDeploymentButton" x:Uid="/VirtualMachineSettingsPage/GpuDeploymentButton" Content="Inspect and export GPU driver packages" Click="GpuDeploymentClick" HorizontalAlignment="Stretch" MinHeight="36" AutomationProperties.AutomationId="GpuDeploymentButton" />
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionStorage" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">

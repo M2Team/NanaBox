@@ -92,9 +92,42 @@ namespace NanaBox::GuestLinux::Capabilities
         catch(std::exception const& error){result["SupervisorObservationError"]=error.what();}
         return result;
     }
+    inline nlohmann::json OfflineGpuPackage()
+    {
+        using Json=nlohmann::json;
+        Json result={{"ReadOnly",true},{"InstallationOwned",false},{"MetadataObserved",false},
+            {"LibraryHashesVerified",false},{"GuestAbiCompatibilityVerified",false},
+            {"KernelDriverInstalledByThisFeature",false},{"GpuWorkloadTested",false}};
+        try
+        {
+            if(ReadProtected("/var/lib/nanabox-gpu/owner")!="NanaBox.GpuDeployment.v1\n")
+                throw std::runtime_error("The offline GPU directory has no matching ownership marker");
+            result["InstallationOwned"]=true;
+            auto active=Json::parse(ReadProtected("/var/lib/nanabox-gpu/active.json"));
+            auto id=active.at("PackageId").get<std::string>();
+            if(active.at("Version")!=1||(!id.empty()&&(id.size()!=32||id.find_first_not_of("0123456789abcdef")!=id.npos)))
+                throw std::runtime_error("The offline GPU activation identity is invalid");
+            result["ActivePackageId"]=id;
+            result["RegistrationPublished"]=!id.empty();
+            result["MetadataObserved"]=true;
+            struct stat journal{};
+            if(::lstat("/var/lib/nanabox-gpu/journal.json",&journal)==0)
+                result["TransactionPending"]=true;
+            else if(errno==ENOENT)
+                result["TransactionPending"]=false;
+            else
+                result["TransactionPending"]=nullptr;
+        }
+        catch(std::exception const& error)
+        {
+            result["ObservationError"]=error.what();
+        }
+        return result;
+    }
     inline nlohmann::json Inspect()
     {
         auto result=GuestLinux::Inspect();result["ServiceCapabilities"]=Services();result["GpuUserMode"]=GpuLibraries::Inspect();
+        result["OfflineGpuPackage"]=OfflineGpuPackage();
         result["HcsGuestComputeProtocol"]={{"ProvidedByNanaBoxGuestTool",false},{"GuestSupportVerified",false},
             {"ProcessExecutionViaGuestTool",false},{"ContainerControlViaGuestTool",false}};
         result["NativeShutdownPreferred"]=true;result["PowerOperationExecuted"]=false;return result;

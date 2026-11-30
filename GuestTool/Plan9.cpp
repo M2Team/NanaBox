@@ -1,4 +1,5 @@
-#include <boost/json/src.hpp>
+﻿#include <boost/json/src.hpp>
+#include "GpuEnvironmentLock.h"
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <linux/vm_sockets.h>
@@ -409,6 +410,14 @@ void managedFile(const fs::path &path, const std::string &contents, bool enable,
 }
 void gpuEnvironment(bool active)
 {
+    NanaBox::GpuDeployment::EnvironmentLock registration;
+    if(active)
+    {
+        struct stat offline{};
+        if(::lstat("/etc/ld.so.conf.d/90-nanabox-gpu-package.conf",&offline)==0)
+            fail("An offline GPU package owns environment registration; deactivate it before live GPU library registration");
+        if(errno!=ENOENT)sysfail("inspect offline GPU environment ownership");
+    }
     bool changed = false;
     if (active)
     {
@@ -977,8 +986,9 @@ int main(int argc, char **argv)
         if (argc < 2)
             fail(
                 "Usage: nanabox-plan9 serve|list|mount NAME [TARGET] [--port PORT] [--read-only]|unmount NAME|cleanup");
-        Manager manager;
         std::string cmd = argv[1];
+        if(cmd=="refresh-gpu-loader"&&argc==2){refreshLoader();return 0;}
+        Manager manager;
         object result;
         if (cmd == "serve" && argc == 2)
         {

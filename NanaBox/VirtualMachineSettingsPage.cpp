@@ -20,6 +20,7 @@
 #include "NativeCheckpointManagement.h"
 #include "HcsProcessManagerView.h"
 #include "GuestLinuxLifecycleManagement.h"
+#include "GpuDriverDeploymentView.h"
 #include "NativeCheckpointListing.h"
 #include "CheckpointArtifactManagement.h"
 #include "CheckpointArtifactManagerView.h"
@@ -3627,6 +3628,25 @@ namespace winrt::NanaBox::implementation
             if(!message.empty())this->GuestFilesystemHostStatus().Text(message);
         }
         catch(...){/* The settings window or its dispatcher may have closed. */}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::GpuDeploymentClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->GpuDeploymentButton();if(!button.IsEnabled())co_return;button.IsEnabled(false);
+        auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            auto policy=this->m_Configuration.Gpu;policy.AssignmentMode=static_cast<::NanaBox::GpuAssignmentMode>(::ReadSettingIndex(this->AssignmentModeComboBox()));
+            policy.SelectedDevices.clear();if(policy.AssignmentMode==::NanaBox::GpuAssignmentMode::List)
+                for(auto const& row:this->m_GpuDeviceSettings)
+                {
+                    auto id=winrt::to_string(row.DeviceInterface.Text());if(id.empty()||!policy.SelectedDevices.emplace(id,::ReadSettingInteger<std::uint16_t>(row.PartitionId)).second)throw winrt::hresult_invalid_argument(L"Select distinct host GPU interfaces.");
+                }
+            auto manage=this->m_HostOperations->Manage;
+            co_await ::NanaBox::ShowGpuDriverDeployment(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),policy,
+                [manage](nlohmann::json const& request){return nlohmann::json::parse(winrt::to_string(manage(winrt::to_hstring(request.at("Action").get<std::string>()),winrt::to_hstring(request.dump()))));});
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }
 
     winrt::fire_and_forget VirtualMachineSettingsPage::GuestLinuxLifecycleClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)

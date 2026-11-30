@@ -22,6 +22,7 @@
 #include "HcnDiagnosticManagement.h"
 #include "Utils.h"
 #include "../GuestTool/WddmMapping.h"
+#include "GpuDeploymentManagement.h"
 #include <functional>
 #include <wbemidl.h>
 #include <oleauto.h>
@@ -2664,6 +2665,8 @@ winrt::hstring NanaBox::RunHostManagement(winrt::hstring const& Action, winrt::h
     auto Data = nlohmann::json::parse(winrt::to_string(Arguments));
     if (!Data.is_object()) throw winrt::hresult_invalid_argument();
     Data["Action"] = winrt::to_string(Action);
+    if(Action==L"GpuDriverPackageAdapters"||Action==L"GpuDriverPackageInspect"||Action==L"GpuDriverPackageExport")
+        return winrt::to_hstring(GpuDeployment::ExecuteGpuDeployment(Data).dump());
     if(std::wstring_view(Action.c_str()).starts_with(L"CpuGroup"))
         return winrt::to_hstring(ExecuteHostCpuGroupManagement(Data).dump());
     if(Action==L"HcnEndpointObservation"||Action==L"HcnGuestPortReservationInventory")

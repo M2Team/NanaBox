@@ -72,6 +72,7 @@
 #include "GuestLinuxInstallationProfile.h"
 #include "GuestLinuxCapabilities.h"
 #include "GuestLinuxShutdown.h"
+#include "GuestLinuxGpuPackage.h"
 
 namespace
 {
@@ -1279,6 +1280,20 @@ int main(int argc, char** argv)
                 if(argc!=3||i!=1)GuestFail("Use --print-install-profile with one protected absolute profile path");
                 auto profile=NanaBox::GuestLinux::InstallationProfile::ReadProtected(fs::path(argv[2]).string());
                 profile.RequireCompatible(NanaBox::GuestLinux::Inspect());std::cout<<profile.InstallerValues();return 0;
+            }
+            if(arg=="--inspect-gpu-package"||arg=="--stage-gpu-package"||arg=="--install-gpu-package")
+            {
+                if(argc!=3||i!=1)GuestFail("Use the GPU package action with one protected absolute bundle directory");
+                auto source=fs::path(argv[2]).string();
+                auto result=arg=="--inspect-gpu-package"?NanaBox::GpuDeployment::LinuxPackageStore::Inspect(source):
+                    NanaBox::GpuDeployment::LinuxPackageStore().Stage(source,arg=="--install-gpu-package");
+                std::cout<<result.dump(2)<<'\n';return 0;
+            }
+            if(arg=="--recover-gpu-install"||arg=="--deactivate-gpu-package")
+            {
+                if(argc!=2||i!=1)GuestFail("The GPU recovery/deactivation action takes no additional arguments");
+                NanaBox::GpuDeployment::LinuxPackageStore store(false);auto result=arg=="--recover-gpu-install"?store.Recover():store.Deactivate();
+                std::cout<<result.dump(2)<<'\n';return 0;
             }
             if (arg == "--loopback-self-test") { NativeLoopbackIntegrationTest(); return 0; }
             if (arg == "--clear-loopback" && i + 1 < argc) { LoopbackRouting(fs::path(argv[++i])).Clear(); return 0; }

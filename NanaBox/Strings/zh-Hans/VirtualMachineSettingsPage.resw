@@ -1203,4 +1203,5 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="VmmsNumaSockets.Header" xml:space="preserve"><value>NUMA 插槽数量上限</value></data>
   <data name="VmmsNumaMemory.Header" xml:space="preserve"><value>每个 NUMA 节点的内存上限 (MiB)</value></data>
   <data name="VmmsNumaNote.Text" xml:space="preserve"><value>更改虚拟 NUMA 拓扑前请关闭虚拟机，且需要使用静态内存。Hyper-V 会根据宿主能力验证请求的上限；这些操作不会更改宿主 NUMA 策略。</value></data>
+  <data name="GpuDeploymentButton.Content" xml:space="preserve"><value>检查与导出 GPU 驱动包</value></data>
 </root>

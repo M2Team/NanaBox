@@ -462,6 +462,11 @@
     <ClInclude Include="HcsProcessManagerView.h" />
     <ClInclude Include="GuestLinuxLifecycleView.h" />
     <ClInclude Include="GuestLinuxLifecycleManagement.h" />
+    <ClInclude Include="GpuDriverDeploymentPlan.h" />
+    <ClInclude Include="GpuDriverPackageExporter.h" />
+    <ClInclude Include="GpuDeploymentManagement.h" />
+    <ClInclude Include="GpuDriverDeploymentView.h" />
+    <ClInclude Include="GpuDeploymentMock.h" />
     <ClInclude Include="HcnGuestNetworkNotifications.h" />
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h" />
     <ClInclude Include="NativeCheckpointProcessorRequirements.h" />

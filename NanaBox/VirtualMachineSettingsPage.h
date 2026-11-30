@@ -99,6 +99,7 @@ namespace winrt::NanaBox::implementation
         winrt::fire_and_forget NativeCheckpointsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget GuestProcessesClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget GuestLinuxLifecycleClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget GpuDeploymentClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget CheckpointArtifactsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget LinuxGuestProfileClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget HostCpuGroupsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);

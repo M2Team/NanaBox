@@ -297,6 +297,11 @@
     <ClInclude Include="HcsProcessManagerView.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestLinuxLifecycleView.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestLinuxLifecycleManagement.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GpuDriverDeploymentPlan.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GpuDriverPackageExporter.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GpuDeploymentManagement.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GpuDriverDeploymentView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GpuDeploymentMock.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcnGuestNetworkNotifications.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="NativeCheckpointProcessorRequirements.h"><Filter>HostCompute</Filter></ClInclude>
