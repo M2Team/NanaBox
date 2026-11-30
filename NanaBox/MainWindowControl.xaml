@@ -78,6 +78,10 @@
         <AppBarButton.Icon><FontIcon Glyph="&#xE839;" /></AppBarButton.Icon>
         <AppBarButton.Flyout><MenuFlyout x:Name="NetworkFlyout" /></AppBarButton.Flyout>
       </AppBarButton>
+      <AppBarButton x:Name="NativeCheckpointButton" x:Uid="/MainWindow/NativeCheckpoints" Width="48" LabelPosition="Collapsed"
+        Click="NativeCheckpointsClick" AutomationProperties.Name="Checkpoints" ToolTipService.ToolTip="Manage checkpoints" AutomationProperties.AutomationId="NativeCheckpoints">
+        <AppBarButton.Icon><FontIcon Glyph="&#xE81C;" /></AppBarButton.Icon>
+      </AppBarButton>
       <AppBarSeparator />
       <AppBarButton
         x:Uid="/MainWindow/VirtualMachineSettingsButton"

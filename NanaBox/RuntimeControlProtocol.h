@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <string>
 #include "RuntimeControl.h"
+#include "NativeCheckpointRequest.h"
 
 // Shared wire/identity rules for the client, worker and their internal checks.
 // No HCS ownership, XAML or application-window dependency belongs here.
@@ -143,15 +144,22 @@ namespace NanaBox::RuntimeControlDetail
             !Request.at("Command").is_string()) throw winrt::hresult_invalid_argument(L"Unsupported runtime control request.");
         auto Command = Request.at("Command").get<std::string>();
         bool Network = Command == "SetNetworkConnection";
-        if (!Network && Command != "Status" && Command != "Pause" && Command != "Resume" &&
+        bool Checkpoint = Command == "NativeCheckpoint";
+        if (!Network && !Checkpoint && Command != "Status" && Command != "Pause" && Command != "Resume" &&
             Command != "Shutdown" && Command != "Restart" && Command != "ForcePowerOff" &&
             Command != "ForceRestart" && Command != "Save" && Command != "Reload")
             throw winrt::hresult_invalid_argument(L"Unknown runtime operation.");
         for (auto It = Request.begin(); It != Request.end(); ++It)
             if (It.key() != "Version" && It.key() != "Command" && It.key() != "ExpectedInstance" &&
-                !(Network && (It.key() == "Index" || It.key() == "Connected")))
+                !(Network && (It.key() == "Index" || It.key() == "Connected")) && !(Checkpoint && It.key() == "Request"))
                 throw winrt::hresult_invalid_argument(L"Unexpected runtime control argument.");
         if (Request.contains("ExpectedInstance")) ValidateInstance(Request.at("ExpectedInstance"));
+        if (Checkpoint)
+        {
+            if (!Request.contains("ExpectedInstance"))
+                throw winrt::hresult_invalid_argument(L"Checkpoint control requires the exact runtime instance.");
+            (void)NanaBox::ParseNativeCheckpointRequest(Request.at("Request"));
+        }
         if (Network && (!Request.contains("Index") || !Request.at("Index").is_number_integer() ||
             Request.at("Index").get<std::int64_t>() < 0 || Request.at("Index").get<std::uint64_t>() > 1023 ||
             !Request.contains("Connected") || !Request.at("Connected").is_boolean()))

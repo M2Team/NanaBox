@@ -33,13 +33,13 @@ class ConfigurationSchemaTests(unittest.TestCase):
     def assert_invalid(self, instance):
         self.assertTrue(list(self.validator.iter_errors(instance)))
 
-    def test_base_versions_one_through_four_are_supported(self):
-        for version in (1, 2, 3, 4):
+    def test_base_versions_one_through_five_are_supported(self):
+        for version in (1, 2, 3, 4, 5):
             with self.subTest(version=version):
                 self.assert_valid(vm_config(version))
 
     def test_future_version_is_rejected(self):
-        self.assert_invalid(vm_config(5))
+        self.assert_invalid(vm_config(6))
 
     def test_dynamic_mac_with_last_observed_address_is_valid(self):
         self.assert_valid(vm_config(4, NetworkAdapters=[{

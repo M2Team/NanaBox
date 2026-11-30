@@ -22,6 +22,8 @@
 #include "KeyboardText.h"
 #include "ScsiTopology.h"
 #include "ScsiReconciliation.h"
+#include "NativeCheckpointManagerView.h"
+#include "NativeCheckpointListing.h"
 
 #include <map>
 #include <optional>
@@ -41,6 +43,20 @@ namespace winrt
 
 namespace
 {
+    winrt::fire_and_forget ShowOwnerCheckpoints(HWND window,winrt::Windows::UI::Xaml::FrameworkElement anchor,
+        std::shared_ptr<NanaBox::NativeCheckpointOwnerQueue> queue)
+    {
+        if(!queue||queue->DialogOpen.exchange(true))co_return;
+        auto release=Mile::ScopeExitTaskHandler([queue](){queue->DialogOpen.store(false);});
+        try
+        {
+            NanaBox::NativeCheckpointViewOperations operations;
+            operations.Read=[queue](){return NanaBox::ReadNativeCheckpointManagementTree([queue](nlohmann::json const& request){return queue->Execute(request);});};
+            operations.Execute=[queue](nlohmann::json const& request){return queue->Execute(request);};
+            co_await NanaBox::ShowNativeCheckpointManager(anchor,std::move(operations));
+        }
+        catch(...){if(::IsWindow(window))::ShowErrorMessageDialog(window,Mile::WinRT::ToHResultError());}
+    }
     winrt::fire_and_forget RequestForcedPower(HWND Window, bool Restart)
     {
         try
@@ -94,6 +110,7 @@ int NanaBox::MainWindow::OnCreate(
 
     try
     {
+        this->m_CheckpointQueue=std::make_shared<NativeCheckpointOwnerQueue>(this->m_hWnd);
         ::ShutdownBlockReasonCreate(
             this->m_hWnd,
             Mile::WinRT::GetLocalizedString(
@@ -217,6 +234,11 @@ void NanaBox::MainWindow::OnCommand(
             ::ShowErrorMessageDialog(this->m_hWnd, Mile::WinRT::ToHResultError());
         }
         this->UpdatePowerControls();
+        break;
+    }
+    case NanaBox::MainWindowCommands::NativeCheckpoints:
+    {
+        ShowOwnerCheckpoints(this->m_hWnd,this->m_MainWindowControl,this->m_CheckpointQueue);
         break;
     }
     case NanaBox::MainWindowCommands::VirtualMachineSettings:
@@ -796,6 +818,7 @@ void NanaBox::MainWindow::UpdatePowerControls()
     Control->SetToggleState(Control->PauseVirtualMachineButton(), this->m_VirtualMachinePaused);
     Control->PauseVirtualMachineButton().IsEnabled(Enabled);
     Control->RestartAction().IsEnabled(Enabled);
+    Control->NativeCheckpointButton().IsEnabled(!this->m_PowerTransitionPending&&!this->m_VirtualMachineRestarting);
     Control->TypeClipboardTextButton().IsEnabled(Enabled && !this->m_VirtualMachinePaused && !this->m_ClipboardInput.valid());
     // Keep the power menu available while a graceful shutdown is pending.
     Control->PowerMenuButton().IsEnabled(this->m_VirtualMachineRunning);
@@ -819,6 +842,33 @@ void NanaBox::MainWindow::CleanupExitedVirtualMachine()
     if (this->m_ClipboardInputStop) this->m_ClipboardInputStop->store(true);
     this->KillTimer(NanaBox::MainWindowTimerEvents::MirroredNetworkStatus);
     this->ReleaseExitedResources();
+}
+
+LRESULT NanaBox::MainWindow::OnCheckpointWork(UINT,WPARAM,LPARAM,BOOL&)
+{
+    auto queue=this->m_CheckpointQueue;if(!queue)return 0;
+    queue->Drain([this](nlohmann::json const& request)
+    {
+        if(this->m_VirtualMachineRestarting)throw winrt::hresult_error(E_PENDING,L"Finish the pending restart before checkpoint work.");
+        auto generation=this->m_VirtualMachineGeneration;
+        auto update=Mile::ScopeExitTaskHandler([this,generation]()
+        {
+            if(this->m_VirtualMachineRunning&&this->m_VirtualMachineGeneration!=generation)
+            {
+                // The capture resumes the same guest state under a new owned
+                // runtime. Presentation must bind to that new runtime as well.
+                try
+                {
+                    if(this->m_RdpNamedPipe){this->m_RdpNamedPipe->TerminateInstance();this->m_RdpNamedPipe=nullptr;}
+                    if(this->m_RdpClient)this->RdpClientUninitialize();this->RdpClientInitialize();
+                }
+                catch(...){::ShowErrorMessageDialog(this->m_hWnd,Mile::WinRT::ToHResultError());}
+            }
+            this->UpdatePowerControls();
+        });
+        return this->ExecuteNativeCheckpointRequest(request,[window=this->m_hWnd](UINT_PTR value)
+        {::PostMessageW(window,WM_APP+0x42,value,0);});
+    });return 0;
 }
 
 LRESULT NanaBox::MainWindow::OnVirtualMachineExited(UINT, WPARAM Generation, LPARAM, BOOL&)
@@ -871,6 +921,7 @@ void NanaBox::MainWindow::SaveAndCloseVirtualMachine()
 
 void NanaBox::MainWindow::OnDestroy()
 {
+    if(this->m_CheckpointQueue)this->m_CheckpointQueue->Close();
     if (this->m_ClipboardInputStop) this->m_ClipboardInputStop->store(true);
     ++this->m_VirtualMachineGeneration;
     if (this->m_VirtualMachineRunning && this->m_VirtualMachine)

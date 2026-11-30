@@ -36,6 +36,7 @@ namespace NanaBox::GuestFilesystemRpc
         };
         std::unique_ptr<Lifetime> Owners;
         Handle Parent, Job, Thread;
+        SIZE_T MemoryBudget=0;
         std::atomic<bool> Started{false}, Stopping{false};
 
         void Retire() noexcept
@@ -93,7 +94,8 @@ namespace NanaBox::GuestFilesystemRpc
         DecoderProcess(HANDLE PinnedBootstrap, std::shared_ptr<DecoderToken const> SecurityToken, std::shared_ptr<DecoderDesktop const> PrivateDesktop,
             WinFsp::GuestProfiles::PinnedExecutable InstalledImage, std::vector<std::wstring> const& Arguments,
             size_t MemoryLimitBytes = 512ULL * 1024 * 1024) :
-                Owners(CreateLifetime(std::move(SecurityToken), std::move(PrivateDesktop), std::move(InstalledImage)))
+                Owners(CreateLifetime(std::move(SecurityToken), std::move(PrivateDesktop), std::move(InstalledImage))),
+                MemoryBudget(MemoryLimitBytes)
         {
             auto const& Token = *Owners->TokenOwner; auto const& Desktop = *Owners->DesktopOwner;
             auto& Image = Owners->Image; auto& Process = Owners->Process;
@@ -143,15 +145,21 @@ namespace NanaBox::GuestFilesystemRpc
                 throw Error("Cannot constrain decoder resource job", ::GetLastError());
 
             SIZE_T AttributeBytes = 0;
-            ::InitializeProcThreadAttributeList(nullptr, 4, 0, &AttributeBytes);
+            ::InitializeProcThreadAttributeList(nullptr, 3, 0, &AttributeBytes);
             if (::GetLastError() != ERROR_INSUFFICIENT_BUFFER || !AttributeBytes || AttributeBytes > 65536)
                 throw Error("Cannot size decoder startup attributes", ERROR_INVALID_PARAMETER);
             std::vector<BYTE> Storage(AttributeBytes);
             auto Attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(Storage.data());
-            if (!::InitializeProcThreadAttributeList(Attributes, 4, 0, &AttributeBytes))
+            if (!::InitializeProcThreadAttributeList(Attributes, 3, 0, &AttributeBytes))
                 throw Error("Cannot initialize decoder startup attributes", ::GetLastError());
             struct Cleanup { LPPROC_THREAD_ATTRIBUTE_LIST Value; ~Cleanup() { ::DeleteProcThreadAttributeList(Value); } } Owner{Attributes};
-            DWORD ChildPolicy = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
+            // No guest data is supplied during loader initialization. The
+            // atomically assigned non-breakaway one-process job confines that
+            // phase. The protected frontend sets NoChildProcessCreation at its
+            // first brokered entry, before requesting a guest socket, and the
+            // broker independently verifies the kernel policy in Authorize.
+            // Applying it as a creation attribute prevents USER initialization
+            // on tested Windows 10 builds (STATUS_DLL_INIT_FAILED).
             DWORD64 Mitigation = PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE |
                 PROCESS_CREATION_MITIGATION_POLICY_SEHOP_ENABLE |
                 PROCESS_CREATION_MITIGATION_POLICY_BOTTOM_UP_ASLR_ALWAYS_ON |
@@ -162,7 +170,6 @@ namespace NanaBox::GuestFilesystemRpc
                 PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON;
             if (!::UpdateProcThreadAttribute(Attributes, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &Parent.Value, sizeof(Parent.Value), nullptr, nullptr) ||
                 !::UpdateProcThreadAttribute(Attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &Job.Value, sizeof(Job.Value), nullptr, nullptr) ||
-                !::UpdateProcThreadAttribute(Attributes, 0, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &ChildPolicy, sizeof(ChildPolicy), nullptr, nullptr) ||
                 !::UpdateProcThreadAttribute(Attributes, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &Mitigation, sizeof(Mitigation), nullptr, nullptr))
                 throw Error("Cannot configure decoder startup protection", ::GetLastError());
             std::wstring Command = Quote(Image.Path());
@@ -237,9 +244,14 @@ namespace NanaBox::GuestFilesystemRpc
                 throw Error("The decoder process identity changed", ERROR_ACCESS_DENIED);
             Identity.RequireRestrictedDecoder(Owners->TokenOwner->Capability());
             BOOL InJob = FALSE;
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
             PROCESS_MITIGATION_CHILD_PROCESS_POLICY Children{};
             PROCESS_MITIGATION_DYNAMIC_CODE_POLICY Code{};
             if (!::IsProcessInJob(Child, Job.Value, &InJob) || !InJob ||
+                !::QueryInformationJobObject(Job.Value,JobObjectExtendedLimitInformation,&Limits,sizeof(Limits),nullptr)||
+                Limits.BasicLimitInformation.LimitFlags!=(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|
+                    JOB_OBJECT_LIMIT_ACTIVE_PROCESS|JOB_OBJECT_LIMIT_PROCESS_MEMORY)||
+                Limits.BasicLimitInformation.ActiveProcessLimit!=1||Limits.ProcessMemoryLimit!=MemoryBudget||
                 !::GetProcessMitigationPolicy(Child, ProcessChildProcessPolicy, &Children, sizeof(Children)) ||
                 !Children.NoChildProcessCreation || Children.AllowSecureProcessCreation ||
                 !::GetProcessMitigationPolicy(Child, ProcessDynamicCodePolicy, &Code, sizeof(Code)) ||

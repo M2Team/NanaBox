@@ -17,6 +17,10 @@ namespace NanaBox
 {
     class MainWindow;
     class StructuredSettingsEditor;
+    class NativeCheckpointPolicyView;
+    class HcsComputeOptionsView;
+    class HcsGuestServicesOptionsView;
+    class HcsNetworkAdapterOptionsView;
 
     struct SettingsHostOperations
     {
@@ -31,6 +35,9 @@ namespace NanaBox
         std::function<winrt::hstring(winrt::hstring const&, std::wstring const&)> ExternalAction;
         std::function<void(std::wstring const&, winrt::hstring const&)> ReportTestResult;
         std::function<std::string(std::string const&)> RuntimeServiceAction;
+        std::function<std::string(std::string const&,std::uint64_t)> GuestFilesystemProvision;
+        std::function<std::string(std::string const&)> GuestFilesystemSessionAction;
+        std::function<std::string(std::string const&)> NativeCheckpointAction;
     };
 }
 
@@ -81,6 +88,8 @@ namespace winrt::NanaBox::implementation
         void UpdateGuestFilesystemAccessUserActions();
         winrt::fire_and_forget LoadGuestFilesystemAccessUsers();
         winrt::fire_and_forget GuestFilesystemHostActionClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget GuestFilesystemDesktopActionClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget NativeCheckpointsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
 
         void OpenButtonClick(
             winrt::IInspectable const& Sender,
@@ -169,6 +178,7 @@ namespace winrt::NanaBox::implementation
             winrt::TextBox MacAddress = nullptr;
             winrt::Windows::UI::Xaml::Controls::Button MacAddressMode = nullptr;
             std::string InitialMacAddressMode, InitialMacAddress;
+            std::shared_ptr<::NanaBox::HcsNetworkAdapterOptionsView> HcsOptions;
             bool MacModeExplicit = false;
             winrt::TextBox NetworkId = nullptr;
             winrt::ComboBox NetworkPicker = nullptr;
@@ -229,6 +239,9 @@ namespace winrt::NanaBox::implementation
 
         std::shared_ptr<::NanaBox::SettingsHostOperations> m_HostOperations;
         std::shared_ptr<::NanaBox::StructuredSettingsEditor> m_NetworkEditor, m_HcnEditor, m_QueryEditor, m_SystemEditor;
+        std::shared_ptr<::NanaBox::NativeCheckpointPolicyView> m_NativeCheckpointPolicy;
+        std::shared_ptr<::NanaBox::HcsComputeOptionsView> m_HcsComputeOptions;
+        std::shared_ptr<::NanaBox::HcsGuestServicesOptionsView> m_HcsGuestServices;
         bool m_GuestToolsRunning = false;
         bool m_GuestFilesystemHostRunning = false;
         ::NanaBox::GuestFilesystemApprovalSelection m_GuestFilesystemApproval;

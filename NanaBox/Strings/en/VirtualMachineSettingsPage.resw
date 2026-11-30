@@ -308,6 +308,8 @@
   <data name="GuestClockSync.Content" xml:space="preserve"><value>Synchronize to host clock</value></data>
   <data name="GuestClockTitle.Text" xml:space="preserve"><value>Guest clock</value></data>
   <data name="GuestDiagnostics.Content" xml:space="preserve"><value>Network diagnostics</value></data>
+  <data name="GuestLifecycle.Content" xml:space="preserve"><value>Check Linux service and shutdown support</value></data>
+  <data name="GuestLifecycleNote.Text" xml:space="preserve"><value>Read-only guest checks. Driver exposure does not confirm a successful shutdown. No shutdown command is run.</value></data>
   <data name="GuestDownload.Content" xml:space="preserve"><value>Download from guest</value></data>
   <data name="GuestExchangeNote.Text" xml:space="preserve"><value>Files are transferred into the configured exchange directory in the guest. Transfers verify SHA-256 before publishing the destination.</value></data>
   <data name="GuestExchangeTitle.Text" xml:space="preserve"><value>File exchange</value></data>

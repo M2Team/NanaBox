@@ -280,7 +280,7 @@ void NanaBox::CheckpointCatalogStore::ValidateOperation(Json const& Value) const
     auto Parsed = winrt::guid(Id);
     if (Parsed == winrt::guid{}) throw winrt::hresult_invalid_argument();
     auto Kind = Value.at("Kind").get<std::string>();
-    if (Kind != "Create" && Kind != "Restore" && Kind != "Delete")
+    if (Kind != "Create" && Kind != "Restore" && Kind != "Delete" && Kind != "Consolidate" && Kind != "RemoveGraph")
         throw winrt::hresult_invalid_argument(L"Invalid checkpoint operation kind.");
     auto Phase = Value.at("Phase").get<std::string>();
     if (Phase.empty() || Phase.size() > 128 || Phase.find('\0') != std::string::npos || !Value.at("Payload").is_object())

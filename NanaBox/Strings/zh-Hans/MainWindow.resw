@@ -253,4 +253,6 @@
   <data name="NetworkAdapter" xml:space="preserve"><value>网络适配器</value></data>
   <data name="ConnectAdapter" xml:space="preserve"><value>连接</value></data>
   <data name="DisconnectAdapter" xml:space="preserve"><value>断开</value></data>
+  <data name="NativeCheckpoints.AutomationProperties.Name" xml:space="preserve"><value>检查点</value></data>
+  <data name="NativeCheckpoints.ToolTipService.ToolTip" xml:space="preserve"><value>创建与管理 NanaBox 检查点</value></data>
 </root>

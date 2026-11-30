@@ -47,6 +47,7 @@ namespace NanaBox
             ForceRestartVirtualMachine = 0x1016,
             ConfirmedForceRestart = 0x1017,
             ConfirmedPowerOff = 0x1018,
+            NativeCheckpoints = 0x1019,
         };
     }
 }
@@ -81,6 +82,7 @@ namespace winrt::NanaBox::implementation
             winrt::RoutedEventArgs const& e);
 
         void PowerActionClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        void NativeCheckpointsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
 
         void RestartVirtualMachineButtonClick(
             winrt::IInspectable const& sender,

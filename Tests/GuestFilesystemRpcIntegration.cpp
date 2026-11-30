@@ -53,6 +53,7 @@ namespace
     std::atomic<bool> RequireRestrictedQuery{false};
     std::atomic<bool> RestrictedQuerySeen{false};
     std::vector<BYTE> ExpectedRestrictionSid;
+    std::vector<BYTE> ExpectedStartupSid;
     int Failures = 0;
 
     void Check(bool Value, char const* Label)
@@ -242,17 +243,19 @@ namespace
                 if (::GetTokenInformation(Token,TokenRestrictedSids,Data.data(),Bytes,&Bytes))
                 {
                     auto Groups=reinterpret_cast<TOKEN_GROUPS const*>(Data.data());
-                    bool User=false,World=false,Restriction=false;
-                    if (Groups->GroupCount==3&&offsetof(TOKEN_GROUPS,Groups)+Groups->GroupCount*sizeof(SID_AND_ATTRIBUTES)<=Data.size())
+                    bool User=false,World=false,Restriction=false,Startup=false,Unexpected=false;
+                    if (Groups->GroupCount==4&&offsetof(TOKEN_GROUPS,Groups)+Groups->GroupCount*sizeof(SID_AND_ATTRIBUTES)<=Data.size())
                     {
                         for(DWORD Index=0;Index<Groups->GroupCount;++Index)
                         {
                             auto Sid=Groups->Groups[Index].Sid;
-                            if (::IsWellKnownSid(Sid,WinBuiltinUsersSid)) User=true;
-                            else if (::IsWellKnownSid(Sid,WinWorldSid)) World=true;
-                            else if (!ExpectedRestrictionSid.empty()&&::EqualSid(Sid,ExpectedRestrictionSid.data())) Restriction=true;
+                            if (::IsWellKnownSid(Sid,WinBuiltinUsersSid)) { if (User) Unexpected=true; User=true; }
+                            else if (::IsWellKnownSid(Sid,WinWorldSid)) { if (World) Unexpected=true; World=true; }
+                            else if (!ExpectedRestrictionSid.empty()&&::EqualSid(Sid,ExpectedRestrictionSid.data())) { if (Restriction) Unexpected=true; Restriction=true; }
+                            else if (!ExpectedStartupSid.empty()&&::EqualSid(Sid,ExpectedStartupSid.data())) { if (Startup) Unexpected=true; Startup=true; }
+                            else Unexpected=true;
                         }
-                        Valid=User&&World&&Restriction;
+                        Valid=User&&World&&Restriction&&Startup&&!Unexpected;
                     }
                 }
             }
@@ -418,6 +421,10 @@ namespace
         ExpectedRestrictionSid.resize(::GetLengthSid(Factory.Capability()));
         if (!::CopySid(static_cast<DWORD>(ExpectedRestrictionSid.size()),ExpectedRestrictionSid.data(),Factory.Capability()))
             throw std::runtime_error("Cannot retain private RPC endpoint restriction fixture");
+        auto const& StartupBytes=NanaBox::GuestFilesystemRpc::WinFspStartupRestriction();
+        ExpectedStartupSid.resize(::GetLengthSid(const_cast<BYTE*>(StartupBytes.data())));
+        if (!::CopySid(static_cast<DWORD>(ExpectedStartupSid.size()),ExpectedStartupSid.data(),const_cast<BYTE*>(StartupBytes.data())))
+            throw std::runtime_error("Cannot retain private RPC endpoint startup restriction fixture");
         LocalSecurityDescriptor EndpointSecurity;
         BuildRestrictedEndpointSecurity(ServerSid.data(),Factory.Capability(),EndpointSecurity);
         LocalRpcHost Host(Endpoint,EndpointSecurity.Value);

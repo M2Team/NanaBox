@@ -132,7 +132,11 @@ namespace NanaBox::GuestFilesystemRpc
             auto Admin = WellKnown(WinBuiltinAdministratorsSid), HyperV = WellKnown(WinBuiltinHyperVAdminsSid);
             auto Users = WellKnown(WinBuiltinUsersSid), World = WellKnown(WinWorldSid);
             SID_AND_ATTRIBUTES Disabled[]{{Admin.data(), SE_GROUP_USE_FOR_DENY_ONLY}, {HyperV.data(), SE_GROUP_USE_FOR_DENY_ONLY}};
-            SID_AND_ATTRIBUTES Restricted[]{{Users.data(), 0}, {World.data(), 0}, {Restriction.data(), 0}};
+            // Startup capability grants only the narrowly prepared SCM/driver
+            // service rights. Private files, broker objects and volume ACLs
+            // continue to require the unique per-decoder restriction.
+            auto Startup=const_cast<BYTE*>(WinFspStartupRestriction().data());
+            SID_AND_ATTRIBUTES Restricted[]{{Users.data(), 0}, {World.data(), 0}, {Restriction.data(), 0}, {Startup, 0}};
             if (!::CreateRestrictedToken(Source, DISABLE_MAX_PRIVILEGE, ARRAYSIZE(Disabled), Disabled,
                 0, nullptr, ARRAYSIZE(Restricted), Restricted, &Value))
                 throw Error("Cannot create confined decoder token", ::GetLastError());

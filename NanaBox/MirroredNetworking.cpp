@@ -1,4 +1,4 @@
-#include <winsock2.h>
+﻿#include <winsock2.h>
 #include <ws2tcpip.h>
 #include <hvsocket.h>
 #include <Windows.h>
@@ -1817,13 +1817,22 @@ std::string NanaBox::RunGuestToolsAction(winrt::guid const& RuntimeId, std::stri
     std::wstring const& LocalPath, std::string const& GuestName, bool Overwrite,
     std::shared_ptr<std::atomic<bool>> const& Cancellation)
 {
-    RegisterGuestSocket();
+    if(Action=="GuestLifecycle")RegisterGuestSocket(false,false,false,true);
+    else RegisterGuestSocket();
     WSADATA Data{};
     auto Result = ::WSAStartup(MAKEWORD(2, 2), &Data);
     if (Result) winrt::throw_hresult(HRESULT_FROM_WIN32(Result));
     auto Cleanup = Mile::ScopeExitTaskHandler([]() { ::WSACleanup(); });
     std::atomic<bool> LocalStop{false};
     auto const& Stop = Cancellation ? *Cancellation : LocalStop;
+    if(Action=="GuestLifecycle")
+    {
+        // This read-only capability belongs to the native core service. Do not
+        // start or fall back to the optional network integration service.
+        auto reply=GuestRequest(RuntimeId,Json{{"Version",1},{"ResourceType","GuestLifecycle"},
+            {"RequestType","Query"},{"Settings",Json::object()}},Stop,4,GuestToolServiceId);
+        return Json{{"Success",true},{"ResourceType",Action},{"Data",std::move(reply)}}.dump(2);
+    }
     if (Action == "Plan9Shares" || Action == "VirtualSmbShares" || Action == "Plan9Mount" || Action == "Plan9Unmount" ||
         Action == "VirtualSmbMount" || Action == "VirtualSmbUnmount")
     {
@@ -1905,6 +1914,39 @@ void NanaBox::TypeGuestUnicodeText(winrt::guid const& RuntimeId, std::wstring co
 std::string NanaBox::QueryGuestTools(winrt::guid const& RuntimeId, std::string const& Resource)
 {
     return RunGuestToolsAction(RuntimeId, Resource, L"", "", false);
+}
+
+nlohmann::json NanaBox::QueryGuestCheckpointQuiesce(winrt::guid const& runtime)
+{
+    std::atomic<bool> stop{false};RegisterGuestSocket(false,false,false,true);
+    return GuestRequest(runtime,{{"Version",1},{"ResourceType","Checkpoint"},{"RequestType","Query"},{"Settings",Json::object()}},stop,4,GuestToolServiceId);
+}
+nlohmann::json NanaBox::FreezeGuestCheckpoint(winrt::guid const& runtime,std::string const& epoch,std::string const& nonce,std::string const& kind)
+{
+    if(winrt::guid(epoch)!=runtime||nonce.size()!=64||(kind!="LinuxFilesystemFreeze"&&kind!="WindowsVssFreeze"))throw winrt::hresult_invalid_argument();
+    std::atomic<bool> stop{false};RegisterGuestSocket(false,false,false,true);
+    auto result=GuestRequest(runtime,{{"Version",1},{"ResourceType","Checkpoint"},{"RequestType","Freeze"},
+        {"Settings",{{"RuntimeEpoch",epoch},{"OperationNonce",nonce}}}},stop,kind=="WindowsVssFreeze"?75:12,GuestToolServiceId);
+    if(!result.at("Frozen").is_boolean()||!result.at("Frozen").get<bool>()||result.at("RuntimeEpoch")!=epoch||result.at("OperationNonce")!=nonce||
+        result.at("Kind")!=kind||!result.at("LeaseMilliseconds").is_number_integer()||
+        result.at("LeaseMilliseconds").get<std::int64_t>()<1000||result.at("Token").get<std::string>().size()!=64)
+        throw winrt::hresult_access_denied(L"The guest did not confirm this checkpoint freeze operation.");
+    return result;
+}
+nlohmann::json NanaBox::CheckGuestCheckpointLease(winrt::guid const& runtime,std::string const& epoch,std::string const& nonce,std::string const& token)
+{
+    if(nonce.size()!=64||token.size()!=64)throw winrt::hresult_invalid_argument();
+    std::atomic<bool> stop{false};RegisterGuestSocket(false,false,false,true);
+    return GuestRequest(runtime,{{"Version",1},{"ResourceType","Checkpoint"},{"RequestType","Status"},
+        {"Settings",{{"RuntimeEpoch",epoch},{"OperationNonce",nonce},{"Token",token}}}},stop,4,GuestToolServiceId);
+}
+void NanaBox::ThawGuestCheckpoint(winrt::guid const& runtime,std::string const& epoch,std::string const& nonce,std::string const& token)
+{
+    if(nonce.size()!=64||token.size()!=64)throw winrt::hresult_invalid_argument();
+    std::atomic<bool> stop{false};RegisterGuestSocket(false,false,false,true);
+    auto result=GuestRequest(runtime,{{"Version",1},{"ResourceType","Checkpoint"},{"RequestType","Thaw"},
+        {"Settings",{{"RuntimeEpoch",epoch},{"OperationNonce",nonce},{"Token",token}}}},stop,12,GuestToolServiceId);
+    if(!result.at("Thawed").is_boolean()||!result.at("Thawed").get<bool>())throw winrt::hresult_error(E_FAIL,L"Guest thaw has not been confirmed.");
 }
 
 bool NanaBox::GuestToolsSelfTest()

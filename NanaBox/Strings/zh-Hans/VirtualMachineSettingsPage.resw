@@ -308,6 +308,8 @@
   <data name="GuestClockSync.Content" xml:space="preserve"><value>与宿主机时钟同步</value></data>
   <data name="GuestClockTitle.Text" xml:space="preserve"><value>客户机时钟</value></data>
   <data name="GuestDiagnostics.Content" xml:space="preserve"><value>网络诊断</value></data>
+  <data name="GuestLifecycle.Content" xml:space="preserve"><value>检查 Linux 服务与关机支持</value></data>
+  <data name="GuestLifecycleNote.Text" xml:space="preserve"><value>仅执行只读客体检查。检测到驱动不代表关机已验证，检查不会执行关机命令。</value></data>
   <data name="GuestDownload.Content" xml:space="preserve"><value>从客户机下载</value></data>
   <data name="GuestExchangeNote.Text" xml:space="preserve"><value>通过客户机中指定的交换目录传输文件。文件写入目标位置前将验证 SHA-256 摘要。</value></data>
   <data name="GuestExchangeTitle.Text" xml:space="preserve"><value>文件传输</value></data>

@@ -1252,6 +1252,8 @@
               <Button Grid.Column="1" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" x:Name="GuestInformationControl" x:Uid="/VirtualMachineSettingsPage/GuestInformation" Content="System information" Tag="GuestInformation" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestInformationButton" />
               <Button Grid.Column="2" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" x:Name="GuestDiagnosticsControl" x:Uid="/VirtualMachineSettingsPage/GuestDiagnostics" Content="Network diagnostics" Tag="Diagnostics" Click="GuestToolsButtonClick" AutomationProperties.AutomationId="GuestDiagnosticsButton" />
             </Grid>
+            <Button x:Name="GuestLifecycleControl" x:Uid="/VirtualMachineSettingsPage/GuestLifecycle" Content="Check Linux service and shutdown support" Tag="GuestLifecycle" Click="GuestToolsButtonClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="GuestLifecycleButton" />
+            <TextBlock x:Name="GuestLifecycleNote" x:Uid="/VirtualMachineSettingsPage/GuestLifecycleNote" Text="Read-only guest checks. Driver exposure does not confirm a successful shutdown. No shutdown command is run." TextWrapping="Wrap" Opacity="0.75" />
 
 </StackPanel>
 <StackPanel x:Name="GuestMountToolsPanel" Spacing="8">
@@ -1314,6 +1316,18 @@
           </MenuFlyout>
         </Button.Flyout>
       </Button>
+      <ContentControl x:Name="GuestFilesystemDesktopControls" IsEnabled="False" HorizontalContentAlignment="Stretch">
+        <StackPanel Spacing="10">
+          <TextBlock x:Name="GuestFilesystemDesktopTitle" Text="Desktop file access" FontWeight="SemiBold" />
+          <TextBlock x:Name="GuestFilesystemDesktopStatus" Text="Mounts run as your ordinary Windows desktop account and continue when NanaBox closes." TextWrapping="Wrap" AutomationProperties.AutomationId="GuestFilesystemDesktopStatus" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="GuestFilesystemDesktopMount" Tag="Mount" Click="GuestFilesystemDesktopActionClick" AutomationProperties.AutomationId="GuestFilesystemDesktopMount"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8B7;" /><TextBlock x:Name="GuestFilesystemDesktopMountText" Text="Mount" /></StackPanel></Button>
+            <Button x:Name="GuestFilesystemDesktopRefresh" Tag="Status" Click="GuestFilesystemDesktopActionClick" AutomationProperties.AutomationId="GuestFilesystemDesktopRefresh"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE72C;" /><TextBlock x:Name="GuestFilesystemDesktopRefreshText" Text="Status" /></StackPanel></Button>
+            <Button x:Name="GuestFilesystemDesktopUnmount" Tag="Unmount" Click="GuestFilesystemDesktopActionClick" AutomationProperties.AutomationId="GuestFilesystemDesktopUnmount"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8BB;" /><TextBlock x:Name="GuestFilesystemDesktopUnmountText" Text="Unmount" /></StackPanel></Button>
+            <Button x:Name="GuestFilesystemDesktopOpen" Tag="Open" Click="GuestFilesystemDesktopActionClick" AutomationProperties.AutomationId="GuestFilesystemDesktopOpen"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8A7;" /><TextBlock x:Name="GuestFilesystemDesktopOpenText" Text="Open files" /></StackPanel></Button>
+          </StackPanel>
+        </StackPanel>
+      </ContentControl>
     </StackPanel>
     </ContentControl>
   </Border>
@@ -1483,6 +1497,16 @@
         </ScrollViewer>
         <ScrollViewer Grid.Row="1" x:Name="SectionVmms" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Padding="24,12,24,20" Spacing="10" MaxWidth="920" HorizontalAlignment="Stretch">
+            <Border Padding="16" CornerRadius="8" Background="{ThemeResource LayerFillColorDefaultBrush}">
+              <StackPanel Spacing="8">
+                <TextBlock x:Name="NativeCheckpointTitle" Text="NanaBox checkpoints" FontSize="18" FontWeight="SemiBold" />
+                <TextBlock x:Name="NativeCheckpointNote" Text="Manage the saved configuration's checkpoint tree. Running VMs use their owning connection or runtime service. Restore and consolidation require a stopped VM." TextWrapping="Wrap" Opacity="0.75" />
+                <StackPanel x:Name="NativeCheckpointPolicyContainer" Spacing="8" AutomationProperties.AutomationId="NativeCheckpointPolicyContainer" />
+                <Button x:Name="NativeCheckpointsButton" Click="NativeCheckpointsClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" AutomationProperties.AutomationId="NativeCheckpointsButton">
+                  <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE81C;" /><TextBlock x:Name="NativeCheckpointsButtonText" Text="Manage NanaBox checkpoints" /></StackPanel>
+                </Button>
+              </StackPanel>
+            </Border>
             <TextBlock x:Name="SettingsLabel144" x:Uid="/VirtualMachineSettingsPage/VmmsTitle" Text="Hyper-V virtual machine manager" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
             <TextBlock x:Name="SettingsLabel145" x:Uid="/VirtualMachineSettingsPage/VmmsNote" Text="Manage VMs registered with Hyper-V Virtual Machine Management Service. Standalone NanaBox HCS configurations are managed separately; HCS inventory is read-only." TextWrapping="Wrap" Opacity="0.75" />
             <ContentControl x:Name="VmmsForm" HorizontalContentAlignment="Stretch">
@@ -1526,6 +1550,7 @@
                 <ComboBoxItem x:Name="SettingsLabel161" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointCreate" Tag="VmmsCheckpointCreate" Content="Create checkpoint" AutomationProperties.AutomationId="VmmsCheckpointCreate" />
                 <ComboBoxItem x:Name="SettingsLabel162" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointRestore" Tag="VmmsCheckpointRestore" Content="Restore checkpoint" AutomationProperties.AutomationId="VmmsCheckpointRestore" />
                 <ComboBoxItem x:Name="SettingsLabel163" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointRemove" Tag="VmmsCheckpointRemove" Content="Delete checkpoint" AutomationProperties.AutomationId="VmmsCheckpointRemove" />
+                <ComboBoxItem x:Name="VmmsCheckpointRemoveTreeAction" Tag="VmmsCheckpointRemoveTree" Content="Delete checkpoint and all descendants" AutomationProperties.AutomationId="VmmsCheckpointRemoveTree" />
                 <ComboBoxItem x:Name="SettingsLabel164" x:Uid="/VirtualMachineSettingsPage/VmmsExport" Tag="VmmsExport" Content="Export VM" AutomationProperties.AutomationId="VmmsExport" />
                 <ComboBoxItem x:Name="SettingsLabel165" x:Uid="/VirtualMachineSettingsPage/VmmsImportRegister" Tag="VmmsImportRegister" Content="Register existing VM" AutomationProperties.AutomationId="VmmsImportRegister" />
                 <ComboBoxItem x:Name="SettingsLabel166" x:Uid="/VirtualMachineSettingsPage/VmmsImportCopy" Tag="VmmsImportCopy" Content="Import copy with new ID" AutomationProperties.AutomationId="VmmsImportCopy" />
@@ -1541,10 +1566,15 @@
                 <ComboBoxItem x:Name="SettingsLabel176" x:Uid="/VirtualMachineSettingsPage/VmmsReplicationResume" Tag="VmmsReplicationResume" Content="Resume replication" AutomationProperties.AutomationId="VmmsReplicationResume" />
                 <ComboBoxItem x:Name="SettingsLabel177" x:Uid="/VirtualMachineSettingsPage/VmmsReplicationRemove" Tag="VmmsReplicationRemove" Content="Remove replication relationship" AutomationProperties.AutomationId="VmmsReplicationRemove" />
                 <ComboBoxItem x:Name="SettingsLabel178" x:Uid="/VirtualMachineSettingsPage/VmmsCpuPolicy" Tag="VmmsCpuPolicy" Content="Set CPU allocation and nested virtualization" AutomationProperties.AutomationId="VmmsCpuPolicy" />
+                <ComboBoxItem x:Name="VmmsNumaProcessorAction" Tag="VmmsNumaProcessor" Content="Set virtual NUMA processor topology" AutomationProperties.AutomationId="VmmsNumaProcessor" />
+                <ComboBoxItem x:Name="VmmsNumaMemoryAction" Tag="VmmsNumaMemory" Content="Set virtual NUMA memory limit" AutomationProperties.AutomationId="VmmsNumaMemory" />
                 <ComboBoxItem x:Name="SettingsLabel179" x:Uid="/VirtualMachineSettingsPage/VmmsGpuAdd" Tag="VmmsGpuAdd" Content="Add GPU partition adapter" AutomationProperties.AutomationId="VmmsGpuAdd" />
                 <ComboBoxItem x:Name="SettingsLabel180" x:Uid="/VirtualMachineSettingsPage/VmmsGpuRemove" Tag="VmmsGpuRemove" Content="Remove selected GPU partition adapter" AutomationProperties.AutomationId="VmmsGpuRemove" />
                 <ComboBoxItem x:Name="SettingsLabel181" x:Uid="/VirtualMachineSettingsPage/VmmsGpuQuotas" Tag="VmmsGpuQuotas" Content="Set selected GPU partition quotas" AutomationProperties.AutomationId="VmmsGpuQuotas" />
                 <ComboBoxItem x:Name="SettingsLabel182" x:Uid="/VirtualMachineSettingsPage/VmmsDiskAttach" Tag="VmmsDiskAttach" Content="Attach virtual hard disk" AutomationProperties.AutomationId="VmmsDiskAttach" />
+                <ComboBoxItem x:Name="VmmsPhysicalDiskAttachAction" Tag="VmmsPhysicalDiskAttach" Content="Attach offline physical disk" AutomationProperties.AutomationId="VmmsPhysicalDiskAttach" />
+                <ComboBoxItem x:Name="VmmsDdaAttachAction" Tag="VmmsDdaAttach" Content="Assign prepared PCI device (DDA)" AutomationProperties.AutomationId="VmmsDdaAttach" />
+                <ComboBoxItem x:Name="VmmsDdaRemoveAction" Tag="VmmsDdaRemove" Content="Remove selected PCI assignment" AutomationProperties.AutomationId="VmmsDdaRemove" />
                 <ComboBoxItem x:Name="SettingsLabel183" x:Uid="/VirtualMachineSettingsPage/VmmsDiskDetach" Tag="VmmsDiskDetach" Content="Detach selected hard disk" AutomationProperties.AutomationId="VmmsDiskDetach" />
                 <ComboBoxItem x:Name="SettingsLabel184" x:Uid="/VirtualMachineSettingsPage/VmmsDiskQoS" Tag="VmmsDiskQoS" Content="Set selected disk IOPS limits" AutomationProperties.AutomationId="VmmsDiskQoS" />
                 <ComboBoxItem x:Name="SettingsLabel185" x:Uid="/VirtualMachineSettingsPage/VmmsDvdAdd" Tag="VmmsDvdAdd" Content="Add DVD drive" AutomationProperties.AutomationId="VmmsDvdAdd" />
@@ -1589,6 +1619,9 @@
                 </Grid>
               </StackPanel>
                 <ComboBox x:Name="VmmsCheckpointsComboBox" x:Uid="/VirtualMachineSettingsPage/VmmsCheckpointsComboBox" Header="Checkpoint" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="VmmsCheckpointsComboBox" />
+                <ComboBox x:Name="VmmsPhysicalDisksComboBox" Header="Offline physical disk" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="VmmsPhysicalDisksComboBox" />
+                <ComboBox x:Name="VmmsAssignableDevicesComboBox" Header="Prepared assignable PCI device" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="VmmsAssignableDevicesComboBox" />
+                <TextBlock x:Name="VmmsPassthroughNote" Text="Inspect the selected VM to refresh available devices. Shut down before assigning hardware. Physical disks must already be offline. Prepare DDA devices separately; this operation does not disable or dismount host hardware. DDA requires static memory and the TurnOff automatic stop action." TextWrapping="Wrap" Opacity="0.75" />
                 <TextBox x:Name="VmmsPathTextBox" x:Uid="/VirtualMachineSettingsPage/VmmsPathTextBox" Header="Configuration file or existing directory" AutomationProperties.AutomationId="VmmsPathTextBox" />
                 <TextBox x:Name="VmmsDestinationTextBox" x:Uid="/VirtualMachineSettingsPage/VmmsDestinationTextBox" Header="Empty destination directory (import copy)" AutomationProperties.AutomationId="VmmsDestinationTextBox" />
                 <TextBlock x:Name="SettingsLabel206" x:Uid="/VirtualMachineSettingsPage/VmmsDynamicMemoryTitle" Text="Dynamic memory" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -1675,6 +1708,10 @@
                 </Grid>
               </StackPanel>
                 <CheckBox x:Name="VmmsCpuNestedCheckBox" x:Uid="/VirtualMachineSettingsPage/VmmsCpuNestedCheckBox" Content="Expose virtualization extensions" AutomationProperties.AutomationId="VmmsCpuNestedCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />
+                <TextBox x:Name="VmmsNumaProcessorsTextBox" Header="Maximum virtual processors per NUMA node" Text="8" InputScope="Number" AutomationProperties.AutomationId="VmmsNumaProcessorsTextBox" />
+                <TextBox x:Name="VmmsNumaSocketsTextBox" Header="NUMA socket count limit" Text="1" InputScope="Number" AutomationProperties.AutomationId="VmmsNumaSocketsTextBox" />
+                <TextBox x:Name="VmmsNumaMemoryTextBox" Header="Maximum memory per NUMA node (MiB)" Text="8192" InputScope="Number" AutomationProperties.AutomationId="VmmsNumaMemoryTextBox" />
+                <TextBlock x:Name="VmmsNumaNote" Text="Shut down the VM before changing virtual NUMA topology. Static memory is required. Hyper-V validates the requested limits against host capabilities; these operations do not change host NUMA policy." TextWrapping="Wrap" Opacity="0.75" />
                 <ComboBox x:Name="VmmsDevicesComboBox" x:Uid="/VirtualMachineSettingsPage/VmmsDevicesComboBox" Header="Selected device or integration service" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="VmmsDevicesComboBox"></ComboBox>
                 <ComboBox x:Name="VmmsGpuSourceComboBox" x:Uid="/VirtualMachineSettingsPage/VmmsGpuSourceComboBox" Header="Physical GPU for new partition" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="VmmsGpuSourceComboBox" />
                 <TextBlock x:Name="SettingsLabel212" x:Uid="/VirtualMachineSettingsPage/VmmsGpuQuotaNote" TextWrapping="Wrap" Opacity="0.75" Text="GPU-PV: select a physical GPU or automatic selection. Leave unused quota fields blank to use driver defaults when adding, or preserve existing values when editing. Encode, decode and compute units are driver-defined. Shut down the VM before changing GPU partitions." />
@@ -2152,6 +2189,7 @@
               <StackPanel x:Name="CompatibilityPolicyChoices" Spacing="12" Margin="0,12,0,8" AutomationProperties.AutomationId="CompatibilityPolicyChoices" />
             </StackPanel>
             <StackPanel x:Name="HcsExtensionsSection" Spacing="8">
+              <StackPanel x:Name="HcsTypedOptionsContainer" Spacing="12" AutomationProperties.AutomationId="HcsTypedOptionsContainer" />
               <TextBlock x:Name="SettingsLabel235" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsTitle" Text="Advanced HCS creation settings" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
               <TextBox x:Name="HcsSchemaMinorTextBox" x:Uid="/VirtualMachineSettingsPage/HcsSchemaMinor" Header="HCS schema minor version (major 2)" Text="1" AutomationProperties.AutomationId="HcsSchemaMinorTextBox" />
               <CheckBox x:Name="HcsExtensionsExpertCheckBox" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsExpert" Content="Additional system settings (expert)" AutomationProperties.AutomationId="HcsExtensionsExpertCheckBox"  ContentTemplate="{StaticResource SettingsActionTextTemplate}" />

@@ -2,6 +2,9 @@
 
 #include "ConfigurationManager.h"
 #include "MirroredNetworking.h"
+#include "CheckpointPolicy.h"
+#include "NativeCheckpointRequest.h"
+#include <optional>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -9,6 +12,7 @@
 
 namespace NanaBox
 {
+    enum class RuntimeStartReason { Normal, CheckpointContinuation };
     // The runtime owns HCS handles and only its own endpoints. A frontend
     // marshals exit notifications to its owner thread before cleaning up.
     class VirtualMachineRuntime
@@ -22,13 +26,21 @@ namespace NanaBox
         VirtualMachineRuntime(VirtualMachineRuntime const&) = delete;
         VirtualMachineRuntime& operator=(VirtualMachineRuntime const&) = delete;
 
-        void Start(ExitCallback Exited, std::function<void(char const*)> Progress = {});
+        void Start(ExitCallback Exited, std::function<void(char const*)> Progress = {},RuntimeStartReason Reason = RuntimeStartReason::Normal);
         void SetPaused(bool Paused);
         void SaveAndStop();
         void ReloadConfiguration();
         void RequestShutdown();
         void ForcePowerOff();
         void SetNetworkAdapterConnected(size_t Index, bool Connected);
+        nlohmann::json ListNativeCheckpoints() const;
+        nlohmann::json CaptureNativeCheckpoint(std::string const& Name, CheckpointPolicy const& Policy,
+            ExitCallback Exited, std::function<void(char const*)> Progress = {},
+            std::optional<std::uint64_t> ExpectedRevision = {});
+        nlohmann::json RestoreNativeCheckpoint(std::string const& Id,std::optional<std::uint64_t> ExpectedRevision = {});
+        nlohmann::json RemoveNativeCheckpointLeaf(std::string const& Id,std::optional<std::uint64_t> ExpectedRevision = {});
+        nlohmann::json ExecuteNativeCheckpointRequest(nlohmann::json const& Request,ExitCallback Exited,
+            std::function<void(char const*)> Progress = {});
         bool AcceptExit(UINT_PTR Generation);
 
         bool IsRunning() const noexcept { return m_VirtualMachineRunning; }

@@ -1,0 +1,79 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Typed native HCS VM options",
+  "description": "Optional VM creation/device options. The installed host and actual device capabilities decide support.",
+  "definitions": {
+    "UInt32": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "UInt64": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+    "Guid": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\})$",
+      "not": {"enum": ["00000000-0000-0000-0000-000000000000", "{00000000-0000-0000-0000-000000000000}"]}
+    },
+    "HcsNetworkAdapterOptions": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "InstanceId": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/Guid"}], "default": ""},
+        "DisableInterruptBatching": {"type": "boolean", "default": false},
+        "IovOffloadWeight": {"$ref": "#/definitions/UInt32"},
+        "IovQueuePairsRequested": {"$ref": "#/definitions/UInt32"},
+        "IovInterruptModeration": {"type": "string", "enum": ["Default", "Adaptive", "Off", "Low", "Medium", "High"], "default": "Default"}
+      }
+    },
+    "HcsComputeOptions": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "Processor": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "Reservation": {"$ref": "#/definitions/UInt64"},
+            "MaximumFrequencyMHz": {"$ref": "#/definitions/UInt32"},
+            "CpuGroupId": {"$ref": "#/definitions/Guid"},
+            "EnablePerfmonPmu": {"type": "boolean"},
+            "EnablePerfmonArchPmu": {"type": "boolean"},
+            "EnablePerfmonPebs": {"type": "boolean"},
+            "EnablePerfmonLbr": {"type": "boolean"},
+            "EnablePerfmonIpt": {"type": "boolean"}
+          }
+        },
+        "Memory": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "BackingPageSize": {"type": "string", "enum": ["Small", "Large"]},
+            "FaultClusterSizeShift": {"$ref": "#/definitions/UInt32"},
+            "DirectMapFaultClusterSizeShift": {"$ref": "#/definitions/UInt32"},
+            "PinBackingPages": {"type": "boolean"},
+            "ForbidSmallBackingPages": {"type": "boolean"},
+            "EnableHotHint": {"type": "boolean"},
+            "EnableColdHint": {"type": "boolean"},
+            "EnableColdDiscardHint": {"type": "boolean"},
+            "LowMmioGapInMB": {"$ref": "#/definitions/UInt64"},
+            "HighMmioBaseInMB": {"$ref": "#/definitions/UInt64"},
+            "HighMmioGapInMB": {"$ref": "#/definitions/UInt64"}
+          }
+        }
+      }
+    },
+    "HcsGuestServicesOptions": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "Heartbeat": {"type": "boolean", "default": false},
+        "Shutdown": {"type": "boolean", "default": false},
+        "Timesync": {"type": "boolean", "default": false},
+        "KvpExchange": {"type": "boolean", "default": false},
+        "KvpSettings": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "EnableHostOSInfoKvpItems": {"type": "string", "enum": ["Default", "Enabled", "Disabled"]},
+            "EntriesToBeAdded": {
+              "type": "object", "maxProperties": 4096,
+              "propertyNames": {"type": "string", "minLength": 1, "maxLength": 65536},
+              "additionalProperties": {"type": "string", "maxLength": 65536}
+            },
+            "EntriesToBeRemoved": {"type": "array", "maxItems": 4096, "items": {"type": "string", "minLength": 1, "maxLength": 65536}}
+          }
+        }
+      }
+    }
+  }
+}

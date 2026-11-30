@@ -27,12 +27,14 @@
 #include "GuestFilesystemHost.h"
 #include "GuestFilesystemDesktopLaunch.h"
 #include "GuestFilesystemInventoryRpc.h"
+#include "GuestFilesystemHostRegistration.h"
 #include "PowerTransition.h"
 #include "Plan9Reconciliation.h"
 #include "CheckpointTree.h"
 #include "CheckpointPolicy.h"
 #include "CheckpointDisk.h"
 #include "CheckpointCatalog.h"
+#include "NativeCheckpointListing.h"
 #include "KeyboardText.h"
 #include "../GuestTool/WddmMapping.h"
 #include "QuickStartPage.h"
@@ -130,6 +132,17 @@ int WINAPI wWinMain(
         auto Arguments = ::CommandLineToArgvW(::GetCommandLineW(), &Count);
         if (!Arguments) return static_cast<int>(::GetLastError());
         auto Free = Mile::ScopeExitTaskHandler([&]() { ::LocalFree(Arguments); });
+        if(Count>1&&0==::_wcsicmp(Arguments[1],L"--guest-files-install-support"))
+        {
+            if(Count!=2)return ERROR_INVALID_PARAMETER;
+            try
+            {
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                auto uninitialize=Mile::ScopeExitTaskHandler([](){winrt::uninit_apartment();});
+                ::NanaBox::EnsureGuestFilesystemHostRegistration();return ERROR_SUCCESS;
+            }
+            catch(...){return static_cast<int>(Mile::WinRT::ToHResultError().code());}
+        }
         if(Count>1&&0==::_wcsicmp(Arguments[1],L"--self-test"))
         {if(Count!=2)return ERROR_INVALID_PARAMETER;RunSelfTest=true;}
         if(Count>1&&0==::_wcsicmp(Arguments[1],L"--disk-self-test"))
@@ -373,6 +386,16 @@ int WINAPI wWinMain(
                     Require(Operation.Exists && Operation.Value.at("Phase") == "Prepared" &&
                         Operation.Value.at("BaseRevision") == Committed.Value.at("Revision"),
                         "operation journal was not initialized correctly");
+                    Stage = "Project an actual BeginOperation journal";
+                    auto PendingCatalog = Committed.Value;
+                    PendingCatalog["PendingOperation"] = Operation.Value;
+                    auto PendingPage = NanaBox::BuildNativeCheckpointManagementPage(PendingCatalog, 0);
+                    Require(PendingPage.at("Catalog").at("PendingOperation").at("BaseRevision") ==
+                        Operation.Value.at("BaseRevision") &&
+                        PendingPage.at("Catalog").at("PendingOperation").at("Phase") == "Prepared" &&
+                        !PendingPage.at("Catalog").at("PendingOperation").contains("Payload") &&
+                        PendingPage.at("Catalog").at("Checkpoints").empty(),
+                        "an actual BeginOperation journal was not projected safely");
                     CheckTrustedAcl((std::filesystem::path(CatalogDirectory) / L"operation.json").wstring());
                     Require(Rejects([&] { (void)Store.BeginOperation(Committed, "Delete", {{"Other", true}}); }),
                         "a second operation owner was accepted");
@@ -747,7 +770,7 @@ int WINAPI wWinMain(
                 auto RoundTrip = NanaBox::DeserializeConfiguration(NanaBox::SerializeConfiguration(Storage));
                 if (RoundTrip.Version != 2 || RoundTrip.ScsiDevices[0].Location != 2 || RoundTrip.ScsiDevices[1].Location != 1) return 72;
                 auto Future = nlohmann::json::parse(NanaBox::SerializeConfiguration(RoundTrip));
-                Future["NanaBox"]["Version"] = 5;
+                Future["NanaBox"]["Version"] = 6;
                 bool FutureRejected = false;
                 try { (void)NanaBox::DeserializeConfiguration(Future.dump()); } catch (...) { FutureRejected = true; }
                 if (!FutureRejected) return 72;
@@ -882,6 +905,30 @@ int WINAPI wWinMain(
                     catch (...) { Rejected = true; }
                     if (!Rejected) return 35;
                 }
+                auto CheckpointConfig = Config;
+                CheckpointConfig.HasCheckpointSettings = true;
+                CheckpointConfig.CheckpointSettings.Enabled = false;
+                CheckpointConfig.CheckpointSettings.Mode = NanaBox::CheckpointMode::Standard;
+                CheckpointConfig.CheckpointSettings.FallbackToStandard = false;
+                CheckpointConfig.CheckpointSettings.Automatic = true;
+                CheckpointConfig.CheckpointSettings.Location = "C:\\synthetic-checkpoints";
+                auto CheckpointJson = nlohmann::json::parse(NanaBox::SerializeConfiguration(CheckpointConfig));
+                if (CheckpointJson.at("NanaBox").at("Version") != 5 ||
+                    CheckpointJson.at("NanaBox").at("CheckpointSettings").at("Enabled") != false ||
+                    CheckpointJson.at("NanaBox").at("CheckpointSettings").at("Mode") != "Standard" ||
+                    CheckpointJson.at("NanaBox").at("CheckpointSettings").at("FallbackToStandard") != false ||
+                    CheckpointJson.at("NanaBox").at("CheckpointSettings").at("Automatic") != true ||
+                    CheckpointJson.at("NanaBox").at("CheckpointSettings").at("Location") != "C:\\synthetic-checkpoints") return 34;
+                auto CheckpointRoundTrip = NanaBox::DeserializeConfiguration(CheckpointJson.dump());
+                if (!CheckpointRoundTrip.HasCheckpointSettings || CheckpointRoundTrip.Version != 5 ||
+                    CheckpointRoundTrip.CheckpointSettings.Enabled ||
+                    CheckpointRoundTrip.CheckpointSettings.Mode != NanaBox::CheckpointMode::Standard ||
+                    CheckpointRoundTrip.CheckpointSettings.FallbackToStandard ||
+                    !CheckpointRoundTrip.CheckpointSettings.Automatic ||
+                    CheckpointRoundTrip.CheckpointSettings.Location != "C:\\synthetic-checkpoints") return 34;
+                auto CheckpointHcs = nlohmann::json::parse(NanaBox::MakeHcsConfiguration(CheckpointRoundTrip));
+                if (CheckpointHcs.contains("CheckpointSettings") ||
+                    CheckpointHcs.at("SchemaVersion").at("Minor") != 1) return 34;
             }
             SelfTestPhase("hcs-boot-configuration");
             {
@@ -1305,7 +1352,7 @@ int WINAPI wWinMain(
                     MacRoundTrip.NetworkAdapters.size() != 1 ||
                     MacRoundTrip.NetworkAdapters[0].MacAddressMode != "Static" ||
                     NanaBox::RequestedEndpointMacAddress(MacRoundTrip.NetworkAdapters[0]) != "00-15-5D-12-34-56") return 97;
-                MacJson["NanaBox"]["Version"] = 5;
+                MacJson["NanaBox"]["Version"] = 6;
                 if (!Invalid([&] { (void)NanaBox::DeserializeConfiguration(MacJson.dump()); })) return 97;
 
                 auto ActualDynamic = Before;
@@ -1871,6 +1918,8 @@ int WINAPI wWinMain(
                         nlohmann::json Data = {{"ProtocolVersion", 1}};
                         if (Resource == "Heartbeat") Data["Alive"] = true;
                         else if (Resource == "GuestInformation") Data["HostName"] = "mock-guest";
+                        else if(Resource=="GuestLifecycle")Data={{"ReadOnly",true},{"Supported",true},{"InitProcess","init"},
+                            {"SuggestedServiceBackend","manual"},{"TransportConnectionTested",false},{"ShutdownConfirmed",false},{"ShutdownCommandExecuted",false}};
                         else throw winrt::hresult_invalid_argument();
                         return nlohmann::json{{"Success", true}, {"ResourceType", Resource}, {"Data", Data}}.dump(2);
                     };

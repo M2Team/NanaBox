@@ -1275,6 +1275,36 @@ Set `MirroredNetworking` to `true` on a compatible Windows host with the WSL net
 The Network settings page provides host preflight checks, live mirrored network status, manual synchronization requests, and copying diagnostic reports. The host checks inspect available HCN APIs, the WSL dependency file and network enumeration without creating networks. The live report records the endpoint IDs, MAC addresses, mirrored configuration, guest acknowledgments, last successful synchronization, port reservations and conflicts. `MirroredIgnoredPorts` excludes ports from automatic listener reservation outside the dynamic port range and must not overlap explicitly reserved ports. The connection-specific DNS suffix is synchronized alongside DNS server addresses.
 
 
+### Native checkpoint policy
+
+`CheckpointSettings` is an optional version-5 configuration object. It contains
+`Enabled` (default `true`), `Mode` (`Production` by default),
+`FallbackToStandard` (default `true`), `Automatic` (default `false`) and
+`Location` (empty by default). The NanaBox checkpoint card in settings edits
+these preferences. Apply/save the configuration before opening the manager to
+use its saved policy. The manager's Create action may choose a capture type,
+but cannot override disabled creation or submit an arbitrary storage path.
+
+Automatic capture runs before a normal VM start while disks are stopped. It
+does not start or freeze a guest to create the checkpoint. A checkpoint's normal
+continuation and failed-capture execution-state recovery explicitly skip this
+automatic action, including while a production freeze lease is active. A failed
+automatic transaction prevents startup until its protected journal is recovered.
+
+An empty location keeps bulk files under the protected checkpoint store. A
+custom location selects an existing folder on a local fixed volume. Its owner
+and ancestor access rules must permit protected storage; links and unsafe
+ancestor mutation are rejected. NanaBox creates a protected per-configuration
+subdirectory and retains directory handles during the transaction. It never
+repairs an untrusted existing directory by propagating an elevated ACL into its
+children. Catalogs and operation journals remain in their fixed protected
+system location. Changing this preference affects new output files and does
+not move or delete older checkpoint files.
+
+Native checkpoint policy, storage switching and automatic startup capture need
+their own isolated integration gates. Compilation alone does not prove RAM,
+guest consistency, storage recovery or space handling.
+
 ### Registered Hyper-V VM management
 
 The Hyper-V VMs tab operates on VMMS-registered virtual machines using the local Hyper-V PowerShell module. The dynamic-memory operation sets minimum, startup and maximum memory, buffer and priority. Migration uses Move-VM and the current host credentials; specify a destination host and optionally an absolute storage path on that host. Shared storage is used when the destination storage path is empty. Configure live migration and authentication on both hosts before starting the operation.
@@ -1282,6 +1312,40 @@ The Hyper-V VMs tab operates on VMMS-registered virtual machines using the local
 Hyper-V Replica operations configure the destination server, port, Kerberos or certificate authentication, compression, replication frequency and recovery history. Initial replication, suspension, resumption and removal are separate operations. Removing a replication relationship locally does not remove the relationship on the remote host. Configure the Replica server before enabling replication. The inspection result includes replication information. Standalone HCS virtual machines are not VMMS-registered virtual machines.
 
 ### Advanced HCS creation properties
+
+Version 5 also provides typed `HcsComputeOptions`, `HcsGuestServices` and each
+network adapter's `HcsOptions`, with ordinary controls under Advanced and the
+adapter's advanced settings. Omission preserves the previous document and
+platform defaults. An optional compute row must be explicitly selected before
+its value is emitted. These creation options require a complete shutdown and
+startup: live reload refuses a changed creation option before mutating devices,
+and a running checkpoint refuses pending creation options before guest freeze.
+
+`HcsComputeOptions.Processor` supports `Reservation`, `MaximumFrequencyMHz`, an
+existing `CpuGroupId` and the documented performance-monitoring switches. Its
+`Memory` object supports backing page size (`Small`/`Large`), page pinning,
+backing-chunk preference, guest hot/cold/discard hints, fault-cluster shifts and
+low/high MMIO layout. Existing CPU-group references do not create host groups.
+
+`HcsGuestServices` explicitly includes selected heartbeat, guest shutdown,
+time-synchronization and key-value exchange declarations. KVP settings accept
+the documented host-information state override, bounded text additions and
+removal names. Retained preferences for an unchecked KVP declaration are not
+emitted. These choices do not assert live guest integration-component status.
+
+Adapter `HcsOptions` supports an optional stable device `InstanceId`,
+`DisableInterruptBatching`, IOV offload weight, requested queue pairs and
+interrupt moderation (`Default`, `Adaptive`, `Off`, `Low`, `Medium`, `High`). The
+ordinary editor preserves an existing instance identity without requiring a
+manually entered GUID. This object is separate from HCN/VMMS `PortSettings`.
+
+The generated HCS schema minor version is raised for the selected documented
+fields: backing/monitoring fields start at 2, MMIO at 3, NIC IOV and scheduling
+limits at 4, and service declarations, architectural PMU or CPU-group references
+at 5. The installed HCS service and hardware still decide support. Typed
+configuration does not prove active hardware offload or application on a host.
+See [typed option schema](HcsTypedConfiguration.schema.json) and the
+[Microsoft schema reference](https://learn.microsoft.com/en-us/virtualization/api/hcs/schemareference).
 
 The Advanced tab exposes `HcsSchemaMinor` (the major version is 2, the default minor version is 1) and `AdditionalHcsSettings`, a JSON object merged into the generated HCS `VirtualMachine` document before creation. For example, `{"Chipset":{"UseUtc":true,"IsNumLockDisabled":true}}` adds documented chipset options. Configure the required HCS schema version for the desired feature and consult the [Microsoft HCS schema reference](https://learn.microsoft.com/en-us/virtualization/api/hcs/schemareference). NanaBox rejects collisions with fields it manages, including case-insensitive duplicates, and preserves its disk, NIC, display, GPU, guest state, and share provisioning. Additional devices may require separate host resource preparation. The installed host validates whether a requested feature is supported when the VM is created. These advanced properties apply on the next VM creation, not to a running VM.
 

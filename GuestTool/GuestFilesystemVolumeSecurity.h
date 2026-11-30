@@ -39,13 +39,13 @@ namespace NanaBox::GuestFilesystemRpc
             // access would admit unrelated decoder restrictions instead.
             auto restricted=information(TokenRestrictedSids);
             auto groups=reinterpret_cast<TOKEN_GROUPS const*>(restricted.data());
-            if(restricted.size()<offsetof(TOKEN_GROUPS,Groups)+3*sizeof(SID_AND_ATTRIBUTES)||groups->GroupCount!=3)
+            if(restricted.size()<offsetof(TOKEN_GROUPS,Groups)+4*sizeof(SID_AND_ATTRIBUTES)||groups->GroupCount!=4)
                 throw Error("A unique decoder restriction is required for the volume",ERROR_ACCESS_DENIED);
             PSID capability=nullptr;
             for(DWORD i=0;i<groups->GroupCount;++i)
             {
                 auto sid=groups->Groups[i].Sid;
-                if(!::IsWellKnownSid(sid,WinBuiltinUsersSid)&&!::IsWellKnownSid(sid,WinWorldSid))
+                if(!::IsWellKnownSid(sid,WinBuiltinUsersSid)&&!::IsWellKnownSid(sid,WinWorldSid)&&!IsWinFspStartupRestriction(sid))
                 {if(capability)throw Error("Ambiguous decoder volume restriction",ERROR_ACCESS_DENIED);capability=sid;}
             }
             if(!capability)throw Error("Missing decoder volume restriction",ERROR_ACCESS_DENIED);

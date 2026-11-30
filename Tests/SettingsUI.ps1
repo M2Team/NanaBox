@@ -12,6 +12,7 @@
     [switch]$PolicyFocused,
     [switch]$HostManagementFocused,
     [switch]$MacAddressFocused,
+    [switch]$VmmsFocused,
     [switch]$GuestFilesystemAccessFocused,
     [switch]$GuestFilesystemHostCardVisualOnly,
     [switch]$GuestFilesystemHostApprovalFocused,
@@ -19,7 +20,7 @@
 )
 $ErrorActionPreference = 'Stop'
 if ($VisualOnly -and $SkipScreenshots) { throw 'Visual review cannot skip screenshots.' }
-if (@($PolicyFocused,$HostManagementFocused,$MacAddressFocused,$GuestFilesystemAccessFocused,$GuestFilesystemHostCardVisualOnly,$GuestFilesystemHostApprovalFocused).Where({$_}).Count -gt 1) {
+if (@($PolicyFocused,$HostManagementFocused,$MacAddressFocused,$VmmsFocused,$GuestFilesystemAccessFocused,$GuestFilesystemHostCardVisualOnly,$GuestFilesystemHostApprovalFocused).Where({$_}).Count -gt 1) {
     throw 'Only one focused settings sequence can run at a time.'
 }
 . (Join-Path $PSScriptRoot 'ModalUI.ps1')
@@ -209,7 +210,57 @@ function Select-Choice([string]$id,[string]$choice) {
     Scroll $e
     $expand = Pattern $e ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     $expand.Expand()
-    $item = Find-Control $choice
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    $item = $null
+    $scroll = $null
+    $canScroll = $e.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$scroll) -and
+        $scroll.Current.VerticallyScrollable
+    $nextPercent = if ($canScroll) { [Math]::Max(0,$scroll.Current.VerticalScrollPercent) } else { 100 }
+    do {
+        if ($process.HasExited) { throw "NanaBox exited while opening choice $choice (exit $($process.ExitCode))" }
+        $item = Find-Control $choice -Optional
+        if ($null -eq $item) {
+            if ($canScroll -and $nextPercent -lt 100) {
+                $step = [Math]::Max(5,$scroll.Current.VerticalViewSize * 0.75)
+                $nextPercent = [Math]::Min(100,$nextPercent + $step)
+                $scroll.SetScrollPercent(-1,$nextPercent)
+            }
+            Start-Sleep -Milliseconds 100
+        }
+    } while ($null -eq $item -and [DateTime]::UtcNow -lt $deadline)
+    if ($null -eq $item) {
+        $itemType = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::ListItem)
+        $candidates = New-Object 'System.Collections.Generic.List[string]'
+        $scrollables = New-Object 'System.Collections.Generic.List[string]'
+        $scrollPattern = [System.Windows.Automation.ScrollPattern]::Pattern
+        foreach ($window in $root.FindAll($children,$pidCondition)) {
+            $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($window.Current.NativeWindowHandle)
+            $windowScroll = $null
+            if ($windowElement.TryGetCurrentPattern($scrollPattern,[ref]$windowScroll) -and $windowScroll.Current.VerticallyScrollable) {
+                $scrollables.Add(('Window Id={0};Name={1};Percent={2}' -f $windowElement.Current.AutomationId,$windowElement.Current.Name,$windowScroll.Current.VerticalScrollPercent))
+            }
+            foreach ($candidate in $window.FindAll($desc,$itemType)) {
+                $candidates.Add(('Id={0};Name={1};Offscreen={2}' -f
+                    $candidate.Current.AutomationId,$candidate.Current.Name,$candidate.Current.IsOffscreen))
+            }
+            foreach ($candidate in $window.FindAll($desc,[System.Windows.Automation.Condition]::TrueCondition)) {
+                $scroll = $null
+                try {
+                    if ($candidate.TryGetCurrentPattern($scrollPattern,[ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
+                        $scrollables.Add(('Id={0};Name={1};Percent={2};ViewSize={3}' -f
+                            $candidate.Current.AutomationId,$candidate.Current.Name,$scroll.Current.VerticalScrollPercent,$scroll.Current.VerticalViewSize))
+                    }
+                } catch [System.Windows.Automation.ElementNotAvailableException] {}
+            }
+        }
+        [IO.File]::WriteAllLines((Join-Path $OutputDirectory 'missing-combo-choice-items.txt'),
+            $candidates,[Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllLines((Join-Path $OutputDirectory 'missing-combo-choice-scrollables.txt'),
+            $scrollables,[Text.UTF8Encoding]::new($false))
+        throw "ComboBox choice unavailable after bounded wait: $id / $choice; candidate item evidence: missing-combo-choice-items.txt"
+    }
     Scroll $item
     (Pattern $item ([System.Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     if ($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $expand.Collapse() }
@@ -401,6 +452,50 @@ function Capture([string]$name) {
     }
 }
 try {
+    if ($VmmsFocused) {
+        if ($VisualOnly -or $HostIntegration) { throw 'VMMS focused diagnostics use the mock backend only.' }
+        Select-Tab 'TabVmms'
+        Invoke-Control 'HcsInventoryButton'
+        $null = Wait-Result 'VmmsResultTextBox' {param($v) $v.Success -and $v.Operation -eq 'HcsInventory'}
+        Invoke-Control 'VmmsListButton'
+        $null = Wait-Result 'VmmsResultTextBox' {param($v) $v.Success -and $v.Operation -eq 'VmmsList'}
+        Select-Choice 'VmmsActionComboBox' 'VmmsCreate'
+        Set-Text 'VmmsNameTextBox' 'Focused VMMS UI test'
+        Select-Choice 'VmmsGenerationComboBox' 'VmmsGeneration2'
+        Set-Text 'VmmsMemoryTextBox' '1024'
+        Confirm-Change 'VmmsExecuteButton'
+        $created = Wait-Result 'VmmsResultTextBox' {param($v) $v.Success -and $v.Operation -eq 'VmmsCreate'}
+        $null = Select-ByName 'VmmsMachinesComboBox' 'Focused VMMS UI test ('
+        Select-Choice 'VmmsActionComboBox' 'VmmsDiskAttach'
+        Set-Text 'VmmsDevicePathTextBox' 'C:\Test.vhdx'
+        Set-Text 'VmmsControllerLocationTextBox' '2'
+        Confirm-Change 'VmmsExecuteButton'
+        $attached = Wait-Result 'VmmsResultTextBox' {param($v) $v.Success -and $v.Operation -eq 'VmmsDiskAttach'}
+        Select-Choice 'VmmsActionComboBox' 'VmmsDiskQoS'
+        $combo = Find-Control 'VmmsDevicesComboBox'
+        Scroll $combo
+        $expand = Pattern $combo ([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        $expand.Expand()
+        $items = New-Object 'System.Collections.Generic.List[string]'
+        $itemType = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::ListItem)
+        foreach ($window in $root.FindAll($children,$pidCondition)) {
+            foreach ($item in $window.FindAll($desc,$itemType)) {
+                if ($item.Current.AutomationId.StartsWith('VmmsDevicesComboBox_',[StringComparison]::Ordinal)) {
+                    $items.Add(('Id={0};Name={1};Offscreen={2}' -f $item.Current.AutomationId,$item.Current.Name,$item.Current.IsOffscreen))
+                }
+            }
+        }
+        [IO.File]::WriteAllLines((Join-Path $OutputDirectory 'vmms-device-items.txt'),$items,[Text.UTF8Encoding]::new($false))
+        if ($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) { $expand.Collapse() }
+        if (-not ($items | Where-Object { $_ -like '*Name=C:\Test.vhdx (*' })) {
+            $resultPath = $config + '.VmmsResultTextBox.result'
+            throw "VMMS disk attach succeeded but its device item was absent from UIA. See vmms-device-items.txt and $resultPath"
+        }
+        Write-Host 'Focused VMMS mock attached a disk and exposed its device choice to UIA; no host VMMS API was used.'
+        return
+    }
     if ($VisualOnly) {
         $null = Find-Control 'NameTextBox'
         $window = [System.Windows.Automation.AutomationElement]::FromHandle([NanaBoxNativeDialogs]::MainWindow($process.Id))
@@ -1227,6 +1322,8 @@ try {
     Set-Text 'MirroredUdpPortsTextBox' '5353'
     Set-Text 'MirroredIgnoredPortsTextBox' '53'
     Invoke-Control 'AddNetworkAdapterButton'
+    Select-Tab 'DeviceNetwork0'
+    Select-MenuFlyoutChoice 'NetworkAdapterMacModeLabel' 'NetworkAdapterMacMode_Static'
     Set-Check 'NetworkAdapterExpertCheckBox' $true
     Set-Check 'NetworkAdapterConnectedLabel' $true
     Set-Text 'NetworkAdapterMacAddressLabel' '00-15-5D-12-34-56'

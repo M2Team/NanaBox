@@ -162,6 +162,18 @@ int NanaBox::RunRuntimeWorker(std::wstring const& ConfigurationPath, std::wstrin
             if (Request.contains("ExpectedInstance")) RequireInstance(Request.at("ExpectedInstance"), Identity);
             if (Runtime.IsPowerTransitionPending() && (Command == "Pause" || Command == "Resume" || Command == "Save"))
                 throw winrt::hresult_error(E_PENDING, L"The virtual machine is changing power state.");
+            if (Command == "NativeCheckpoint")
+            {
+                // This is the same serialized owner thread as power/device
+                // control. HCS callbacks publish notifications only.
+                if (Restarting)throw winrt::hresult_error(E_PENDING,L"A requested restart must finish before checkpoint work.");
+                auto result=Runtime.ExecuteNativeCheckpointRequest(Request.at("Request"),
+                    [Notification](UINT_PTR generation)
+                    {Notification->Generation.store(generation);::SetEvent(Notification->Event.get());});
+                result["Instance"]={{"RuntimeId",Runtime.RuntimeId()},{"ProcessId",::GetCurrentProcessId()},
+                    {"ProcessCreationTime",CreationTime(::GetCurrentProcess())},{"Generation",Runtime.Generation()}};
+                return result;
+            }
             if (Command == "Pause") Runtime.SetPaused(true);
             else if (Command == "Resume") Runtime.SetPaused(false);
             else if (Command == "Save") { Runtime.SaveAndStop(); Restarting = false; }
@@ -185,7 +197,7 @@ int NanaBox::RunRuntimeWorker(std::wstring const& ConfigurationPath, std::wstrin
                     {"MacAddress", Adapter.MacAddress},
                     {"MacAddressMode", NanaBox::UsesDynamicMacAddress(Adapter) ? "Dynamic" : "Static"},
                     {"ExplicitMacAddressMode", !Adapter.MacAddressMode.empty()}});
-            return Json{{"State", Runtime.IsPowerTransitionPending() ? "Stopping" : Runtime.IsPaused() ? "Paused" : "Running"},
+            return Json{{"State", !Runtime.IsRunning() ? "Stopped" : Runtime.IsPowerTransitionPending() ? "Stopping" : Runtime.IsPaused() ? "Paused" : "Running"},
                 {"Name", Runtime.Configuration().Name}, {"RuntimeId", Runtime.RuntimeId()}, {"ProcessId", ::GetCurrentProcessId()},
                 {"ProcessCreationTime", CreationTime(::GetCurrentProcess())}, {"Generation", Runtime.Generation()},
                 {"ScsiControllers", Controllers}, {"NetworkAdapters", Adapters}, {"RestartPending", Restarting}};

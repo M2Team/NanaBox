@@ -29,6 +29,8 @@
     <ClCompile Include="GuestFilesystemHost.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="GuestFilesystemInventoryRpcServer.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="GuestFilesystemInventoryRpcClient.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemProvisioning.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemHostRegistration.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcServer.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcMemory.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="AbsolutePath.cpp" />
@@ -36,6 +38,10 @@
     <ClCompile Include="VirtualMachineRuntime.cpp">
       <Filter>HostCompute</Filter>
     </ClCompile>
+    <ClCompile Include="VirtualMachineRuntime.Checkpoints.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="NativeCheckpointCoordinator.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="NativeCheckpointConsolidation.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="NativeCheckpointGraph.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="RdpBase.cpp">
       <Filter>RdpClient</Filter>
     </ClCompile>
@@ -210,5 +216,30 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="KeyboardText.h" />
+    <ClInclude Include="CheckpointTreeView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointCoordinator.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointConsolidation.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointGraph.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointDiskConsolidation.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointGuestLease.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointRequest.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointListing.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="CheckpointStorageLocation.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointPolicyView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsConfigurationOptions.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsComputeOptions.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsComputeOptionsView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsGuestServicesOptions.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsGuestServicesOptionsView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNetworkAdapterOptions.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcsNetworkAdapterOptionsView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointOwnerQueue.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointManagement.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointManagerView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemProvisioning.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemHostRegistration.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemNamespaceLock.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemSessionClient.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="..\GuestTool\GuestFilesystemSessionSupport.h"><Filter>HostCompute</Filter></ClInclude>
   </ItemGroup>
 </Project>

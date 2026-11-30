@@ -14,6 +14,7 @@
 #include "ConfigurationManager.h"
 #include "MirroredNetworking.h"
 #include "VirtualMachineRuntime.h"
+#include "NativeCheckpointOwnerQueue.h"
 
 #include "MainWindowControl.h"
 #include "VirtualMachineCapture.h"
@@ -69,6 +70,7 @@ namespace NanaBox
             MSG_WM_DESTROY(OnDestroy)
             MSG_WM_QUERYENDSESSION(OnQueryEndSession)
             MESSAGE_HANDLER(WM_APP + 0x42, OnVirtualMachineExited)
+            MESSAGE_HANDLER(NativeCheckpointOwnerQueue::Message, OnCheckpointWork)
         END_MSG_MAP()
 
         MainWindow(
@@ -112,6 +114,12 @@ namespace NanaBox
 
         void ReloadVirtualMachineSettings(std::function<void(winrt::hstring)> Completion);
         void RequestNetworkDiagnostics(bool Retry, std::function<void(winrt::hstring)> Completion);
+        std::function<nlohmann::json(nlohmann::json const&)> NativeCheckpointOperation() const
+        {
+            auto queue=this->m_CheckpointQueue;
+            return [queue](nlohmann::json const& request)
+            {if(!queue)throw winrt::hresult_error(RO_E_CLOSED);return queue->Execute(request);};
+        }
 
         winrt::guid GuestRuntimeId() const
         {
@@ -134,6 +142,7 @@ namespace NanaBox
         int m_RecommendedMainWindowControlHeight = m_MainWindowControlHeight;
         winrt::NanaBox::MainWindowControl m_MainWindowControl;
         bool m_VirtualMachineRestarting = false;
+        std::shared_ptr<NativeCheckpointOwnerQueue> m_CheckpointQueue;
         RdpClientMode m_RdpClientMode = RdpClientMode::BasicSession;
         bool m_RedirectKeyboardNavigation = true;
         bool m_NeedRdpClientModeChange = false;
@@ -162,6 +171,7 @@ namespace NanaBox
         void StartCapture(_In_ bool Recording);
 
         LRESULT OnVirtualMachineExited(UINT, WPARAM, LPARAM, BOOL&);
+        LRESULT OnCheckpointWork(UINT, WPARAM, LPARAM, BOOL&);
         void UpdatePowerControls();
         void SetVirtualMachinePaused(bool Paused);
         void CleanupExitedVirtualMachine();

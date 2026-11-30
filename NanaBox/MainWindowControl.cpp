@@ -143,6 +143,9 @@ namespace winrt::NanaBox::implementation
         ::PostMessageW(this->m_WindowHandle, WM_COMMAND, MAKEWPARAM(Command, BN_CLICKED), 0);
     }
 
+    void MainWindowControl::NativeCheckpointsClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {::PostMessageW(this->m_WindowHandle,WM_COMMAND,MAKEWPARAM(NanaBox::MainWindowCommands::NativeCheckpoints,BN_CLICKED),0);}
+
     void MainWindowControl::RestartVirtualMachineButtonClick(
         winrt::IInspectable const& sender,
         winrt::RoutedEventArgs const& e)

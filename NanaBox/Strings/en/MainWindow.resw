@@ -253,4 +253,6 @@
   <data name="NetworkAdapter" xml:space="preserve"><value>Network adapter</value></data>
   <data name="ConnectAdapter" xml:space="preserve"><value>Connect</value></data>
   <data name="DisconnectAdapter" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="NativeCheckpoints.AutomationProperties.Name" xml:space="preserve"><value>Checkpoints</value></data>
+  <data name="NativeCheckpoints.ToolTipService.ToolTip" xml:space="preserve"><value>Create and manage NanaBox checkpoints</value></data>
 </root>

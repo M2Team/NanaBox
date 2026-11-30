@@ -24,6 +24,10 @@
 #include <string>
 #include <vector>
 #include "GuestFilesystemAccess.h"
+#include "CheckpointPolicy.h"
+#include "HcsNetworkAdapterOptions.h"
+#include "HcsComputeOptions.h"
+#include "HcsGuestServicesOptions.h"
 
 namespace NanaBox
 {
@@ -100,6 +104,7 @@ namespace NanaBox
         std::string SuggestedSwitchName;
         std::string SuggestedSwitchSubnet;
         std::string Name;
+        HcsNetworkAdapterOptions HcsOptions;
     };
 
     inline constexpr char DefaultScsiControllerId[] = "NanaBox Scsi Controller";
@@ -260,6 +265,10 @@ namespace NanaBox
         std::vector<VirtualSmbShareConfiguration> VirtualSmbShares;
         GuestFilesystemAccessConfiguration GuestFilesystemAccess;
         std::vector<ScsiControllerConfiguration> ScsiControllers = {{DefaultScsiControllerId, ""}};
+        bool HasCheckpointSettings = false;
+        CheckpointPolicy CheckpointSettings;
+        HcsComputeOptions ComputeOptions;
+        HcsGuestServicesOptions GuestServices;
     };
 }
 

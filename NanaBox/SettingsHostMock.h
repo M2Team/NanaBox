@@ -132,6 +132,9 @@ namespace NanaBox
                 Result = {{"Shares", Json::array({Json{{"Name", "Projects"}, {"MountPoint", Data->Plan9MountPoint},
                     {"Mounted", Data->Plan9Mounted}}})}};
             }
+            else if(Action=="GuestLifecycle")
+                Result={{"ReadOnly",true},{"Supported",true},{"InitProcess","init"},{"SuggestedServiceBackend","manual"},
+                    {"TransportConnectionTested",false},{"ShutdownConfirmed",false},{"ShutdownCommandExecuted",false}};
             else if (Action == "TimeQuery" || Action == "TimeSync")
             {
                 if (Action == "TimeSync") Data->GuestClock = 1800000000123ll;

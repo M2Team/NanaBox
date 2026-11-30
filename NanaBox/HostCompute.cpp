@@ -1617,6 +1617,11 @@ function Describe-GpuAdapter($gpu) {
         LR"PS(    [pscustomobject]@{Id=('Gpu:'+[string]$gpu.Id);Name='GPU partition adapter';Kind='Gpu';InstancePath=[string]$gpu.InstancePath;Quotas=$quotas}
 }
 function Describe-Devices($vm) {
+    if (Get-Command Get-VMAssignableDevice -ErrorAction SilentlyContinue) {
+        foreach ($device in @(Get-VMAssignableDevice -VM $vm -ErrorAction Stop)) {
+            [pscustomobject]@{Id=('Dda:'+[string]$device.LocationPath);Name=('Assigned PCI device '+[string]$device.LocationPath);Kind='Dda';LocationPath=[string]$device.LocationPath;InstancePath=[string]$device.InstancePath}
+        }
+    }
     foreach ($disk in @(Get-VMHardDiskDrive -VM $vm)) {
         [pscustomobject]@{Id=('Disk:'+[string]$disk.Id);Name=($disk.ControllerType.ToString()+':'+$disk.ControllerNumber+':'+$disk.ControllerLocation+' '+$disk.Path);Kind='Disk';Path=$disk.Path;ControllerType=[string]$disk.ControllerType;ControllerNumber=$disk.ControllerNumber;ControllerLocation=$disk.ControllerLocation;MinimumIOPS=$disk.MinimumIOPS;MaximumIOPS=$disk.MaximumIOPS}
     }
@@ -1653,14 +1658,32 @@ function VmDetails($vm) {
             })
         } catch { $gpuErrors += $_.Exception.Message }
     }
+    $physicalDisks = @(); $assignableDevices = @(); $passthroughErrors = @()
+    try {
+        $physicalDisks = @(Get-Disk -ErrorAction Stop | Where-Object {
+            $_.IsOffline -and !$_.IsBoot -and !$_.IsSystem -and $_.UniqueId
+        } | ForEach-Object {
+            [pscustomobject]@{Id=[string]$_.UniqueId;Name=([string]$_.FriendlyName+' · Disk '+$_.Number+' · '+$_.Size+' bytes');Number=$_.Number;Size=$_.Size;SerialNumber=[string]$_.SerialNumber}
+        })
+    } catch { $passthroughErrors += $_.Exception.Message }
+    if (Get-Command Get-VMHostAssignableDevice -ErrorAction SilentlyContinue) {
+        try {
+            $assignableDevices = @(Get-VMHostAssignableDevice -ErrorAction Stop | Where-Object { $_.LocationPath } | ForEach-Object {
+                [pscustomobject]@{Id=[string]$_.LocationPath;Name=[string]$_.LocationPath;InstancePath=[string]$_.InstancePath}
+            })
+        } catch { $passthroughErrors += $_.Exception.Message }
+    } else { $passthroughErrors += 'Discrete Device Assignment is unavailable on this Hyper-V version.' }
     @{
+        PhysicalDisks=$physicalDisks
+        AssignableDevices=$assignableDevices
+        PassthroughInventoryErrors=$passthroughErrors
         Security=$security
         VM=(VmInfo $vm)
         Devices=@(Describe-Devices $vm) + $gpuAdapters
         PartitionableGpus=$gpuSources
         GpuInventoryErrors=$gpuErrors
         Switches=@(Get-VMSwitch | ForEach-Object { [pscustomobject]@{Id=[string]$_.Id;Name=$_.Name;State=[string]$_.SwitchType} })
-        Processor=@{Count=$cpu.Count; Maximum=$cpu.Maximum; Reserve=$cpu.Reserve; RelativeWeight=$cpu.RelativeWeight; ExposeVirtualizationExtensions=$cpu.ExposeVirtualizationExtensions}
+        Processor=@{Count=$cpu.Count; Maximum=$cpu.Maximum; Reserve=$cpu.Reserve; RelativeWeight=$cpu.RelativeWeight; ExposeVirtualizationExtensions=$cpu.ExposeVirtualizationExtensions; MaximumCountPerNumaNode=$cpu.MaximumCountPerNumaNode; MaximumCountPerNumaSocket=$cpu.MaximumCountPerNumaSocket}
         Memory=@{Startup=$memory.Startup; Minimum=$memory.Minimum; Maximum=$memory.Maximum; DynamicMemoryEnabled=$memory.DynamicMemoryEnabled; Buffer=$memory.Buffer; Priority=$memory.Priority}
         Checkpoints=@(Get-VMSnapshot -VM $vm | ForEach-Object { [pscustomobject]@{Id=[string]$_.Id; Name=$_.Name; CreationTime=[string]$_.CreationTime; ParentId=[string]$_.ParentSnapshotId; Type=[string]$_.SnapshotType} })
         Disks=@(Get-VMHardDiskDrive -VM $vm | Select-Object ControllerType,ControllerNumber,ControllerLocation,Path,DiskNumber)
@@ -1748,6 +1771,13 @@ try {
             'VmmsCheckpointCreate' { Checkpoint-VM -VM $vm -SnapshotName (RequireName $a.Name) | Out-Null }
             'VmmsCheckpointRestore' { Restore-VMSnapshot -VMSnapshot (Get-SelectedCheckpoint $vm $a.CheckpointId) -Confirm:$false | Out-Null }
             'VmmsCheckpointRemove' { Remove-VMSnapshot -VMSnapshot (Get-SelectedCheckpoint $vm $a.CheckpointId) -Confirm:$false | Out-Null }
+            'VmmsCheckpointRemoveTree' {
+                $snapshot = Get-SelectedCheckpoint $vm $a.CheckpointId
+                # VMMS owns AVHD(X) merging and recovery. Never unlink backing
+                # files or rewrite parent locators from the presentation layer.
+                Remove-VMSnapshot -VMSnapshot $snapshot -IncludeAllChildSnapshots -Confirm:$false | Out-Null
+                $result.CheckpointRemoval = @{IncludesDescendants=$true;MergeOwner='VMMS'}
+            }
             'VmmsExport' { Export-VM -VM $vm -Path (RequireDirectory $a.Path) | Out-Null }
             'VmmsMoveStorage' { Move-VMStorage -VM $vm -DestinationStoragePath (RequireDirectory $a.Path) -Confirm:$false | Out-Null }
             'VmmsSetProcessor' {
@@ -1805,7 +1835,22 @@ try {
                 if ($reserve -lt 0 -or $maximum -gt 100 -or $maximum -lt $reserve -or $weight -lt 1 -or $weight -gt 10000) { throw 'Invalid processor allocation.' }
                 Set-VMProcessor -VM $vm -Reserve $reserve -Maximum $maximum -RelativeWeight $weight -ExposeVirtualizationExtensions ([bool]$a.Nested) -Confirm:$false | Out-Null
             }
-            'VmmsGpuAdd' {
+            'VmmsNumaProcessor' {
+                if ($vm.State -ne 'Off') { throw 'Shut down the VM before changing virtual NUMA topology.' }
+                if ((Get-VMMemory -VM $vm).DynamicMemoryEnabled) { throw 'Virtual NUMA topology requires static VM memory.' }
+                $node = [int]$a.MaximumCountPerNumaNode; $socket = [int]$a.MaximumCountPerNumaSocket
+                if ($node -lt 1 -or $node -gt 2048 -or $socket -lt 1 -or $socket -gt 2048) { throw 'NUMA processor and socket limits must be between 1 and 2048.' }
+                Set-VMProcessor -VM $vm -MaximumCountPerNumaNode $node -MaximumCountPerNumaSocket $socket -Confirm:$false | Out-Null
+            }
+            'VmmsNumaMemory' {
+                if ($vm.State -ne 'Off') { throw 'Shut down the VM before changing the virtual NUMA memory limit.' }
+                if ((Get-VMMemory -VM $vm).DynamicMemoryEnabled) { throw 'Virtual NUMA memory topology requires static VM memory.' }
+                $memoryMiB = [uint64]$a.MemoryMiB
+                if ($memoryMiB -lt 32 -or $memoryMiB -gt 16777216) { throw 'The virtual NUMA memory limit is out of range.' }
+                Set-VMMemory -VM $vm -MaximumAmountPerNumaNodeBytes ([int64]($memoryMiB * 1MB)) -Confirm:$false | Out-Null
+            }
+)PS"
+        LR"PS(            'VmmsGpuAdd' {
                 if ([string]$vm.State -ne 'Off') { throw 'Shut down the virtual machine before adding a GPU partition adapter.' }
                 $command = Get-Command Add-VMGpuPartitionAdapter -ErrorAction Stop
                 $parameters = Get-GpuQuotaParameters $a.Quotas $null
@@ -1836,6 +1881,45 @@ try {
             'VmmsDiskAttach' {
                 RequireSlot $vm $a.ControllerType ([int]$a.ControllerNumber) ([int]$a.ControllerLocation)
                 Add-VMHardDiskDrive -VM $vm -ControllerType $a.ControllerType -ControllerNumber ([int]$a.ControllerNumber) -ControllerLocation ([int]$a.ControllerLocation) -Path (RequireMedia $a.Path @('.vhd','.vhdx','.avhd','.avhdx')) -Confirm:$false | Out-Null
+            }
+            'VmmsPhysicalDiskAttach' {
+                if ($vm.State -ne 'Off') { throw 'Shut down the VM before attaching a physical disk.' }
+                RequireSlot $vm $a.ControllerType ([int]$a.ControllerNumber) ([int]$a.ControllerLocation)
+                $uniqueId = [string]$a.DiskUniqueId
+                if (!$uniqueId -or $uniqueId.Length -gt 4096) { throw 'Select a physical disk from the inspected inventory.' }
+                $disks = @(Get-Disk -ErrorAction Stop | Where-Object { [string]$_.UniqueId -ceq $uniqueId })
+                if ($disks.Count -ne 1) { throw 'The selected physical disk is missing or ambiguous. Inspect again.' }
+                $disk = $disks[0]
+                if (!$disk.IsOffline -or $disk.IsBoot -or $disk.IsSystem) { throw 'Only an already offline non-system, non-boot disk can be passed through.' }
+                if (@(Get-VM | Get-VMHardDiskDrive | Where-Object { [string]::IsNullOrEmpty($_.Path) -and $_.DiskNumber -eq $disk.Number }).Count) {
+                    throw 'This physical disk is already assigned to a VM.'
+                }
+                # Never change host disk online state, partitioning, formatting,
+                # drive letters or mount points as a side effect of attachment.
+                Add-VMHardDiskDrive -VM $vm -ControllerType $a.ControllerType -ControllerNumber ([int]$a.ControllerNumber) -ControllerLocation ([int]$a.ControllerLocation) -DiskNumber $disk.Number -Confirm:$false | Out-Null
+            }
+)PS"
+        LR"PS(            'VmmsDdaAttach' {
+                if ($vm.State -ne 'Off') { throw 'Shut down the VM before assigning a PCI device.' }
+                if ((Get-VMMemory -VM $vm).DynamicMemoryEnabled) { throw 'Discrete Device Assignment requires static VM memory.' }
+                if ($vm.AutomaticStopAction -ne 'TurnOff') { throw 'Set the VM automatic stop action to TurnOff before using DDA; saved state is unsupported.' }
+                $location = [string]$a.LocationPath
+                if (!$location -or $location.Length -gt 4096) { throw 'Select a prepared assignable device from the inventory.' }
+                $devices = @(Get-VMHostAssignableDevice -ErrorAction Stop | Where-Object { [string]$_.LocationPath -ceq $location })
+                if ($devices.Count -ne 1) { throw 'The selected prepared device is missing or ambiguous. Inspect again.' }
+                # Host device preparation is a separate explicit administrative
+                # operation. Do not disable/dismount a host NIC, disk or GPU here.
+                Add-VMAssignableDevice -VM $vm -LocationPath $devices[0].LocationPath -Confirm:$false | Out-Null
+            }
+            'VmmsDdaRemove' {
+                if ($vm.State -ne 'Off') { throw 'Shut down the VM before removing an assigned PCI device.' }
+                $id = [string]$a.DeviceId
+                if (!$id.StartsWith('Dda:',[StringComparison]::Ordinal)) { throw 'Select an assigned PCI device.' }
+                $devices = @(Get-VMAssignableDevice -VM $vm -ErrorAction Stop | Where-Object { [string]$_.LocationPath -ceq $id.Substring(4) })
+                if ($devices.Count -ne 1) { throw 'The selected assigned device is missing or ambiguous.' }
+                Remove-VMAssignableDevice -VMAssignableDevice $devices[0] -Confirm:$false | Out-Null
+                # Removing assignment does not automatically remount hardware
+                # into the host or enable its PnP device.
             }
             'VmmsDiskDetach' {
                 Remove-VMHardDiskDrive -VMHardDiskDrive (Select-Device @(Get-VMHardDiskDrive -VM $vm) $a.DeviceId Disk) -Confirm:$false | Out-Null

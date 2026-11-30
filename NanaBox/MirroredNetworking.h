@@ -1,6 +1,7 @@
-#pragma once
+﻿#pragma once
 
 #include "NanaBox.Configuration.Specification.h"
+#include <Mile.Json.h>
 #include <memory>
 #include <atomic>
 #include <string>
@@ -10,6 +11,11 @@ namespace NanaBox
 {
     std::string CheckMirroredHostSupport();
     std::string QueryGuestTools(winrt::guid const& RuntimeId, std::string const& Resource);
+    nlohmann::json QueryGuestCheckpointQuiesce(winrt::guid const& RuntimeId);
+    nlohmann::json FreezeGuestCheckpoint(winrt::guid const& RuntimeId, std::string const& Epoch, std::string const& Nonce,
+        std::string const& Kind = "LinuxFilesystemFreeze");
+    nlohmann::json CheckGuestCheckpointLease(winrt::guid const& RuntimeId, std::string const& Epoch, std::string const& Nonce, std::string const& Token);
+    void ThawGuestCheckpoint(winrt::guid const& RuntimeId, std::string const& Epoch, std::string const& Nonce, std::string const& Token);
     std::string RunGuestToolsAction(winrt::guid const& RuntimeId, std::string const& Action,
         std::wstring const& LocalPath, std::string const& GuestName, bool Overwrite,
         std::shared_ptr<std::atomic<bool>> const& Cancellation = {});

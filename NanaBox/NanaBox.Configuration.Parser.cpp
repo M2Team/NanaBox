@@ -298,6 +298,7 @@ nlohmann::json NanaBox::FromNetworkAdapterConfiguration(
     Result["Connected"] = Value.Connected;
     if (!Value.MacAddressMode.empty()) Result["MacAddressMode"] = Value.MacAddressMode;
     if (Value.PortSettings.Configured) Result["PortSettings"] = NanaBox::FromNetworkPortSettings(Value.PortSettings);
+    if(Value.HcsOptions.Configured)Result["HcsOptions"]=NanaBox::FromHcsNetworkAdapterOptions(Value.HcsOptions);
     if (!Value.Name.empty()) Result["Name"] = Value.Name;
 
     if (!Value.MacAddress.empty())
@@ -343,6 +344,7 @@ NanaBox::NetworkAdapterConfiguration NanaBox::ToNetworkAdapterConfiguration(
 {
     NanaBox::NetworkAdapterConfiguration Result;
     if (Value.contains("PortSettings")) Result.PortSettings = NanaBox::ToNetworkPortSettings(Value.at("PortSettings"));
+    if(Value.contains("HcsOptions"))Result.HcsOptions=NanaBox::ToHcsNetworkAdapterOptions(Value.at("HcsOptions"));
     Result.Name = Mile::Json::ToString(Mile::Json::GetSubKey(Value, "Name"));
 
     Result.Connected = Mile::Json::ToBoolean(
@@ -1218,6 +1220,9 @@ nlohmann::json NanaBox::FromVirtualMachineConfiguration(
         Result["Policies"] = Policies;
     }
 
+    if(Value.HasCheckpointSettings)Result["CheckpointSettings"]=NanaBox::SerializeCheckpointPolicy(Value.CheckpointSettings);
+    if(Value.ComputeOptions.Configured)Result["HcsComputeOptions"]=NanaBox::FromHcsComputeOptions(Value.ComputeOptions);
+    if(Value.GuestServices.Configured)Result["HcsGuestServices"]=NanaBox::FromHcsGuestServicesOptions(Value.GuestServices);
     if (Value.GuestFilesystemAccess.Enabled || !Value.GuestFilesystemAccess.ReadOnly ||
         !Value.GuestFilesystemAccess.Alias.empty() || !Value.GuestFilesystemAccess.AuthorizedUserSids.empty())
         Result["GuestFilesystemAccess"] = NanaBox::FromGuestFilesystemAccess(Value.GuestFilesystemAccess);
@@ -1424,6 +1429,10 @@ NanaBox::VirtualMachineConfiguration NanaBox::ToVirtualMachineConfiguration(
 
     if (Value.contains("GuestFilesystemAccess"))
         Result.GuestFilesystemAccess = NanaBox::ToGuestFilesystemAccess(Value.at("GuestFilesystemAccess"));
+    if(Value.contains("CheckpointSettings"))
+    {Result.HasCheckpointSettings=true;Result.CheckpointSettings=NanaBox::ParseCheckpointPolicy(Value.at("CheckpointSettings"));}
+    if(Value.contains("HcsComputeOptions"))Result.ComputeOptions=NanaBox::ToHcsComputeOptions(Value.at("HcsComputeOptions"));
+    if(Value.contains("HcsGuestServices"))Result.GuestServices=NanaBox::ToHcsGuestServicesOptions(Value.at("HcsGuestServices"));
 
     for (nlohmann::json const& Plan9Share : Mile::Json::ToArray(
         Mile::Json::GetSubKey(Value, "Plan9Shares")))

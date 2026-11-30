@@ -586,8 +586,38 @@ namespace
 
 int wmain(int argc,wchar_t** argv)
 {
+    bool brokered=false;
+    unsigned startupPhase=1;
+    auto startupFailure=[&](unsigned phase) {return brokered?static_cast<int>(0xE1470000u|phase):1;};
     try
     {
+        // The brokered decoder must establish this policy before interpreting
+        // guest data, loading WinFsp or requesting a guest socket. Windows 10
+        // can fail USER DLL initialization when the same policy is applied as
+        // a process-creation attribute; setting it at this protected entry
+        // point avoids that loader path. The broker independently verifies the
+        // actual kernel policy before issuing any connection.
+        if(argc>1&&std::wstring_view(argv[1])==L"--guest")
+            for(int i=2;i<argc;++i)if(std::wstring_view(argv[i])==L"--broker-endpoint")
+            {
+                brokered=true;
+                PROCESS_MITIGATION_CHILD_PROCESS_POLICY policy{};
+                policy.NoChildProcessCreation=1;
+                if(!SetProcessMitigationPolicy(ProcessChildProcessPolicy,&policy,sizeof(policy)))
+                {
+                    auto code=GetLastError();
+                    return static_cast<int>(code?code:ERROR_GEN_FAILURE);
+                }
+                policy={};
+                if(!GetProcessMitigationPolicy(GetCurrentProcess(),ProcessChildProcessPolicy,&policy,sizeof(policy)))
+                {
+                    auto code=GetLastError();
+                    return static_cast<int>(code?code:ERROR_GEN_FAILURE);
+                }
+                if(!policy.NoChildProcessCreation||policy.AllowSecureProcessCreation)return ERROR_ACCESS_DENIED;
+                break;
+            }
+        startupPhase=2;
         // Keep the status command machine-readable for management frontends.
         if(!(argc>1&&std::wstring_view(argv[1])==L"--hosted-status"))
             std::cout<<"NanaBox 9P2000.L filesystem\nWinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos\nhttps://github.com/winfsp/winfsp\n";
@@ -753,6 +783,7 @@ int wmain(int argc,wchar_t** argv)
             else throw ProtocolError("Unknown 9P option");
         }
         if(stopEvent.empty()!=busyEvent.empty())throw ProtocolError("Both mount control events are required");
+        startupPhase=3;
         if(guest)NanaBox::WinFsp::Launcher::RequireDecoderContext();
         if(!brokerEndpoint.empty())
         {
@@ -765,10 +796,14 @@ int wmain(int argc,wchar_t** argv)
         }
         // Resolve only the registered WinFsp installation, without searching the
         // working directory for DLLs in a privileged guest service process.
+        startupPhase=4;
         (void)LoadWinFsp();
+        startupPhase=5;
         Context ctx(static_cast<unsigned>(port),loopback,readOnly,stopEvent,busyEvent,guest?&runtime:nullptr,trace,brokerEndpoint,Wide(volumeAlias),readyEvent);
+        startupPhase=6;
         ctx.Wire.Stage("attach");
         ctx.P9.Connect(share);
+        startupPhase=7;
         ctx.Wire.Stage("root-metadata");
         {auto root=ctx.P9.Walk("/");auto a=ctx.P9.Getattr(root);if(!Directory(a))throw ProtocolError("9P root is not a directory");ctx.Gid=a.Gid;}
         auto options=std::string("uid=-1,gid=-1,FileInfoTimeout=0,DirInfoTimeout=0,FileSystemName=NanaBox9P,volname=NanaBox9P-")+std::to_string(GetCurrentProcessId());
@@ -778,9 +813,17 @@ int wmain(int argc,wchar_t** argv)
         std::vector<std::string> args{"nanabox-plan9-winfsp","-f","-o",options,mount};
         std::vector<char*> raw;for(auto& arg:args)raw.push_back(arg.data());
         auto ops=Operations();
+        startupPhase=8;
         ctx.Wire.Stage("filesystem-loop");
         auto result=fuse_main(static_cast<int>(raw.size()),raw.data(),&ops,&ctx);
-        return result||ctx.StartFailed?1:0;
+        if(ctx.StartFailed)return startupFailure(9);
+        return result?startupFailure(8):0;
     }
-    catch(std::exception const& e){std::cerr<<e.what()<<'\n';return 1;}
+    catch(NanaBox::GuestFilesystemRpc::Error const& e)
+    {std::cerr<<e.what()<<'\n';return static_cast<int>(e.Code?e.Code:ERROR_GEN_FAILURE);}
+    catch(NanaBox::SocketTransfer::Error const& e)
+    {std::cerr<<e.what()<<'\n';return e.Code?e.Code:ERROR_GEN_FAILURE;}
+    catch(NanaBox::GuestFilesystemHosted::Failure const& e)
+    {std::cerr<<e.what()<<'\n';return static_cast<int>(e.Code?e.Code:ERROR_GEN_FAILURE);}
+    catch(std::exception const& e){std::cerr<<e.what()<<'\n';return startupFailure(startupPhase);}
 }

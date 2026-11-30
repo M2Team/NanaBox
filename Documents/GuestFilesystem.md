@@ -514,6 +514,18 @@ handles, never guest file traffic. The restricted filesystem decoder is a
 separate security boundary and retains its child-process mitigation; this
 holder-specific launch change does not relax decoder authorization checks.
 
+The decoder also avoids that failing creation attribute. It is atomically
+assigned to a non-breakaway, one-process memory-limited job while suspended.
+At its first brokered frontend entry, before guest input, WinFsp loading or any
+socket request, it calls `SetProcessMitigationPolicy(ProcessChildProcessPolicy)`
+and verifies `NoChildProcessCreation` with secure-process overrides disabled.
+Failure exits without a guest connection. Broker authorization independently
+rechecks this policy, dynamic-code protection and the exact job resource limits.
+A session-zero restricted-token probe without a one-process job verified that
+an ordinary child reached its entry before the setter, while a second creation
+after the setter failed with `ERROR_CHILD_PROCESS_BLOCKED`. This isolates the
+policy from the job limit; it does not prove the complete guest mount path.
+
 The SYSTEM setup thread is not left on the decoder's desktop. Both station and
 thread associations are restored before success is signaled; restoration failure
 fails setup. This accounts for [CreateDesktop's thread association](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-createdesktopw),
@@ -589,3 +601,29 @@ standard error when it fails. It does not log account identifiers, VM names,
 paths or guest input. A Launcher start acknowledgement and the process exit
 code alone should not be interpreted as successful initialization; capture the
 stage output when diagnosing an installation.
+
+Brokered decoder startup preserves native RPC, Winsock and hosted-control error
+codes instead of replacing them with exit code 1. Other failures return a fixed
+`0xE147000N` startup phase: 2 argument parsing, 3 token validation, 4 WinFsp
+loading, 5 transport setup, 6 9P attach, 7 root metadata/options, 8 filesystem
+loop and 9 filesystem initialization. These codes contain no paths, identities
+or guest bytes. Successful background authorization polls restore the host's
+previous stage, so a later decoder failure is not mislabeled as status conversion.
+
+WinFsp startup also uses a dedicated, fixed restricting capability derived by
+Windows. The decoder retains Users, Everyone and its unique per-process
+restriction, with this fourth restriction added for service startup. Protected
+host setup grants the fixed capability only SCM connect and query/start rights
+on the installed WinFsp filesystem driver selected by the pinned runtime's
+side-by-side identity. It does not grant service enumeration, configuration,
+stop, ACL modification or filesystem-device permissions to the decoder.
+
+The driver must be queried and started through SCM even when it is already
+running; starting it in advance does not eliminate this access check. The
+normal account access check remains required alongside the restricting-SID
+check. Guest volume, private desktop, broker and token-object permissions retain
+the unique decoder capability. The shared startup capability is explicitly
+excluded when constructing the guest volume ACL. This source change requires
+matching host/frontend binaries and separate restricted-token mount validation;
+successful compilation alone is insufficient. Host-support removal must revoke
+only its exact capability ACEs and preserve unrelated policy changes.

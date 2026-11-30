@@ -14,6 +14,7 @@
 #include "KeyboardText.h"
 #include "ScsiTopology.h"
 #include "NetworkPortSettings.h"
+#include "HcsConfigurationOptions.h"
 #include "../GuestTool/WddmMapping.h"
 
 #include <Mile.Helpers.Base.h>
@@ -98,6 +99,7 @@ nlohmann::json NanaBox::MakeHcsNetworkAdapterConfiguration(
     }
     Result["EndpointId"] = Configuration.EndpointId;
     Result["MacAddress"] = Configuration.MacAddress;
+    NanaBox::ApplyHcsNetworkAdapterOptions(Result,Configuration.HcsOptions);
 
     return Result;
 }
@@ -444,6 +446,7 @@ std::string NanaBox::MakeHcsConfiguration(
             throw std::invalid_argument("LinuxKernelDirect requires a Linux guest with UEFI secure boot disabled");
     }
     auto Minor = Configuration.HcsSchemaMinor;
+    Minor=(std::max)(Minor,NanaBox::RequiredHcsOptionsSchemaMinor(Configuration));
     if(LinuxDirect)Minor=(std::max)(Minor,2u);
     for (auto const& Share : Configuration.Plan9Shares)
         if (!Share.AllowedFiles.empty()) Minor = (std::max)(Minor, 2u);
@@ -571,6 +574,7 @@ std::string NanaBox::MakeHcsConfiguration(
             }
         }
         ComputeTopology["Processor"] = Processor;
+        NanaBox::ApplyHcsComputeOptions(ComputeTopology,Configuration.ComputeOptions);
 
         if (::MileIsWindowsVersionAtLeast(10, 0, 26100) &&
             !Configuration.Policies.empty())
@@ -853,6 +857,7 @@ std::string NanaBox::MakeHcsConfiguration(
             ::GetAbsoluteUtf8Path(Configuration.SaveStateFile);
     }
 
+    if(Configuration.GuestServices.Configured)VirtualMachine["Services"]=NanaBox::MakeHcsGuestServicesDocument(Configuration.GuestServices);
     if (!Configuration.AdditionalHcsSettings.empty())
     {
         MergeHcsSettings(VirtualMachine, Additional, "VirtualMachine");
@@ -1586,7 +1591,7 @@ NanaBox::VirtualMachineConfiguration NanaBox::DeserializeConfiguration(
     NanaBox::VirtualMachineConfiguration Result =
         NanaBox::ToVirtualMachineConfiguration(RootJson);
 
-    if (Result.Version < 1 || Result.Version > 4)
+    if (Result.Version < 1 || Result.Version > 5)
     {
         throw std::exception("Invalid Version");
     }
@@ -1600,6 +1605,10 @@ NanaBox::VirtualMachineConfiguration NanaBox::DeserializeConfiguration(
     {
         throw std::exception("Invalid Memory Size");
     }
+    if(Result.HasCheckpointSettings)
+    {(void)NanaBox::SerializeCheckpointPolicy(Result.CheckpointSettings);Result.Version=(std::max)(Result.Version,5u);}
+    (void)NanaBox::RequiredHcsOptionsSchemaMinor(Result);
+    if(NanaBox::HasHcsConfigurationOptions(Result))Result.Version=(std::max)(Result.Version,5u);
 
     if (Result.MirroredBindCoordination && (!Result.MirroredNetworking || Result.GuestType != NanaBox::GuestType::Linux))
         throw std::exception("Bind coordination requires mirrored networking and a Linux guest");
@@ -1636,6 +1645,10 @@ std::string NanaBox::SerializeConfiguration(
     nlohmann::json Result;
 
     auto Normalized = Configuration;
+    if(Normalized.HasCheckpointSettings)
+    {(void)NanaBox::SerializeCheckpointPolicy(Normalized.CheckpointSettings);Normalized.Version=(std::max)(Normalized.Version,5u);}
+    (void)NanaBox::RequiredHcsOptionsSchemaMinor(Normalized);
+    if(NanaBox::HasHcsConfigurationOptions(Normalized))Normalized.Version=(std::max)(Normalized.Version,5u);
     for (auto const& Adapter : Normalized.NetworkAdapters)
     {
         NanaBox::ValidateNetworkMacConfiguration(Adapter);

@@ -14,6 +14,15 @@
 #include "NetworkPortSettings.h"
 #include "GuestFilesystemUsers.h"
 #include "RuntimeService.h"
+#include "CheckpointTreeView.h"
+#include "GuestFilesystemProvisioning.h"
+#include "NativeCheckpointManagement.h"
+#include "NativeCheckpointListing.h"
+#include "NativeCheckpointPolicyView.h"
+#include "HcsComputeOptionsView.h"
+#include "HcsGuestServicesOptionsView.h"
+#include "HcsNetworkAdapterOptionsView.h"
+#include "GuestFilesystemSessionClient.h"
 #include <shellapi.h>
 
 #include <algorithm>
@@ -87,6 +96,7 @@ namespace
             {L"VmmsSetProcessor", {L"VmmsProcessorRangePanel"}},
             {L"VmmsCheckpointRestore", {L"VmmsCheckpointsComboBox"}},
             {L"VmmsCheckpointRemove", {L"VmmsCheckpointsComboBox"}},
+            {L"VmmsCheckpointRemoveTree", {L"VmmsCheckpointsComboBox"}},
             {L"VmmsCheckpointExport", {L"VmmsCheckpointsComboBox", L"VmmsPathTextBox"}},
             {L"VmmsImportRegister", {L"VmmsPathTextBox"}},
             {L"VmmsImportCopy", {L"VmmsPathTextBox", L"VmmsDestinationTextBox"}},
@@ -95,10 +105,15 @@ namespace
             {L"VmmsMigrate", {L"SettingsLabel207", L"SettingsLabel208", L"VmmsRemoteHostTextBox", L"VmmsRemotePathTextBox"}},
             {L"VmmsReplicationEnable", {L"SettingsLabel207", L"SettingsLabel208", L"VmmsRemoteHostTextBox", L"VmmsReplicaPortTextBox", L"VmmsReplicaFrequencyComboBox", L"VmmsReplicaHistoryRangePanel", L"VmmsReplicaCertificateTextBox", L"VmmsReplicaAuthComboBox", L"VmmsReplicaCompressionCheckBox"}},
             {L"VmmsCpuPolicy", {L"VmmsCpuReserveRangePanel", L"VmmsCpuMaximumRangePanel", L"VmmsCpuWeightRangePanel", L"VmmsCpuNestedCheckBox"}},
+            {L"VmmsNumaProcessor", {L"VmmsNumaProcessorsTextBox", L"VmmsNumaSocketsTextBox", L"VmmsNumaNote"}},
+            {L"VmmsNumaMemory", {L"VmmsNumaMemoryTextBox", L"VmmsNumaNote"}},
             {L"VmmsGpuAdd", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsGpuSourceComboBox", L"SettingsLabel212", L"VmmsGpuVRAMGrid", L"VmmsGpuEncodeGrid", L"VmmsGpuDecodeGrid", L"VmmsGpuComputeGrid"}},
             {L"VmmsGpuRemove", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox"}},
             {L"VmmsGpuQuotas", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox", L"SettingsLabel212", L"VmmsGpuVRAMGrid", L"VmmsGpuEncodeGrid", L"VmmsGpuDecodeGrid", L"VmmsGpuComputeGrid"}},
             {L"VmmsDiskAttach", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicePathTextBox", L"VmmsControllerTypeComboBox", L"VmmsControllerNumberRangePanel", L"VmmsControllerLocationRangePanel"}},
+            {L"VmmsPhysicalDiskAttach", {L"VmmsPhysicalDisksComboBox", L"VmmsPassthroughNote", L"VmmsControllerTypeComboBox", L"VmmsControllerNumberRangePanel", L"VmmsControllerLocationRangePanel"}},
+            {L"VmmsDdaAttach", {L"VmmsAssignableDevicesComboBox", L"VmmsPassthroughNote"}},
+            {L"VmmsDdaRemove", {L"VmmsDevicesComboBox", L"VmmsPassthroughNote"}},
             {L"VmmsDiskDetach", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox"}},
             {L"VmmsDiskQoS", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicesComboBox", L"VmmsDiskMinIopsTextBox", L"VmmsDiskMaxIopsTextBox"}},
             {L"VmmsDvdAdd", {L"SettingsLabel210", L"SettingsLabel211", L"VmmsDevicePathTextBox", L"VmmsControllerTypeComboBox", L"VmmsControllerNumberRangePanel", L"VmmsControllerLocationRangePanel"}},
@@ -129,7 +144,7 @@ namespace
         if (auto Execute = Root->FindName(L"SettingsLabel223").template try_as<winrt::Windows::UI::Xaml::Controls::Button>())
         {
             bool Destructive = Action == L"VmmsPowerOff" || Action == L"VmmsRemove" ||
-                Action == L"VmmsCheckpointRemove" || Action == L"VmmsDeleteSavedState" ||
+                Action == L"VmmsCheckpointRemove" || Action == L"VmmsCheckpointRemoveTree" || Action == L"VmmsDeleteSavedState" ||
                 Action == L"VmmsReplicationRemove";
             Execute.Style(winrt::Windows::UI::Xaml::Application::Current().Resources().Lookup(
                 winrt::box_value(Destructive ? L"NanaBoxDangerButtonStyle" : L"AccentButtonStyle"))
@@ -1381,6 +1396,15 @@ namespace winrt::NanaBox::implementation
         auto Configuration = NanaBox::DeserializeConfiguration(Content);
         this->m_LoadedConfigurationContent = std::move(Content);
         this->m_Configuration = Configuration;
+        this->m_NativeCheckpointPolicy=std::make_shared<::NanaBox::NativeCheckpointPolicyView>(
+            Configuration.HasCheckpointSettings,Configuration.CheckpointSettings,this->m_WindowHandle);
+        this->NativeCheckpointPolicyContainer().Children().Clear();
+        this->NativeCheckpointPolicyContainer().Children().Append(this->m_NativeCheckpointPolicy->Root);
+        this->m_HcsComputeOptions=std::make_shared<::NanaBox::HcsComputeOptionsView>(Configuration.ComputeOptions);
+        this->m_HcsGuestServices=std::make_shared<::NanaBox::HcsGuestServicesOptionsView>(Configuration.GuestServices);
+        this->HcsTypedOptionsContainer().Children().Clear();
+        this->HcsTypedOptionsContainer().Children().Append(this->m_HcsComputeOptions->Root);
+        this->HcsTypedOptionsContainer().Children().Append(this->m_HcsGuestServices->Root);
         this->PopulateControls();
         this->ConfigurationStatusTextBox().Text(::GetSettingsString(L"ConfigurationLoaded"));
     }
@@ -2432,6 +2456,10 @@ namespace winrt::NanaBox::implementation
         VirtualMachineSettingsPage::ReadConfiguration()
     {
         NanaBox::VirtualMachineConfiguration Result = this->m_Configuration;
+        if(this->m_NativeCheckpointPolicy)
+        {auto policy=this->m_NativeCheckpointPolicy->Read();Result.HasCheckpointSettings=policy.first;Result.CheckpointSettings=std::move(policy.second);}
+        if(this->m_HcsComputeOptions)Result.ComputeOptions=this->m_HcsComputeOptions->Read();
+        if(this->m_HcsGuestServices)Result.GuestServices=this->m_HcsGuestServices->Read();
 
         Result.GuestFilesystemAccess.Enabled = this->GuestFilesystemAccessEnabled().IsOn();
         Result.GuestFilesystemAccess.ReadOnly = this->GuestFilesystemAccessMode().SelectedIndex() != 1;
@@ -2585,6 +2613,7 @@ namespace winrt::NanaBox::implementation
             {
                 NanaBox::NetworkAdapterConfiguration Configuration;
                 Configuration.Name = winrt::to_string(Row.Name.Text());
+                if(Row.HcsOptions)Configuration.HcsOptions=Row.HcsOptions->Read();
                 Configuration.EndpointId = Row.EndpointId;
                 Configuration.Connected =
                     Row.Connected.IsChecked().Value();
@@ -3444,7 +3473,7 @@ namespace winrt::NanaBox::implementation
 
             auto Cancellation = std::make_shared<std::atomic<bool>>(false);
             std::function<std::string(std::string const&)> Query;
-            if ((Resource == "Heartbeat" || Resource == "GuestInformation" || Resource == "Diagnostics") && this->m_GuestQuery)
+            if ((Resource == "Heartbeat" || Resource == "GuestInformation" || Resource == "Diagnostics" || Resource == "GuestLifecycle") && this->m_GuestQuery)
                 Query = this->m_GuestQuery;
             else if (this->m_HostOperations->GuestAction)
                 Query = [Operations = this->m_HostOperations, Path, Name, Overwrite, Cancellation](std::string const& Action)
@@ -3480,7 +3509,7 @@ namespace winrt::NanaBox::implementation
         auto selection=this->m_GuestFilesystemApproval;
         this->m_GuestFilesystemHostRunning=true;
         this->GuestFilesystemHostControls().IsEnabled(false);
-        winrt::hstring message;bool failed=false;
+        winrt::hstring message;bool failed=false,profilesPrepared=false;
         try
         {
             using Json=nlohmann::json;
@@ -3532,6 +3561,35 @@ namespace winrt::NanaBox::implementation
                 if(selection.Revision==UINT64_MAX||revision!=selection.Revision+1)
                     throw std::runtime_error("Unexpected host authorization revision");
                 selection.Revision=revision;
+                // Synthetic settings backends never fall through to native
+                // machine installation or desktop activation.
+                if(operations->GuestFilesystemProvision||!operations->RuntimeServiceAction)
+                {
+                    try
+                    {
+                        auto setup=operations->GuestFilesystemProvision?Json::parse(operations->GuestFilesystemProvision(selection.Id,revision)):
+                            ::NanaBox::ReconcileGuestFilesystemProfiles(selection.Id,revision);
+                        if(!setup.value("Success",false)||setup.at("Id")!=selection.Id||setup.at("ApprovalRevision")!=revision)
+                            throw std::runtime_error("Desktop filesystem setup returned an unexpected result");
+                        profilesPrepared=true;
+                        if(action==L"Approve"&&(operations->GuestFilesystemSessionAction||!operations->RuntimeServiceAction))
+                        {
+                            // Start/wake the ordinary desktop session without
+                            // making dispatch acknowledgement a mount-ready claim.
+                            try
+                            {
+                                Json wake={{"Version",1},{"Action","List"}};
+                                if(operations->GuestFilesystemSessionAction)(void)operations->GuestFilesystemSessionAction(wake.dump());
+                                else (void)::NanaBox::ExecuteGuestFilesystemSessionAction(wake);
+                            }
+                            catch(...){/* The explicit desktop actions surface session routing/readiness errors. */}
+                        }
+                    }
+                    catch(winrt::hresult_error const& error)
+                    {throw winrt::hresult_error(error.code(),::GetSettingsString(L"GuestFilesystemSetupSavedError")+L" "+error.message());}
+                    catch(std::exception const& error)
+                    {throw winrt::hresult_error(E_FAIL,::GetSettingsString(L"GuestFilesystemSetupSavedError")+L" "+winrt::to_hstring(error.what()));}
+                }
             }
             co_await Foreground;
             if(::NanaBox::SameGuestFilesystemConfiguration(path,this->m_ConfigurationFilePath))
@@ -3539,8 +3597,10 @@ namespace winrt::NanaBox::implementation
                 this->m_GuestFilesystemApproval=selection;
                 this->GuestFilesystemHostApprove().IsEnabled(true);
                 this->GuestFilesystemHostRevoke().IsEnabled(selection.Revision!=0);
+                this->GuestFilesystemDesktopControls().IsEnabled(selection.Revision!=0);
                 message=::GetSettingsString(action==L"Refresh"?L"GuestFilesystemHostLoaded":
                     action==L"Revoke"?L"GuestFilesystemHostRevoked":L"GuestFilesystemHostApproved");
+                if(profilesPrepared&&action==L"Approve")message=::GetSettingsString(L"GuestFilesystemHostPrepared");
             }
         }
         catch(winrt::hresult_error const& error){message=error.message();failed=true;}
@@ -3553,11 +3613,79 @@ namespace winrt::NanaBox::implementation
             {
                 this->m_GuestFilesystemApproval={};
                 this->GuestFilesystemHostApprove().IsEnabled(false);this->GuestFilesystemHostRevoke().IsEnabled(false);
+                this->GuestFilesystemDesktopControls().IsEnabled(false);
             }
             this->m_GuestFilesystemHostRunning=false;this->GuestFilesystemHostControls().IsEnabled(true);
             if(!message.empty())this->GuestFilesystemHostStatus().Text(message);
         }
         catch(...){/* The settings window or its dispatcher may have closed. */}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::NativeCheckpointsClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->NativeCheckpointsButton();if(!button.IsEnabled())co_return;button.IsEnabled(false);
+        auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            ::NanaBox::NativeCheckpointViewOperations actions;auto operations=this->m_HostOperations;
+            if(operations->NativeCheckpointAction)
+            {
+                auto execute=operations->NativeCheckpointAction;
+                actions.Read=[execute](){return ::NanaBox::ReadNativeCheckpointManagementTree([execute](nlohmann::json const& request){return nlohmann::json::parse(execute(request.dump()));});};
+                actions.Execute=[execute](nlohmann::json const& request){return nlohmann::json::parse(execute(request.dump()));};
+            }
+            else if(operations->RuntimeServiceAction)
+                throw winrt::hresult_illegal_method_call(L"The settings test backend requires an explicit native checkpoint operation.");
+            else if(this->m_MainWindow)
+            {
+                auto execute=this->m_MainWindow->NativeCheckpointOperation();
+                actions.Read=[execute](){return ::NanaBox::ReadNativeCheckpointManagementTree(execute);};actions.Execute=std::move(execute);
+            }
+            else actions=::NanaBox::CreateNativeCheckpointManagementOperations(this->m_ConfigurationFilePath);
+            co_await ::NanaBox::ShowNativeCheckpointManager(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(actions));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::GuestFilesystemDesktopActionClick(winrt::IInspectable const& sender,winrt::RoutedEventArgs const&)
+    {
+        if(this->m_GuestFilesystemHostRunning)co_return;
+        auto lifetime=this->get_strong();winrt::apartment_context foreground;auto operations=this->m_HostOperations;
+        auto path=this->m_ConfigurationFilePath;auto selected=this->m_GuestFilesystemApproval;
+        auto action=winrt::unbox_value<winrt::hstring>(sender.as<winrt::Windows::UI::Xaml::FrameworkElement>().Tag());
+        this->m_GuestFilesystemHostRunning=true;this->GuestFilesystemHostControls().IsEnabled(false);winrt::hstring message;
+        try
+        {
+            if(!::NanaBox::ValidGuestFilesystemManagedId(selected.Id)||
+                !::NanaBox::SameGuestFilesystemConfiguration(path,selected.SourcePath))
+                throw winrt::hresult_illegal_method_call(::GetSettingsString(L"GuestFilesystemDesktopNeedsAuthorization"));
+            auto verb=winrt::to_string(action);
+            if(verb!="Mount"&&verb!="Unmount"&&verb!="Status"&&verb!="Open")throw winrt::hresult_invalid_argument();
+            nlohmann::json request={{"Version",1},{"Action",verb},{"Id",selected.Id}};
+            if(operations->RuntimeServiceAction&&!operations->GuestFilesystemSessionAction)
+                throw winrt::hresult_not_implemented(L"The selected settings backend has no desktop session implementation.");
+            co_await winrt::resume_background();
+            auto result=operations->GuestFilesystemSessionAction?nlohmann::json::parse(operations->GuestFilesystemSessionAction(request.dump())):
+                ::NanaBox::ExecuteGuestFilesystemSessionAction(request);
+            if(!result.value("Success",false)||!result.at("Items").is_array()||result.at("Items").size()!=1)
+                throw winrt::hresult_error(E_FAIL,::GetSettingsString(L"GuestFilesystemDesktopUnavailable"));
+            auto const& item=result.at("Items").at(0);
+            if(!::NanaBox::GuestFilesystemSession::Equal(::NanaBox::GuestFilesystemHosted::Guid(winrt::to_hstring(item.at("Id").get<std::string>()).c_str()),
+                ::NanaBox::GuestFilesystemHosted::Guid(winrt::to_hstring(selected.Id).c_str())))throw winrt::hresult_access_denied();
+            auto phase=item.at("Phase").get<std::string>();
+            message=::GetSettingsString(phase=="Ready"?L"GuestFilesystemDesktopReady":phase=="Busy"?L"GuestFilesystemDesktopBusy":
+                phase=="NeedsProvisioning"?L"GuestFilesystemDesktopNeedsSetup":phase=="Unmounted"||phase=="NotRunning"||phase=="Completed"?L"GuestFilesystemDesktopUnmounted":
+                phase=="Error"?L"GuestFilesystemDesktopUnavailable":L"GuestFilesystemDesktopStarting");
+        }
+        catch(winrt::hresult_error const& error){message=error.message();}
+        catch(std::exception const& error){message=winrt::to_hstring(error.what());}
+        catch(...){message=Mile::WinRT::ToHResultError().message();}
+        try
+        {
+            co_await foreground;this->m_GuestFilesystemHostRunning=false;this->GuestFilesystemHostControls().IsEnabled(true);
+            if(::NanaBox::SameGuestFilesystemConfiguration(path,this->m_ConfigurationFilePath))this->GuestFilesystemDesktopStatus().Text(message);
+        }
+        catch(...){/* Owner closed; the separate desktop session keeps its own lifecycle. */}
     }
 
     void VirtualMachineSettingsPage::GuestFilesystemAccessChanged(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
@@ -3662,7 +3790,7 @@ namespace winrt::NanaBox::implementation
     {
         this->m_GuestToolsRunning = Busy;
         for (auto const& Button : {this->GuestHeartbeatControl(), this->GuestInformationControl(),
-            this->GuestDiagnosticsControl(), this->GuestPlan9Control(), this->GuestPlan9MountControl(),
+            this->GuestDiagnosticsControl(), this->GuestLifecycleControl(), this->GuestPlan9Control(), this->GuestPlan9MountControl(),
             this->GuestPlan9UnmountControl(), this->GuestVsmbMountControl(), this->GuestVsmbUnmountControl(),
             this->GuestClockQueryControl(), this->GuestClockSyncControl(),
             this->GuestUploadControl(), this->GuestDownloadControl(), this->GuestBrowseUploadControl(),
@@ -4565,10 +4693,16 @@ namespace winrt::NanaBox::implementation
     void VirtualMachineSettingsPage::VmmsSelectionChanged(winrt::IInspectable const&,
         winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&)
     {
-        if (auto Box = this->VmmsCheckpointsComboBox()) Box.Items().Clear();
+        if (auto Box = this->VmmsCheckpointsComboBox())
+        {
+            Box.Items().Clear();
+            ::NanaBox::UpdateVmmsCheckpointTree(Box, nlohmann::json::array());
+        }
         if (auto Box = this->VmmsDevicesComboBox()) Box.Items().Clear();
         if (auto Box = this->VmmsDeviceSwitchComboBox()) Box.Items().Clear();
         if (auto Box = this->VmmsGpuSourceComboBox()) Box.Items().Clear();
+        if (auto Box = this->VmmsPhysicalDisksComboBox()) Box.Items().Clear();
+        if (auto Box = this->VmmsAssignableDevicesComboBox()) Box.Items().Clear();
     }
 
     winrt::fire_and_forget VirtualMachineSettingsPage::VmmsButtonClick(winrt::IInspectable const& Sender, winrt::RoutedEventArgs const&)
@@ -4647,11 +4781,13 @@ namespace winrt::NanaBox::implementation
                             ? L"\nEnsure that guest encryption recovery keys are available before disabling TPM."
                             : L"\nThe saved execution state will be discarded.";
                     }
-                    else if (Action == L"VmmsCheckpointRestore" || Action == L"VmmsCheckpointRemove" ||
+                    else if (Action == L"VmmsCheckpointRestore" || Action == L"VmmsCheckpointRemove" || Action == L"VmmsCheckpointRemoveTree" ||
                         Action == L"VmmsCheckpointRename" || Action == L"VmmsCheckpointExport")
                     {
                         Data["CheckpointId"] = Selected(this->VmmsCheckpointsComboBox());
                         Confirmation += L"\n" + std::wstring(winrt::unbox_value<winrt::hstring>(this->VmmsCheckpointsComboBox().SelectedItem().as<Item>().Content()).c_str());
+                        if (Action == L"VmmsCheckpointRemoveTree")
+                            Confirmation += L"\n\n" + std::wstring(::GetSettingsString(L"VmmsCheckpointRemoveTreeWarning").c_str());
                         if (Action == L"VmmsCheckpointRename")
                         {
                             Data["Name"] = winrt::to_string(this->VmmsNameTextBox().Text());
@@ -4703,6 +4839,16 @@ namespace winrt::NanaBox::implementation
                         }
                         Confirmation += ::DescribeVmmsParameters(this, Action);
                     }
+                    else if (Action == L"VmmsNumaProcessor" || Action == L"VmmsNumaMemory")
+                    {
+                        if (Action == L"VmmsNumaProcessor")
+                        {
+                            Data["MaximumCountPerNumaNode"] = Number(this->VmmsNumaProcessorsTextBox(), 1, 2048);
+                            Data["MaximumCountPerNumaSocket"] = Number(this->VmmsNumaSocketsTextBox(), 1, 2048);
+                        }
+                        else Data["MemoryMiB"] = Number(this->VmmsNumaMemoryTextBox(), 32, 16777216);
+                        Confirmation += ::DescribeVmmsParameters(this, Action);
+                    }
                     else if (Action == L"VmmsCpuPolicy")
                     {
                         Data["Reserve"] = Number(this->VmmsCpuReserveTextBox(), 0, 100);
@@ -4739,6 +4885,23 @@ namespace winrt::NanaBox::implementation
                                 throw winrt::hresult_invalid_argument(L"Specify at least one GPU quota to change.");
                             Data["Quotas"] = std::move(Quotas);
                         }
+                        Confirmation += ::DescribeVmmsParameters(this, Action);
+                    }
+                    else if (Action == L"VmmsPhysicalDiskAttach" || Action == L"VmmsDdaAttach")
+                    {
+                        if (Action == L"VmmsPhysicalDiskAttach")
+                        {
+                            Data["DiskUniqueId"] = Selected(this->VmmsPhysicalDisksComboBox());
+                            Data["ControllerType"] = Selected(this->VmmsControllerTypeComboBox());
+                            Data["ControllerNumber"] = Number(this->VmmsControllerNumberTextBox(), 0, 3);
+                            Data["ControllerLocation"] = Number(this->VmmsControllerLocationTextBox(), 0, 63);
+                        }
+                        else Data["LocationPath"] = Selected(this->VmmsAssignableDevicesComboBox());
+                        Confirmation += ::DescribeVmmsParameters(this, Action);
+                    }
+                    else if (Action == L"VmmsDdaRemove")
+                    {
+                        Data["DeviceId"] = Selected(this->VmmsDevicesComboBox());
                         Confirmation += ::DescribeVmmsParameters(this, Action);
                     }
                     else if (Action == L"VmmsDiskAttach" || Action == L"VmmsDvdAdd" || Action == L"VmmsNicAdd" || Action == L"VmmsSecureBoot")
@@ -4908,6 +5071,7 @@ namespace winrt::NanaBox::implementation
                 {
                     auto const& Details = Result.at("Details");
                     Fill(this->VmmsCheckpointsComboBox(), Details.at("Checkpoints"), "");
+                    ::NanaBox::UpdateVmmsCheckpointTree(this->VmmsCheckpointsComboBox(), Details.at("Checkpoints"));
                     auto Devices = Details.value("Devices", Json::array());
                     Fill(this->VmmsDevicesComboBox(), Devices, "");
                     Fill(this->VmmsDeviceSwitchComboBox(), Details.value("Switches", Json::array()), "");
@@ -4915,6 +5079,8 @@ namespace winrt::NanaBox::implementation
                     for (auto& Source : Sources)
                         if (Source.at("Id") == "auto") Source["Name"] = winrt::to_string(::GetSettingsString(L"VmmsGpuAutomatic"));
                     Fill(this->VmmsGpuSourceComboBox(), Sources, "auto");
+                    Fill(this->VmmsPhysicalDisksComboBox(), Details.value("PhysicalDisks", Json::array()), "");
+                    Fill(this->VmmsAssignableDevicesComboBox(), Details.value("AssignableDevices", Json::array()), "");
                 }
             }
             if (!Result.contains("Success")) Result["Success"] = true;
@@ -5228,6 +5394,9 @@ namespace winrt::NanaBox::implementation
 
         winrt::CheckBox Expert;
         Expert.Content(winrt::box_value(::GetSettingsString(L"AdapterExpert")));
+        Row.HcsOptions=std::make_shared<::NanaBox::HcsNetworkAdapterOptionsView>(Configuration.HcsOptions,
+            L"NetworkAdapterHcs"+winrt::to_hstring(this->m_NetworkAdapterSettings.size()));
+        Advanced.Children().Append(Row.HcsOptions->Root);
         winrt::AutomationProperties::SetAutomationId(Expert, L"NetworkAdapterExpertCheckBox");
         Row.Container.Children().Append(Expert);
         Row.Container.Children().Append(Advanced);

@@ -1,6 +1,7 @@
 ﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #pragma once
 #include "GuestFilesystemRpcClient.h"
+#include "GuestFilesystemWinFspCapability.h"
 #include <rpcasync.h>
 #include <vector>
 #include <cstddef>
@@ -95,19 +96,21 @@ namespace NanaBox::GuestFilesystemRpc
             auto Data = Information(DecoderToken, TokenRestrictedSids);
             auto Groups = reinterpret_cast<TOKEN_GROUPS const*>(Data.data());
             PSID Capability = nullptr;
-            if (Data.size() >= sizeof(TOKEN_GROUPS) && Groups->GroupCount == 3 &&
-                offsetof(TOKEN_GROUPS, Groups) + 3 * sizeof(SID_AND_ATTRIBUTES) <= Data.size())
+            if (Data.size() >= sizeof(TOKEN_GROUPS) && Groups->GroupCount == 4 &&
+                offsetof(TOKEN_GROUPS, Groups) + 4 * sizeof(SID_AND_ATTRIBUTES) <= Data.size())
             {
                 for (DWORD Index = 0; Index < Groups->GroupCount; ++Index)
                 {
                     auto Sid = Groups->Groups[Index].Sid;
-                    if (!::IsWellKnownSid(Sid, WinBuiltinUsersSid) && !::IsWellKnownSid(Sid, WinWorldSid))
+                    if (!::IsWellKnownSid(Sid, WinBuiltinUsersSid) && !::IsWellKnownSid(Sid, WinWorldSid) &&
+                        !IsWinFspStartupRestriction(Sid))
                     {
                         if (Capability) throw Error("Invalid decoder capability set", ERROR_ACCESS_DENIED);
                         Capability = Sid;
                     }
                 }
             }
+            if(!Capability)throw Error("A decoder-specific capability is required",ERROR_ACCESS_DENIED);
             ValidateDecoderToken(DecoderToken, Capability);
         }
 
@@ -122,7 +125,7 @@ namespace NanaBox::GuestFilesystemRpc
             if (AdditionalRestriction)
             {
                 SID_IDENTIFIER_AUTHORITY CapabilityAuthority = SECURITY_NT_AUTHORITY;
-                if (!::IsValidSid(AdditionalRestriction) ||
+                if (!::IsValidSid(AdditionalRestriction) || IsWinFspStartupRestriction(AdditionalRestriction) ||
                     std::memcmp(::GetSidIdentifierAuthority(AdditionalRestriction), &CapabilityAuthority, sizeof(CapabilityAuthority)) ||
                     *::GetSidSubAuthorityCount(AdditionalRestriction) != 9 ||
                     *::GetSidSubAuthority(AdditionalRestriction, 0) != SECURITY_BUILTIN_DOMAIN_RID)
@@ -130,8 +133,8 @@ namespace NanaBox::GuestFilesystemRpc
             }
             auto Restricted = Information(DecoderToken, TokenRestrictedSids);
             auto Groups = reinterpret_cast<TOKEN_GROUPS const*>(Restricted.data());
-            bool Users = false, World = false, Additional = false;
-            if (Restricted.size() < sizeof(TOKEN_GROUPS) || Groups->GroupCount != (AdditionalRestriction ? 3UL : 2UL) ||
+            bool Users = false, World = false, Startup = false, Additional = false;
+            if (Restricted.size() < sizeof(TOKEN_GROUPS) || Groups->GroupCount != (AdditionalRestriction ? 4UL : 3UL) ||
                 offsetof(TOKEN_GROUPS, Groups) + Groups->GroupCount * sizeof(SID_AND_ATTRIBUTES) > Restricted.size())
                 throw Error("The decoder token has the wrong restriction set", ERROR_ACCESS_DENIED);
             for (DWORD Index = 0; Index < Groups->GroupCount; ++Index)
@@ -139,10 +142,11 @@ namespace NanaBox::GuestFilesystemRpc
                 auto Sid = Groups->Groups[Index].Sid;
                 if (::IsWellKnownSid(Sid, WinBuiltinUsersSid) && !Users) Users = true;
                 else if (::IsWellKnownSid(Sid, WinWorldSid) && !World) World = true;
+                else if (IsWinFspStartupRestriction(Sid) && !Startup) Startup = true;
                 else if (AdditionalRestriction && ::EqualSid(Sid, AdditionalRestriction) && !Additional) Additional = true;
                 else throw Error("The decoder token contains an unexpected restriction", ERROR_ACCESS_DENIED);
             }
-            if (!Users || !World || (AdditionalRestriction && !Additional))
+            if (!Users || !World || !Startup || (AdditionalRestriction && !Additional))
                 throw Error("The decoder token is not confined", ERROR_ACCESS_DENIED);
             auto Membership = Information(DecoderToken, TokenGroups);
             auto Enabled = reinterpret_cast<TOKEN_GROUPS const*>(Membership.data());

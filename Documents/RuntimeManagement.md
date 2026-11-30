@@ -116,3 +116,51 @@ Worker status includes `Generation` and `ProcessCreationTime` in addition to `Ru
 Runtime requests can carry `ExpectedInstance`, an object containing exactly these four identity fields. `RuntimeInstanceFromStatus` copies and validates them from a previously authenticated status response. The native client checks the connected pipe's server PID and OS process creation time while retaining the process handle; the worker checks all four fields on its dispatch thread before performing the requested action. Stale identities return `ERROR_REVISION_MISMATCH` without executing the operation. Malformed or incomplete identities are rejected. Existing requests without this field retain their previous behavior, so consumers that require a fixed instance must explicitly include it. This request guard does not yet implement filesystem mount lifecycle supervision or account authorization.
 
 The background supervisor uses this guard for worker mutations. `RequestRuntimeControlFromOwner` first binds even the initial status query to the actual named-pipe server PID and creation time obtained from its retained worker process handle. The supervisor compares the returned process identity again and sends the action with that exact `ExpectedInstance`. Discovery and the action share the operation's original deadline. A restart between discovery and dispatch therefore fails rather than applying an old action to the replacement instance.
+
+## Native checkpoint management
+
+The connection toolbar and NanaBox checkpoint card open the same native tree
+manager. A direct connection uses an in-process queue on its runtime owner
+thread. A service-managed configuration resolves its protected registration and
+snapshot, retains the actual worker PID/creation identity, and forwards only the
+fixed `NativeCheckpoint` operation with a strict `Request` subobject. Stopped
+storage operations independently prove VM ownership and absence of live HCS;
+they never launch a replacement VM to perform maintenance.
+
+Checkpoint mutations require the exact catalog revision. The live worker
+additionally requires `ExpectedInstance`. Creation uses real save/quiesce/
+continuation handling; restore, current-leaf consolidation and recovery require
+a released runtime. Control requests cannot select executables, storage paths,
+guest quiescing claims or replacement runtime stores. The saved policy supplies
+the permitted bulk-storage location and can disable creation.
+
+`List` is a bounded management listing: at most 32 entries and approximately
+48 KiB per page inside the existing 64 KiB control frame. It projects only tree
+metadata, omits saved VM configurations/disk bindings, strips the policy's
+storage path, and returns only the pending operation's identity/kind/phase.
+`Offset`, optional `ExpectedRevision`, `NextOffset`, `Total` and `Complete`
+describe pagination; a continuation requires its exact revision. A page's
+`TimeoutMilliseconds` is an integer from 1 to 30000 and defaults to 5000.
+
+The management client assembles at most 4096 entries under one 30-second read
+budget, verifies progress and completeness, and rejects changed revision,
+runtime instance, current parent, policy or pending-operation identity between
+pages. It validates the complete tree before presenting it. Expired queued
+owner reads are discarded; a read timeout does not create, stop or replace a VM.
+Existing OS/metadata calls may still need to unwind after a caller stops waiting.
+Mutation replies return the resulting revision and operation result, followed
+by a fresh projected listing, rather than returning a full storage catalog.
+
+Native checkpoint `Delete` requires `Id` and `ExpectedRevision` and accepts only
+a Boolean `IncludeDescendants` (default false). False removes one restore point
+and preserves its descendants; true removes the selected restore-point subtree.
+The stopped backend preserves current active contents and journals safe new disk
+copies under `RemoveGraph`. Saved RAM retains its original bindings, and original
+files remain retained. `Recover` resumes this journal through the same owner
+channel. See [native checkpoint tree removal](NativeCheckpointTreeRemoval.md)
+for the physical dependency and storage-reclamation limits. The legacy
+`DeleteCurrentLeaf` control remains available for existing clients.
+
+Compilation and metadata-only checks do not establish disk-copy correctness,
+RAM continuation, guest production consistency or crash recovery. These remain
+separate isolated integration gates.

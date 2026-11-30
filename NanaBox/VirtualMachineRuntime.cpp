@@ -6,17 +6,24 @@
 #include "NetworkReconciliation.h"
 #include "Plan9Reconciliation.h"
 #include "ScsiReconciliation.h"
+#include "NativeCheckpointCoordinator.h"
+#include "HcsConfigurationOptions.h"
 #include <map>
 #include <Mile.Helpers.h>
 #include <Shlwapi.h>
 #include <algorithm>
 
-void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<void(char const*)> Progress)
+void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<void(char const*)> Progress,RuntimeStartReason Reason)
 {
     auto Report = [&](char const* Stage) noexcept { if (Progress) try { Progress(Stage); } catch (...) {} };
     Report("Reading configuration");
     std::string ConfigurationFileContent = ::ReadAllTextFromUtf8TextFile(
         this->m_ConfigurationFilePath);
+
+    if(Reason==RuntimeStartReason::CheckpointContinuation&&
+        ConfigurationFileContent!=this->m_PersistedConfigurationContent)
+        throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),
+            L"The configuration changed before saved-runtime continuation. Reload and inspect the VM before starting it.");
 
     this->m_Configuration = NanaBox::DeserializeConfiguration(
         ConfigurationFileContent);
@@ -38,12 +45,32 @@ void NanaBox::VirtualMachineRuntime::Start(ExitCallback Exited, std::function<vo
     else if (::_stricmp(this->m_LockedVmName.c_str(), this->m_Configuration.Name.c_str()) != 0)
         throw winrt::hresult_invalid_argument(L"The virtual machine name changed while it was running.");
 
+    if (!NanaBox::NativeCheckpointCoordinator(this->m_ConfigurationFilePath).List().at("PendingOperation").is_null())
+        throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),
+            L"Recover the pending native checkpoint transaction before starting the virtual machine.");
+
     {
         NanaBox::HcsSystem Existing;
         // HCS reserves requestedAccess for GENERIC_ALL, including existence checks.
         HRESULT Status = ::HcsOpenComputeSystem(HcsVmId.c_str(), GENERIC_ALL, Existing.put());
         if (SUCCEEDED(Status)) winrt::throw_hresult(HCS_E_SYSTEM_ALREADY_EXISTS);
         if (Status != HCS_E_SYSTEM_NOT_FOUND) winrt::check_hresult(Status);
+    }
+    if(Reason==RuntimeStartReason::Normal&&this->m_Configuration.HasCheckpointSettings&&
+        this->m_Configuration.CheckpointSettings.Enabled&&this->m_Configuration.CheckpointSettings.Automatic)
+    {
+        Report("Creating automatic disk checkpoint before startup");
+        SYSTEMTIME now{};::GetSystemTime(&now);char name[96]{};
+        sprintf_s(name,"Automatic %04u-%02u-%02u %02u:%02u:%02u UTC",now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond);
+        NativeCheckpointCoordinator coordinator(this->m_ConfigurationFilePath);auto catalog=coordinator.List();
+        auto captured=coordinator.CaptureStopped(name,this->m_Configuration.CheckpointSettings,NativeCheckpointConsistency::Offline,
+            catalog.at("Revision").get<std::uint64_t>(),ConfigurationFileContent);
+        ConfigurationFileContent=::ReadAllTextFromUtf8TextFile(this->m_ConfigurationFilePath);
+        if(captured.Configuration.Name!=this->m_LockedVmName||
+            ConfigurationFileContent!=std::string("\xEF\xBB\xBF")+SerializeConfiguration(captured.Configuration))
+            throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),
+                L"The automatic checkpoint configuration changed before startup.");
+        this->m_Configuration=std::move(captured.Configuration);
     }
     NanaBox::NormalizeNetworkAdapterIds(this->m_Configuration.NetworkAdapters);
 
@@ -563,6 +590,9 @@ void NanaBox::VirtualMachineRuntime::ApplyDeviceConfiguration(VirtualMachineConf
         Errors += Setting + L": " + Error.message().c_str() + L"\n";
     };
     NanaBox::NormalizeNetworkAdapterIds(Configuration.NetworkAdapters);
+    if(!NanaBox::SameRunningHcsCreationOptions(this->m_Configuration,Configuration))
+        throw winrt::hresult_illegal_method_call(
+            L"These HCS device, processor or memory options require a full VM shutdown and startup. The live devices were not changed.");
     if (this->m_Configuration.MemorySize != Configuration.MemorySize)
     {
         try
@@ -886,6 +916,8 @@ void NanaBox::VirtualMachineRuntime::ReloadConfiguration()
     auto Desired = NanaBox::DeserializeConfiguration(Expected);
     std::wstring Errors;
     this->ApplyDeviceConfiguration(Desired, Errors);
+    this->m_Configuration.HasCheckpointSettings=Desired.HasCheckpointSettings;
+    this->m_Configuration.CheckpointSettings=Desired.CheckpointSettings;
     // Presentation properties do not modify the compute system. A connection
     // frontend validates and applies them when initializing its own RDP client.
     this->m_Configuration.Keyboard = Desired.Keyboard;

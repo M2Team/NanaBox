@@ -1,6 +1,9 @@
 ﻿#include "pch.h"
 #include "RuntimeService.h"
+#include "NativeCheckpointRequest.h"
+#include "VirtualMachineRuntime.h"
 #include "RuntimeControl.h"
+#include "RuntimeControlProtocol.h"
 #include "RuntimeStorageTrust.h"
 #include "ConfigurationManager.h"
 #include "Utils.h"
@@ -888,6 +891,48 @@ nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
     }
     Store.Check();
     if (Action == "List") { auto Data = Store.Edit([](Json&) {}); Data["Success"] = true; return Data; }
+    if(Action=="NativeCheckpoint")
+    {
+        for(auto const& [key,value]:Request.items())if(key!="Action"&&key!="Id"&&key!="Request"&&
+            key!="ExpectedInstance"&&key!="Root"&&key!="ServiceName")throw winrt::hresult_invalid_argument(L"Unexpected checkpoint management argument.");
+        auto command=ParseNativeCheckpointRequest(Request.at("Request"));
+        auto deadline=::GetTickCount64()+(command.Action==NativeCheckpointAction::List?command.PageTimeoutMilliseconds:300000);
+        auto remaining=[&]()->DWORD
+        {auto now=::GetTickCount64();if(now>=deadline)winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_TIMEOUT));return static_cast<DWORD>(deadline-now);};
+        auto id=CanonicalNativeCheckpointId(Request.at("Id").get<std::string>());
+        auto service=OpenService(Store,SERVICE_QUERY_CONFIG|SERVICE_QUERY_STATUS);Json profile;unsigned count=0;
+        Store.Edit([&](Json& data)
+        {for(auto const& item:data.at("Machines"))if(CanonicalNativeCheckpointId(item.at("Id").get<std::string>())==id){profile=item;++count;}},false,1000);
+        if(count!=1)throw winrt::hresult_access_denied(L"The managed VM identity is missing or ambiguous.");
+        auto snapshot=Store.Root/(winrt::to_hstring(profile.at("Id").get<std::string>()).c_str()+std::wstring(L".7b"));
+        if(profile.at("SnapshotPath").get<std::string>()!=winrt::to_string(snapshot.wstring()))throw winrt::hresult_access_denied();
+        auto snapshotGuard=RequireProtectedStorage(snapshot);
+        auto configuration=DeserializeConfiguration(RuntimeStorage::ReadProtectedText(snapshot,16*1024*1024));
+        if(profile.at("Name")!=configuration.Name)throw winrt::hresult_access_denied();
+        if(command.Action!=NativeCheckpointAction::List&&!profile.value("PendingAction",std::string()).empty())
+            throw winrt::hresult_error(E_PENDING,L"Finish the queued runtime action before checkpoint work.");
+        Worker worker;
+        if(Adopt(Store,profile,worker,PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE)&&Alive(worker))
+        {
+            auto status=Control(worker,"Status",(std::min)(1000UL,remaining()));auto instance=RuntimeInstanceFromStatus(status);
+            if(status.at("Name")!=configuration.Name)throw winrt::hresult_access_denied();
+            if(command.Action!=NativeCheckpointAction::List&&!Request.contains("ExpectedInstance"))
+                throw winrt::hresult_invalid_argument(L"Refresh the exact live runtime instance before checkpoint work.");
+            if(Request.contains("ExpectedInstance"))RuntimeControlDetail::RequireInstance(Request.at("ExpectedInstance"),instance);
+            FILETIME created{},exited{},kernel{},user{};winrt::check_bool(::GetProcessTimes(worker.Process.get(),&created,&exited,&kernel,&user));
+            RuntimeControlOwner owner{::GetProcessId(worker.Process.get()),(static_cast<std::uint64_t>(created.dwHighDateTime)<<32)|created.dwLowDateTime};
+            return RequestRuntimeControlFromOwner(snapshot.wstring(),{{"Version",1},{"Command","NativeCheckpoint"},
+                {"ExpectedInstance",instance},{"Request",Request.at("Request")}},owner,remaining());
+        }
+        if(Request.contains("ExpectedInstance"))throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),L"The selected runtime exited; refresh before continuing.");
+        if(PossibleOwnedWorker(profile)||OwnedByAnotherFrontend(profile))
+            throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_BUSY),L"The runtime owner is unavailable; it was not replaced for checkpoint work.");
+        // Metadata reads and stopped storage transactions never launch a VM.
+        // Mutations independently reacquire VM ownership and reject live HCS.
+        VirtualMachineRuntime stopped(snapshot.wstring());
+        (void)remaining();
+        auto result=stopped.ExecuteNativeCheckpointRequest(Request.at("Request"),{});result["Instance"]=nullptr;return result;
+    }
     if (Action == "Register")
     {
         auto Source = ::GetAbsolutePath(winrt::to_hstring(Request.at("ConfigurationPath").get<std::string>()).c_str());

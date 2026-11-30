@@ -7,6 +7,8 @@
 #endif
 #include "../GuestTool/GuestFilesystemBrokerSession.h"
 #include "../GuestTool/GuestFilesystemHosted.h"
+#include "../GuestTool/GuestFilesystemSessionSupport.h"
+#include "../GuestTool/GuestFilesystemWinFspStartupAccess.h"
 #include "GuestFilesystemHost.h"
 #include "RuntimeService.h"
 #include "GuestFilesystemHostStatus.h"
@@ -93,16 +95,27 @@ int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
         if(changes.Value==INVALID_HANDLE_VALUE)throw Failure("Cannot observe runtime policy changes",::GetLastError());
         auto read=[&]()
         {
+            auto previousStage=stage.load();
             // Rearm before reading. A change during the read remains signaled;
             // acknowledging after reading could erase a new revocation wakeup.
             if(!::FindNextChangeNotification(changes.Value))throw Failure("Cannot rearm runtime policy observation",::GetLastError());
             auto value=ReadRuntimeGuestFilesystemState(args.Root,args.Service,winrt::to_string(args.Managed),identity.Token.Value,
                 [&](char const* Value){stage.store(Value);});
             stage="approved runtime status conversion";
-            return State(value);
+            auto result=State(value);
+            // Polling successful authorization must not relabel a later child
+            // failure as a conversion failure. On an actual read/conversion
+            // exception retain its precise failed stage for diagnosis.
+            stage.store(previousStage);
+            return result;
         };
         stage="initial runtime authorization";
         auto approved=read();
+        // WinFsp's volume creation opens SCM even while its driver is running.
+        // Keep the decoder confined; prepare only the dedicated startup SID's
+        // exact service rights, using the protected registered runtime module.
+        stage="restricted WinFsp startup access";
+        EnsureWinFspStartupAccess(GuestFilesystemSession::WinFspModule());
         stage="restricted decoder creation";
         BrokerSession session(identity.Process.Value,std::move(*isolation),std::move(image),approved,read,args.Mount);
         stage="filesystem session";

@@ -60,22 +60,33 @@ namespace
         return Data;
     }
 
-    bool HasRestrictedSet(HANDLE Token, PSID Capability)
+    bool HasRestrictedSet(HANDLE Token, PSID Capability, PSID Startup)
     {
         auto Data = TokenInformation(Token, TokenRestrictedSids);
         auto Groups = reinterpret_cast<TOKEN_GROUPS const*>(Data.data());
-        if (Groups->GroupCount != 3 || offsetof(TOKEN_GROUPS, Groups) + 3 * sizeof(SID_AND_ATTRIBUTES) > Data.size())
+        if (Groups->GroupCount != 4 || offsetof(TOKEN_GROUPS, Groups) + 4 * sizeof(SID_AND_ATTRIBUTES) > Data.size())
             return false;
-        bool Users = false, World = false, Cap = false;
+        bool Users = false, World = false, Cap = false, StartupSeen = false;
         for (DWORD Index = 0; Index < Groups->GroupCount; ++Index)
         {
             auto Sid = Groups->Groups[Index].Sid;
-            if (::IsWellKnownSid(Sid, WinBuiltinUsersSid)) Users = true;
-            else if (::IsWellKnownSid(Sid, WinWorldSid)) World = true;
-            else if (::EqualSid(Sid, Capability)) Cap = true;
+            if (::IsWellKnownSid(Sid, WinBuiltinUsersSid) && !Users) Users = true;
+            else if (::IsWellKnownSid(Sid, WinWorldSid) && !World) World = true;
+            else if (::EqualSid(Sid, Capability) && !Cap) Cap = true;
+            else if (::EqualSid(Sid, Startup) && !StartupSeen) StartupSeen = true;
             else return false;
         }
-        return Users && World && Cap;
+        return Users && World && Cap && StartupSeen;
+    }
+
+    HANDLE RestrictedFixture(HANDLE Source, std::vector<SID_AND_ATTRIBUTES> const& Restrictions)
+    {
+        HANDLE Result = nullptr;
+        if (Restrictions.empty() || Restrictions.size() > 8 ||
+            !::CreateRestrictedToken(Source, DISABLE_MAX_PRIVILEGE, 0, nullptr, 0, nullptr,
+                static_cast<DWORD>(Restrictions.size()), const_cast<SID_AND_ATTRIBUTES*>(Restrictions.data()), &Result))
+            throw std::runtime_error("Cannot create decoder restriction-set fixture");
+        return Result;
     }
 
     void CheckAdminGroups(HANDLE Token)
@@ -639,7 +650,10 @@ int wmain()
         Check(Decoder.Get() != nullptr, "factory returns a decoder token handle");
         Check(::IsValidSid(Decoder.UserIdentity()) && ::EqualSid(Decoder.UserIdentity(), User),
             "factory retains the source user's actual SID");
-        Check(HasRestrictedSet(Decoder.Get(), Decoder.Capability()), "factory token has exactly Users, Everyone, and its capability restrictions");
+        auto const& StartupBytes = NanaBox::GuestFilesystemRpc::WinFspStartupRestriction();
+        auto StartupSid = const_cast<BYTE*>(StartupBytes.data());
+        Check(HasRestrictedSet(Decoder.Get(), Decoder.Capability(), StartupSid),
+            "factory token has exactly Users, Everyone, unique capability, and WinFsp startup restrictions");
         Check(!::EqualSid(Decoder.Capability(), OtherDecoder.Capability()), "independent factory tokens use unique capabilities");
         Check(!Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderToken(Decoder.Get(), Decoder.Capability()); }),
             "strict broker validator accepts the factory token with its expected capability");
@@ -649,8 +663,34 @@ int wmain()
             "strict broker validator rejects a different expected capability");
         Check(Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderToken(Decoder.Get(), Admins); }),
             "strict broker validator rejects a non-capability expected SID");
+        Check(Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderToken(Decoder.Get(), StartupSid); }),
+            "startup restriction cannot be substituted for the unique decoder capability");
         Check(Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderClientToken(Source); }),
             "client self-validator rejects the unrestricted source token");
+
+        PSID World = ParseSid(L"S-1-1-0"); SidGuard WorldGuard{World};
+        auto StartupOnly = RestrictedFixture(Source, {{Users, 0}, {World, 0}, {StartupSid, 0}});
+        TokenGuard StartupOnlyGuard{StartupOnly};
+        Check(Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderClientToken(StartupOnly); }),
+            "startup restriction cannot serve as the unique decoder capability");
+        Check(Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderToken(StartupOnly, StartupSid); }),
+            "broker rejects startup restriction used as the expected decoder capability");
+        auto MissingStartup = RestrictedFixture(Source, {{Users, 0}, {World, 0}, {Decoder.Capability(), 0}});
+        TokenGuard MissingStartupGuard{MissingStartup};
+        Check(Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderToken(MissingStartup, Decoder.Capability()); }),
+            "broker rejects a token missing the startup restriction");
+        Check(Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderClientToken(MissingStartup); }),
+            "client rejects a token missing the startup restriction");
+        SID_AND_ATTRIBUTES DuplicateStartup[]{{Users, 0}, {World, 0}, {Decoder.Capability(), 0}, {StartupSid, 0}, {StartupSid, 0}};
+        HANDLE Duplicate = nullptr;
+        bool DuplicateRejected = !::CreateRestrictedToken(Source, DISABLE_MAX_PRIVILEGE, 0, nullptr, 0, nullptr,
+            ARRAYSIZE(DuplicateStartup), DuplicateStartup, &Duplicate);
+        if (Duplicate) {
+            DuplicateRejected = Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderToken(Duplicate, Decoder.Capability()); }) ||
+                Rejects([&] { NanaBox::GuestFilesystemRpc::Caller::ValidateDecoderClientToken(Duplicate); });
+            ::CloseHandle(Duplicate);
+        }
+        Check(DuplicateRejected, "duplicate startup restrictions fail closed");
 
         auto Privileges = TokenInformation(Decoder.Get(), TokenPrivileges);
         auto TokenPrivilegesInfo = reinterpret_cast<TOKEN_PRIVILEGES const*>(Privileges.data());
