@@ -475,10 +475,45 @@ void NanaBox::VirtualMachineRuntime::RequestShutdown()
         throw winrt::hresult_error(E_PENDING, L"The virtual machine is changing power state.");
     bool WasPaused = this->m_VirtualMachinePaused;
     if (WasPaused) this->SetPaused(false);
-    try { this->m_VirtualMachine->Shutdown(); }
+    bool GuestShutdownSubmitted = false;
+    try
+    {
+        try { this->m_VirtualMachine->Shutdown(); }
+        catch (winrt::hresult_error const& NativeError)
+        {
+            // Only an explicit unsupported result permits another provider.
+            // A timeout or an unknown native outcome may already be shutting
+            // the guest down and must never start a second power operation.
+            if (NativeError.code() != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) &&
+                NativeError.code() != E_NOTIMPL) throw;
+            auto Runtime = winrt::guid(this->m_VirtualMachineGuid);
+            auto Capabilities = NanaBox::QueryGuestLinuxLifecycle(Runtime);
+            if (!Capabilities.value("Supported", false) ||
+                !Capabilities.contains("GuestToolShutdown") ||
+                !Capabilities.at("GuestToolShutdown").is_object())
+                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
+                    L"Native shutdown is unavailable. Enable normal shutdown in a compatible NanaBox guest service.");
+            auto const& Shutdown = Capabilities.at("GuestToolShutdown");
+            if (!Shutdown.value("Enabled", false) || !Shutdown.value("Available", false))
+                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
+                    L"Native shutdown is unavailable. Enable normal shutdown in the NanaBox guest service first.");
+            auto Boot = Shutdown.at("BootId").get<std::string>();
+            if (CanonicalNativeCheckpointId(Boot) != Boot)
+                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_DATA),
+                    L"The guest did not provide a valid boot identity for normal shutdown.");
+            GUID Operation{};winrt::check_hresult(::CoCreateGuid(&Operation));
+            auto Nonce = CanonicalNativeCheckpointId(winrt::to_string(::FromGuid(Operation)));
+            // Once sent, a lost acknowledgement cannot prove that shutdown
+            // did not start. Retain pending state and do not re-pause a guest
+            // which may be stopping. Actual HCS exit clears this state.
+            GuestShutdownSubmitted = true;
+            this->m_PowerTransitionPending = true;
+            (void)NanaBox::RequestGuestLinuxShutdown(Runtime, Boot, Nonce);
+        }
+    }
     catch (...)
     {
-        if (WasPaused) { try { this->SetPaused(true); } catch (...) {} }
+        if (WasPaused && !GuestShutdownSubmitted) { try { this->SetPaused(true); } catch (...) {} }
         throw;
     }
     this->m_PowerTransitionPending = true;

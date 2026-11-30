@@ -54,6 +54,16 @@ clears that in-memory history, while the boot identity still prevents requests
 from an earlier boot being applied to a new guest boot.
 
 The installed service manager owns service shutdown and filesystem cleanup.
+NanaBox's normal power actions first request native HCS guest shutdown. Only an
+explicit unsupported/not-implemented result selects the guest-tool provider,
+and that provider must report normal shutdown both enabled and available. The
+request uses the observed guest boot identity and a fresh operation nonce.
+Native timeouts and uncertain native failures never select this fallback. If
+the guest-tool acknowledgement is lost after submission, the runtime retains
+its pending power state and does not re-pause the guest; actual HCS exit is
+still required to confirm shutdown. This also applies to normal restart and
+service-managed shutdown, without introducing an automatic forced power-off.
+
 Unknown platform startup managers remain explicitly manual/platform-managed;
 NanaBox does not rewrite vendor boot scripts. Existing portable service stop and
 uninstall commands preserve exact supervisor ownership and report pending cleanup
