@@ -1,6 +1,7 @@
 ﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #pragma once
 #include "SocketTransfer.h"
+#include "GuestFilesystemNativeError.h"
 #include "NanaBox.GuestFilesystemRpc.h"
 #include <rpc.h>
 #include <array>
@@ -8,14 +9,6 @@
 
 namespace NanaBox::GuestFilesystemRpc
 {
-    class Error : public std::runtime_error
-    {
-    public:
-        unsigned long Code;
-        Error(char const* Operation, unsigned long Value) :
-            std::runtime_error(std::string(Operation) + " (RPC " + std::to_string(Value) + ")"), Code(Value) {}
-    };
-
     // Uses Windows local RPC, its generated NDR stubs and authenticated server
     // SID pinning. No guest file payload is transported by this interface.
     class Client

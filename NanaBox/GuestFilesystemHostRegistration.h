@@ -4,5 +4,5 @@ namespace NanaBox
 {
     // Publishes only protected installed components. No user-supplied paths,
     // scripts, credentials or VM identifiers participate in COM/startup setup.
-    void EnsureGuestFilesystemHostRegistration();
+    void EnsureGuestFilesystemHostRegistration(bool repair=false);
 }

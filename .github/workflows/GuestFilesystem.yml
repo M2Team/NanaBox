@@ -10,6 +10,7 @@ on:
       - 'GuestTool/BuildGuestFilesystemNetworkProvider.ps1'
       - 'GuestTool/GuestFilesystemNetworkProvider.*'
       - 'GuestTool/GuestCheckpoint*'
+      - 'GuestTool/GuestFilesystemWinFspStartupRemoval.h'
       - 'GuestTool/RegisterGuestFilesystemMount.ps1'
       - 'GuestTool/RegisterGuestFilesystemNamespace.ps1'
       - 'GuestTool/SocketTransfer.h'
@@ -21,6 +22,8 @@ on:
       - 'GuestTool/RegisterHost.ps1'
       - 'NanaBox/GuestFilesystem*'
       - 'NanaBox/CheckpointGuestLease.h'
+      - 'NanaBox/CheckpointArtifactGraph.h'
+      - 'NanaBox/NativeCheckpointRequest.h'
       - 'NanaBox/NanaBox.Configuration.Parser.*'
       - 'NanaBox/NanaBox.Configuration.Specification.h'
       - 'NanaBox/RuntimeService.cpp'
@@ -64,6 +67,9 @@ on:
       - 'Tests/GuestFilesystemMountScripts.Tests.ps1'
       - 'Tests/CheckpointGuestLease*'
       - 'Tests/GuestCheckpointProtocolTests.py'
+      - 'Tests/GuestFilesystemStartupRemoval.Tests.*'
+      - 'Tests/CheckpointArtifactGraph.Tests.*'
+      - 'Tests/CheckpointArtifactGraphTests.cpp'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
       - '.gitattributes'
@@ -76,6 +82,7 @@ on:
       - 'GuestTool/BuildGuestFilesystemNetworkProvider.ps1'
       - 'GuestTool/GuestFilesystemNetworkProvider.*'
       - 'GuestTool/GuestCheckpoint*'
+      - 'GuestTool/GuestFilesystemWinFspStartupRemoval.h'
       - 'GuestTool/RegisterGuestFilesystemMount.ps1'
       - 'GuestTool/RegisterGuestFilesystemNamespace.ps1'
       - 'GuestTool/SocketTransfer.h'
@@ -87,6 +94,8 @@ on:
       - 'GuestTool/RegisterHost.ps1'
       - 'NanaBox/GuestFilesystem*'
       - 'NanaBox/CheckpointGuestLease.h'
+      - 'NanaBox/CheckpointArtifactGraph.h'
+      - 'NanaBox/NativeCheckpointRequest.h'
       - 'NanaBox/NanaBox.Configuration.Parser.*'
       - 'NanaBox/NanaBox.Configuration.Specification.h'
       - 'NanaBox/RuntimeService.cpp'
@@ -130,6 +139,9 @@ on:
       - 'Tests/GuestFilesystemMountScripts.Tests.ps1'
       - 'Tests/CheckpointGuestLease*'
       - 'Tests/GuestCheckpointProtocolTests.py'
+      - 'Tests/GuestFilesystemStartupRemoval.Tests.*'
+      - 'Tests/CheckpointArtifactGraph.Tests.*'
+      - 'Tests/CheckpointArtifactGraphTests.cpp'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
       - '.gitattributes'
@@ -184,6 +196,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./Tests/CheckpointGuestLease.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'CheckpointGuestLeaseTests')
+      - name: Test checkpoint artifact reclamation planner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./Tests/CheckpointArtifactGraph.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'CheckpointArtifactGraphTests')
+      - name: Test WinFsp startup policy removal delta
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./Tests/GuestFilesystemStartupRemoval.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemStartupRemovalTests')
       - name: Test guest filesystem network provider exports without registering provider
         if: runner.os == 'Windows'
         shell: pwsh

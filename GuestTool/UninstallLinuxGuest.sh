@@ -1,6 +1,22 @@
 #!/bin/sh
 set -eu
 if [ "$(id -u)" -ne 0 ]; then echo 'Run as root.' >&2; exit 1; fi
+if [ -e /etc/nanabox-guest/owner ] || [ -L /etc/nanabox-guest/owner ]; then
+    portable_script=/opt/nanabox-gns/uninstall-guest-package
+    for portable_file in /etc/nanabox-guest/owner "$portable_script"; do
+        [ -f "$portable_file" ] && [ ! -L "$portable_file" ] && [ "$(stat -c %h "$portable_file")" = 1 ] || { echo 'The portable guest installation is incomplete; repair it before uninstalling.' >&2; exit 1; }
+        portable_path=$portable_file
+        while :; do
+            [ ! -L "$portable_path" ] && [ "$(stat -c %u "$portable_path")" = 0 ] || { echo 'The portable uninstall path is not root-owned and unlinked.' >&2; exit 1; }
+            portable_mode=$(stat -c %a "$portable_path")
+            [ $((0$portable_mode & 0022)) -eq 0 ] || { echo 'The portable uninstall path allows untrusted modification.' >&2; exit 1; }
+            [ "$portable_path" != / ] || break
+            portable_path=$(dirname -- "$portable_path")
+        done
+    done
+    [ "$(cat /etc/nanabox-guest/owner)" = NanaBox.GuestServices.v1 ] || { echo 'Unknown guest services owner marker.' >&2; exit 1; }
+    exec /bin/sh "$portable_script" "$@"
+fi
 filesystem_unit=/etc/systemd/system/nanabox-guest-files.service
 if systemctl cat nanabox-guest-files.service >/dev/null 2>&1; then
     for filesystem_directory in / /etc /etc/systemd /etc/systemd/system /opt /opt/nanabox-gns; do

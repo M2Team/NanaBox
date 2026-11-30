@@ -28,6 +28,7 @@
 #include "GuestFilesystemDesktopLaunch.h"
 #include "GuestFilesystemInventoryRpc.h"
 #include "GuestFilesystemHostRegistration.h"
+#include "GuestFilesystemMaintenanceRpc.h"
 #include "PowerTransition.h"
 #include "Plan9Reconciliation.h"
 #include "CheckpointTree.h"
@@ -140,6 +141,22 @@ int WINAPI wWinMain(
                 winrt::init_apartment(winrt::apartment_type::multi_threaded);
                 auto uninitialize=Mile::ScopeExitTaskHandler([](){winrt::uninit_apartment();});
                 ::NanaBox::EnsureGuestFilesystemHostRegistration();return ERROR_SUCCESS;
+            }
+            catch(...){return static_cast<int>(Mile::WinRT::ToHResultError().code());}
+        }
+        if(Count>1&&(0==::_wcsicmp(Arguments[1],L"--guest-files-repair-support")||0==::_wcsicmp(Arguments[1],L"--guest-files-uninstall-support")))
+        {
+            if(Count!=2)return ERROR_INVALID_PARAMETER;
+            try
+            {
+                winrt::init_apartment(winrt::apartment_type::multi_threaded);
+                auto uninitialize=Mile::ScopeExitTaskHandler([](){winrt::uninit_apartment();});
+                auto action=0==::_wcsicmp(Arguments[1],L"--guest-files-repair-support")?::NanaBox::GuestFilesystemHostMaintenanceAction::Repair:
+                    ::NanaBox::GuestFilesystemHostMaintenanceAction::Uninstall;
+                auto result=::NanaBox::GuestFilesystemMaintenanceRpc::Request(action);auto text=result.dump(2)+"\n";
+                DWORD written=0;auto output=::GetStdHandle(STD_OUTPUT_HANDLE);
+                if(output&&output!=INVALID_HANDLE_VALUE)(void)::WriteFile(output,text.data(),static_cast<DWORD>(text.size()),&written,nullptr);
+                return result.value("Success",false)?ERROR_SUCCESS:ERROR_BUSY;
             }
             catch(...){return static_cast<int>(Mile::WinRT::ToHResultError().code());}
         }

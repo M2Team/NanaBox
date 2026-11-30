@@ -11,6 +11,8 @@
 #include "GuestFilesystemRuntimeBinding.h"
 #include "GuestFilesystemInventoryModel.h"
 #include "GuestFilesystemInventoryRpc.h"
+#include "GuestFilesystemMaintenanceRpc.h"
+#include "GuestFilesystemHostRegistration.h"
 #include "GuestFilesystemUsers.h"
 #include <Mile.Helpers.h>
 #include <ShlObj.h>
@@ -706,11 +708,20 @@ namespace
             HRESULT InventoryError=S_OK;
             try{Inventory=std::make_unique<NanaBox::GuestFilesystemInventoryRpc::Server>(State.Store.Root.wstring(),State.Store.Name);}
             catch(...){InventoryError=Mile::WinRT::ToHResultError().code();}
+            std::unique_ptr<NanaBox::GuestFilesystemMaintenanceRpc::Server> Maintenance;
+            HRESULT MaintenanceError=E_NOTIMPL;
+            if(State.Store.Name==L"NanaBox.Runtime"&&!::_wcsicmp(State.Store.Root.wstring().c_str(),DefaultRoot().c_str()))
+            {
+                try
+                {Maintenance=std::make_unique<NanaBox::GuestFilesystemMaintenanceRpc::Server>([](){NanaBox::EnsureGuestFilesystemHostRegistration(true);});MaintenanceError=S_OK;}
+                catch(...){MaintenanceError=Mile::WinRT::ToHResultError().code();}
+            }
             // Discovery failure must not prevent VM startup/shutdown management.
             // A squatted endpoint is not permission to replace another listener.
             State.Store.Edit([&](Json& Data)
-            {Data["GuestFilesystemDiscovery"]={{"Available",bool(Inventory)}, {"HResult",static_cast<std::uint32_t>(InventoryError)}};});
-            Supervise(State);Inventory.reset();State.Report(SERVICE_STOPPED);
+            {Data["GuestFilesystemDiscovery"]={{"Available",bool(Inventory)}, {"HResult",static_cast<std::uint32_t>(InventoryError)}};
+                Data["GuestFilesystemMaintenance"]={{"Available",bool(Maintenance)},{"HResult",static_cast<std::uint32_t>(MaintenanceError)}};});
+            Supervise(State);Maintenance.reset();Inventory.reset();State.Report(SERVICE_STOPPED);
         }
         catch (...) { State.Report(SERVICE_STOPPED, static_cast<DWORD>(Mile::WinRT::ToHResultError().code())); }
     }
@@ -875,6 +886,13 @@ nlohmann::json NanaBox::ReadRuntimeGuestFilesystemInventory(std::wstring const& 
 nlohmann::json NanaBox::ExecuteRuntimeServiceAction(Json const& Request)
 {
     if (!::IsUserAnAdmin()) throw winrt::hresult_access_denied();
+    if(Request.at("Action")=="GuestFilesystemMaintenance")
+    {
+        for(auto const& [key,value]:Request.items())if(key!="Action"&&key!="Operation")throw winrt::hresult_invalid_argument();
+        auto operation=Request.at("Operation").get<std::string>();
+        if(operation!="Repair"&&operation!="Uninstall")throw winrt::hresult_invalid_argument();
+        return GuestFilesystemMaintenanceRpc::Request(operation=="Repair"?GuestFilesystemHostMaintenanceAction::Repair:GuestFilesystemHostMaintenanceAction::Uninstall);
+    }
     auto Name = winrt::to_hstring(Request.value("ServiceName", "NanaBox.Runtime"));
     auto Root = Request.contains("Root") ? winrt::to_hstring(Request.at("Root").get<std::string>()) : winrt::hstring(DefaultRoot());
     Catalog Store(Root.c_str(), Name.c_str());

@@ -4,6 +4,15 @@
 
 namespace NanaBox::GuestFilesystemRpc
 {
+    // Decoder cleanup can succeed after the broker has canceled startup. Keep
+    // that cleanup result separate from the outcome reported to the owner.
+    inline DWORD FilesystemSessionExitStatus(DWORD DecoderCode,bool Initialized,
+        bool OwnerRequestedStop,DWORD StartupFailure) noexcept
+    {
+        if(StartupFailure)return StartupFailure;
+        if(DecoderCode)return DecoderCode;
+        return Initialized||OwnerRequestedStop?ERROR_SUCCESS:ERROR_PROCESS_ABORTED;
+    }
     // The SYSTEM host uses a dedicated desktop-holder process for isolation.
     // Its caller obtains policy and actual Launcher handles through
     // the native service's authenticated control path, never a guest message.
@@ -153,7 +162,8 @@ namespace NanaBox::GuestFilesystemRpc
                 }
             }
             auto StartupDeadline = ::GetTickCount64() + StartupTimeoutMilliseconds;
-            bool Revoking = false;
+            bool Revoking = false,OwnerRequestedStop=false;
+            DWORD StartupFailure=ERROR_SUCCESS;
             try { Child->Resume(); }
             catch (...) { Handler->Revoke(); throw; }
             for (;;)
@@ -172,7 +182,8 @@ namespace NanaBox::GuestFilesystemRpc
                 {
                     DWORD Code = ERROR_PROCESS_ABORTED;
                     if (!::GetExitCodeProcess(Child->ProcessHandle(), &Code)) throw Error("Cannot read decoder exit status", ::GetLastError());
-                    Handler->Revoke(); return Code;
+                    Handler->Revoke();
+                    return FilesystemSessionExitStatus(Code,Ready.load(),OwnerRequestedStop,StartupFailure);
                 }
                 if (Wait == WAIT_FAILED) { Handler->Revoke(); throw Error("Cannot observe filesystem session", ::GetLastError()); }
                 if (!Revoking && Wait == WAIT_OBJECT_0 + 1) { Revoking = true; Handler->Revoke(); }
@@ -186,8 +197,14 @@ namespace NanaBox::GuestFilesystemRpc
                     Busy.store(true);
                     if(BusyNotification&&!::SetEvent(BusyNotification)){Handler->Revoke();throw Error("Cannot publish unmount refusal",::GetLastError());}
                 }
-                else if (StopIndex!=MAXDWORD&&Wait==WAIT_OBJECT_0+StopIndex) RequestStop();
-                if (!Ready.load() && ::GetTickCount64() >= StartupDeadline) { Revoking = true; Handler->Revoke(); }
+                else if (StopIndex!=MAXDWORD&&Wait==WAIT_OBJECT_0+StopIndex)
+                {
+                    OwnerRequestedStop=true;RequestStop();
+                }
+                if (!Ready.load() && !Revoking && !OwnerRequestedStop && ::GetTickCount64() >= StartupDeadline)
+                {
+                    StartupFailure=ERROR_TIMEOUT;Revoking=true;Handler->Revoke();
+                }
                 Handler->Tick();
                 if (Handler->IsRetiring()) Revoking = true;
             }

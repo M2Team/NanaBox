@@ -1,6 +1,7 @@
 ﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #pragma once
-#include "GuestFilesystemRpcClient.h"
+#include "GuestFilesystemNativeError.h"
+#include <windows.h>
 #include <vector>
 
 namespace NanaBox::GuestFilesystemRpc

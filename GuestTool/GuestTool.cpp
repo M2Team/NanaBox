@@ -1,4 +1,4 @@
-// NanaBox native guest integration service.
+﻿// NanaBox native guest integration service.
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -66,6 +66,9 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+#include "GuestCheckpointQuiesce.h"
+#include "GuestLinuxPlatform.h"
+#include "GuestLinuxRandom.h"
 
 namespace
 {
@@ -125,14 +128,7 @@ namespace
         if (BCryptGenRandom(nullptr, bytes.data(), static_cast<ULONG>(bytes.size()),
             BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) GuestFail("Cannot generate transfer token");
 #else
-        std::size_t offset = 0;
-        while (offset < bytes.size())
-        {
-            auto n = getrandom(bytes.data() + offset, bytes.size() - offset, 0);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) GuestFail("Cannot generate transfer token");
-            offset += static_cast<std::size_t>(n);
-        }
+        NanaBox::GuestLinux::Random::Fill(bytes.data(),bytes.size());
 #endif
         return Hex(bytes.data(), bytes.size());
     }
@@ -690,10 +686,12 @@ namespace
         std::unique_ptr<Exchange> Files;
         bool Clock;
         bool UnicodeInput;
+        NanaBox::GuestCheckpoint::Quiescer Checkpoint;
         std::unique_ptr<Network> Net;
     public:
         Agent(fs::path const& root, bool clock, bool network = false, fs::path const& loopback = {},
-            bool unicodeInput = false) : Clock(clock), UnicodeInput(unicodeInput && !network)
+            bool unicodeInput = false, bool checkpointQuiesce = false) : Clock(clock), UnicodeInput(unicodeInput && !network),
+            Checkpoint(checkpointQuiesce && !network)
         {
             if (!root.empty()) Files = std::make_unique<Exchange>(root);
             if (network) Net = std::make_unique<Network>(loopback);
@@ -711,7 +709,7 @@ namespace
                 auto const& settings = request.at("Settings");
                 Json result;
                 if (resource == "Heartbeat" || resource == "GuestInformation" ||
-                    resource == "TimeSync" || resource == "FileExchange" || resource == "KeyboardInput")
+                    resource == "TimeSync" || resource == "FileExchange" || resource == "KeyboardInput" || resource == "Checkpoint" || resource == "GuestLifecycle")
                     Fields(request, {"Version","ResourceType","RequestType","Settings"});
                 if (resource == "Heartbeat" && action == "Query")
                 {
@@ -724,6 +722,15 @@ namespace
                     Fields(settings, {});
                     result = Information(static_cast<bool>(Files), Clock);
                     result["Capabilities"]["UnicodeInput"] = UnicodeInput;
+                }
+                else if(resource=="GuestLifecycle")
+                {
+                    Fields(settings,{});if(action!="Query")GuestFail("Guest lifecycle diagnostics support Query only");
+#ifdef _WIN32
+                    result={{"ReadOnly",true},{"Supported",false},{"Platform","Windows"},{"ShutdownCommandExecuted",false}};
+#else
+                    result=NanaBox::GuestLinux::Inspect();result["Supported"]=true;
+#endif
                 }
                 else if (resource == "TimeSync")
                 {
@@ -758,6 +765,22 @@ namespace
 #endif
                     }
                     else GuestFail("Unsupported keyboard input operation");
+                }
+                else if (resource == "Checkpoint")
+                {
+                    if(action=="Query"){Fields(settings,{});result=Checkpoint.Query();}
+                    else if(action=="Freeze")
+                    {
+                        Fields(settings,{"RuntimeEpoch","OperationNonce"});
+                        result=Checkpoint.Freeze(settings.at("RuntimeEpoch").get<std::string>(),settings.at("OperationNonce").get<std::string>());
+                    }
+                    else if(action=="Thaw"||action=="Status")
+                    {
+                        Fields(settings,{"RuntimeEpoch","OperationNonce","Token"});
+                        auto token=settings.at("Token").get<std::string>(),epoch=settings.at("RuntimeEpoch").get<std::string>(),nonce=settings.at("OperationNonce").get<std::string>();
+                        result=action=="Thaw"?Checkpoint.Thaw(token,epoch,nonce):Checkpoint.Status(token,epoch,nonce);
+                    }
+                    else GuestFail("Unsupported checkpoint operation");
                 }
                 else if (resource == "FileExchange")
                 {
@@ -981,7 +1004,7 @@ namespace
         auto resource=request.at("ResourceType").get<std::string>();
         unsigned port=resource=="Plan9Shares"?27456u:
             (resource=="Heartbeat"||resource=="GuestInformation"||resource=="TimeSync"||
-                resource=="FileExchange"||resource=="KeyboardInput"?27457u:27453u);
+                resource=="FileExchange"||resource=="KeyboardInput"||resource=="Checkpoint"||resource=="GuestLifecycle"?27457u:27453u);
         WSADATA data{};
         if(WSAStartup(MAKEWORD(2,2),&data))GuestFail("WSAStartup failed");
         struct Wsa{~Wsa(){WSACleanup();}} cleanup;
@@ -1124,6 +1147,7 @@ namespace
     fs::path ExchangeRoot;
     bool AllowClock = false;
     bool AllowUnicodeInput = false;
+    bool AllowCheckpointQuiesce = false;
     bool NetworkMode = false;
     bool DnsMode = false;
     bool BindMode = false;
@@ -1153,7 +1177,7 @@ namespace
         if (!StatusHandle) return;
         try
         {
-            Agent agent(ExchangeRoot, AllowClock, NetworkMode, LoopbackState, AllowUnicodeInput);
+            Agent agent(ExchangeRoot, AllowClock, NetworkMode, LoopbackState, AllowUnicodeInput, AllowCheckpointQuiesce);
             Status(SERVICE_RUNNING);
             Serve(agent, NetworkMode, DnsMode, BindMode);
             Status(SERVICE_STOPPED);
@@ -1203,12 +1227,14 @@ int main(int argc, char** argv)
             if (arg == "--check-bind-support") { CheckBindSupport(); return 0; }
             if (arg == "--bind-self-test") { BindSelfTest(); return 0; }
             if (arg == "--network-self-test") { NativeNetworkIntegrationTest(); return 0; }
+            if(arg=="--diagnose-platform"){if(argc!=2)GuestFail("Platform diagnostics take no additional arguments");std::cout<<NanaBox::GuestLinux::Inspect().dump(2)<<'\n';return 0;}
             if (arg == "--loopback-self-test") { NativeLoopbackIntegrationTest(); return 0; }
             if (arg == "--clear-loopback" && i + 1 < argc) { LoopbackRouting(fs::path(argv[++i])).Clear(); return 0; }
 #endif
             if (arg == "--exchange-root" && i + 1 < argc) ExchangeRoot = fs::path(argv[++i]);
             else if (arg == "--allow-clock-set") AllowClock = true;
             else if (arg == "--allow-unicode-input") AllowUnicodeInput = true;
+            else if (arg == "--allow-checkpoint-quiesce") AllowCheckpointQuiesce = true;
             else if (arg == "--service") service = true;
             else if (arg == "--network") NetworkMode = true;
             else if (arg == "--dns-tunnel") DnsMode = true;
@@ -1217,6 +1243,7 @@ int main(int argc, char** argv)
             else if (arg != "--serve") GuestFail("Unknown GuestTool option");
         }
         if ((DnsMode || BindMode || !LoopbackState.empty()) && !NetworkMode) GuestFail("Network integration options require network mode");
+        if (AllowCheckpointQuiesce && NetworkMode) GuestFail("Checkpoint quiescing requires the guest integration service");
         if (AllowUnicodeInput && (!service || NetworkMode))
             GuestFail("Unicode input requires the Windows interactive integration service");
 #ifdef _WIN32
@@ -1230,7 +1257,7 @@ int main(int argc, char** argv)
         if (service) GuestFail("Use --serve with systemd");
         signal(SIGTERM, OnSignal); signal(SIGINT, OnSignal);
 #endif
-        Agent agent(ExchangeRoot, AllowClock, NetworkMode, LoopbackState);
+        Agent agent(ExchangeRoot, AllowClock, NetworkMode, LoopbackState, false, AllowCheckpointQuiesce);
         Serve(agent, NetworkMode, DnsMode, BindMode);
         return 0;
     }

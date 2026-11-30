@@ -14,6 +14,14 @@ The user-facing workflow is in **Guest tools → Guest filesystem access**:
 
 Read-only remains the default. Writable access also requires explicit permission
 in the guest filesystem service. Saved preferences alone are not an approval.
+
+The same settings page offers **Repair host support** and **Remove host support**
+for all accounts, with explicit confirmation and standard Windows elevation.
+These use the existing running runtime service's separate administrative
+maintenance interface. They retain VM data, approvals, the runtime service and
+installed files. Busy mounts retain a pending operation for retry. See
+[host support maintenance](GuestFilesystemHostMaintenance.md) for ownership,
+capability cleanup and sign-out details.
 An existing host runtime registration and an installed native WinFsp runtime are
 required. Untrusted writable development binaries cannot become protected hosted
 components merely by launching the settings page as administrator.

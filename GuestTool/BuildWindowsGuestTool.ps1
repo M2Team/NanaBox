@@ -1,18 +1,29 @@
-param(
+﻿param(
     [ValidateSet('x64','arm64')][string]$Architecture = 'x64',
     [string]$OutputDirectory = $PSScriptRoot,
-    [switch]$RunTests
+    [string]$JsonIncludeDirectory,
+    [switch]$RunTests,
+    [switch]$IncludeCheckpointProvider
 )
 $ErrorActionPreference = 'Stop'
 if ($RunTests -and $Architecture -ne 'x64') { throw 'Cross-compiled ARM64 binaries must be tested on ARM64 Windows.' }
 $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'MSVC was not found.' }
-if (-not $env:VCPKG_INSTALLATION_ROOT) { throw 'Set VCPKG_INSTALLATION_ROOT to the installed vcpkg directory.' }
-$vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
-& $vcpkg install "nlohmann-json:$Architecture-windows"
-if ($LASTEXITCODE -ne 0) { throw 'Cannot install the JSON library.' }
-$inc = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\$Architecture-windows\include"
+if ($JsonIncludeDirectory) {
+    # nlohmann-json is header-only. An explicitly supplied, pre-provisioned
+    # dependency also supports offline builds and portable MSVC installations.
+    $inc = [IO.Path]::GetFullPath($JsonIncludeDirectory)
+} else {
+    if (-not $env:VCPKG_INSTALLATION_ROOT) { throw 'Set VCPKG_INSTALLATION_ROOT or pass -JsonIncludeDirectory for a provisioned nlohmann-json include directory.' }
+    $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT 'vcpkg.exe'
+    & $vcpkg install "nlohmann-json:$Architecture-windows"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot install the JSON library. A provisioned header-only dependency can be selected with -JsonIncludeDirectory.' }
+    $inc = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\$Architecture-windows\include"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $inc 'nlohmann\json.hpp') -PathType Leaf)) {
+    throw 'The selected JSON include directory must contain nlohmann\json.hpp.'
+}
 $vc = Join-Path $vs ('VC\Auxiliary\Build\' + $(if ($Architecture -eq 'x64') {'vcvars64.bat'} else {'vcvarsamd64_arm64.bat'}))
 if (-not (Test-Path -LiteralPath $vc)) { throw "MSVC target compiler is missing: $Architecture" }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
@@ -37,3 +48,6 @@ try {
         }
     }
 } finally { Pop-Location; Remove-Item -LiteralPath $temporary -Recurse -Force }
+if ($IncludeCheckpointProvider) {
+    & (Join-Path $PSScriptRoot 'BuildWindowsGuestCheckpointVss.ps1') -Architecture $Architecture -OutputDirectory $OutputDirectory
+}

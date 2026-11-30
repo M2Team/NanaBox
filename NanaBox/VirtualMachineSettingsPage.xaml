@@ -1331,6 +1331,16 @@
     </StackPanel>
     </ContentControl>
   </Border>
+  <ContentControl x:Name="GuestFilesystemMaintenanceControls" HorizontalContentAlignment="Stretch">
+    <StackPanel Spacing="8">
+      <TextBlock x:Name="GuestFilesystemMaintenanceTitle" Text="Host support for all accounts" FontWeight="SemiBold" />
+      <TextBlock x:Name="GuestFilesystemMaintenanceNote" Text="Repair or remove host file access support. These actions affect all accounts. VM data, approvals and the runtime service are retained." TextWrapping="Wrap" Opacity="0.75" />
+      <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Button Tag="Repair" Click="GuestFilesystemMaintenanceActionClick" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="GuestFilesystemHostRepair"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE90F;"/><TextBlock x:Name="GuestFilesystemRepairText" Text="Repair host support"/></StackPanel></Button>
+        <Button Grid.Column="1" Tag="Uninstall" Click="GuestFilesystemMaintenanceActionClick" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="GuestFilesystemHostUninstall"><StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE74D;"/><TextBlock x:Name="GuestFilesystemUninstallText" Text="Remove host support"/></StackPanel></Button>
+      </Grid>
+    </StackPanel>
+  </ContentControl>
   <ToggleSwitch x:Name="GuestFilesystemAccessEnabled" Header="Request guest filesystem access" Toggled="GuestFilesystemAccessChanged" AutomationProperties.AutomationId="GuestFilesystemAccessEnabled" />
   <ContentControl x:Name="GuestFilesystemAccessOptions" HorizontalContentAlignment="Stretch">
   <StackPanel Spacing="16">

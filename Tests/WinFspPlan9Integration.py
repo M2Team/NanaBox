@@ -434,16 +434,24 @@ def run_cli_rejections(exe):
         finally:
             kernel32.CloseHandle(token)
 
-        broker_mount=pathlib.Path(temp)/"broker-must-not-mount"
-        broker_args=["--guest","f731ac48-403a-4c16-9c20-85cb29dbd3a7","27458","root",str(broker_mount),
+        broker_args=["--guest","f731ac48-403a-4c16-9c20-85cb29dbd3a7","27458","root","*",
                      "--volume-prefix","BrokerDenied","--broker-endpoint","NanaBox.GuestFilesystem.DeniedProbe"]
         result=subprocess.run([exe,*broker_args],capture_output=True,text=True,timeout=15)
         output_text=(result.stdout or "")+(result.stderr or "")
-        if result.returncode==0 or "wrong restriction set" not in output_text:
+        if result.returncode!=5:
             raise AssertionError(f"Ordinary token was not rejected by the confined decoder gate: exit={result.returncode}; output={output_text!r}")
-        if broker_mount.exists():
-            raise AssertionError("Rejected broker request created a mount point")
         print("Rejected broker mount under ordinary unrestricted token before RPC or mount")
+
+        # Brokered filesystems are NET/UNC volumes; a drive target is not a
+        # supported option. Reject it before decoder-token/WinFsp/RPC setup
+        # instead of silently ignoring the caller's requested X: target.
+        drive_args=["--guest","f731ac48-403a-4c16-9c20-85cb29dbd3a7","27458","root","X:",
+                    "--volume-prefix","BrokerDriveDenied","--broker-endpoint","NanaBox.GuestFilesystem.DeniedProbe"]
+        result=subprocess.run([exe,*drive_args],capture_output=True,text=True,timeout=15)
+        output_text=(result.stdout or "")+(result.stderr or "")
+        if result.returncode==0 or "requires '*' as its mount target" not in output_text:
+            raise AssertionError(f"Brokered drive-letter target was not explicitly rejected: exit={result.returncode}; output={output_text!r}")
+        print("Rejected brokered X: target explicitly before RPC or mount")
 
 def run_ready_event(exe):
     """Require readiness to remain unset until filesystem init completes."""

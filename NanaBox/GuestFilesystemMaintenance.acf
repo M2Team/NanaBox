@@ -1,0 +1,4 @@
+interface NanaBoxGuestMaintenanceRpc
+{
+    [async] Maintain();
+}

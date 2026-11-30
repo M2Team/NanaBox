@@ -67,6 +67,12 @@
     <ClCompile Include="GuestFilesystemInventoryRpcClient.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="GuestFilesystemProvisioning.cpp" />
     <ClCompile Include="GuestFilesystemHostRegistration.cpp" />
+    <ClCompile Include="GuestFilesystemHostMaintenance.cpp" />
+    <ClCompile Include="GuestFilesystemHostMaintenanceLaunch.cpp" />
+    <ClCompile Include="GuestFilesystemMaintenanceRpcServer.cpp" />
+    <ClCompile Include="GuestFilesystemMaintenanceRpcClient.cpp" />
+    <ClCompile Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemMaintenance_s.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemMaintenance_c.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs></ClCompile>
     <ClCompile Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_s.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs></ClCompile>
     <ClCompile Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_c.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcServer.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
@@ -277,6 +283,11 @@
     <ClInclude Include="GuestFilesystemHostStatus.h" />
     <ClInclude Include="GuestFilesystemProvisioning.h" />
     <ClInclude Include="GuestFilesystemHostRegistration.h" />
+    <ClInclude Include="GuestFilesystemHostMaintenance.h" />
+    <ClInclude Include="GuestFilesystemMaintenanceRpc.h" />
+    <ClInclude Include="GuestFilesystemMaintenanceRpcShared.h" />
+    <ClInclude Include="..\GuestTool\GuestFilesystemWinFspStartupLock.h" />
+    <ClInclude Include="..\GuestTool\GuestFilesystemWinFspStartupRemoval.h" />
     <ClInclude Include="GuestFilesystemNamespaceLock.h" />
     <ClInclude Include="GuestFilesystemSessionClient.h" />
     <ClInclude Include="..\GuestTool\GuestFilesystemSessionSupport.h" />
@@ -369,6 +380,13 @@
       <FileWrites Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemRpc_s.c" />
     </ItemGroup>
   </Target>
+  <Target Name="GenerateGuestFilesystemMaintenanceRpc" BeforeTargets="ClCompile"
+    Inputs="$(MSBuildProjectDirectory)\GuestFilesystemMaintenance.idl;$(MSBuildProjectDirectory)\GuestFilesystemMaintenance.acf;$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\midl.exe"
+    Outputs="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemMaintenance.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemMaintenance_s.c;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemMaintenance_c.c">
+    <MakeDir Directories="$(GuestFilesystemRpcDir)" />
+    <Exec Command="&quot;$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\midl.exe&quot; /nologo /env $(GuestFilesystemRpcEnvironment) /robust /Oicf /acf &quot;$(MSBuildProjectDirectory)\GuestFilesystemMaintenance.acf&quot; /client stub /server stub /prefix client NbgfmClient_ /prefix server NbgfmServer_ /h NanaBox.GuestFilesystemMaintenance.h /cstub NanaBox.GuestFilesystemMaintenance_c.c /sstub NanaBox.GuestFilesystemMaintenance_s.c /out &quot;$(GuestFilesystemRpcDir).&quot; &quot;$(MSBuildProjectDirectory)\GuestFilesystemMaintenance.idl&quot;" />
+    <ItemGroup><FileWrites Include="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemMaintenance.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemMaintenance_s.c;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemMaintenance_c.c" /></ItemGroup>
+  </Target>
   <Target Name="GenerateGuestFilesystemInventoryRpc" BeforeTargets="ClCompile"
     Inputs="$(MSBuildProjectDirectory)\GuestFilesystemInventory.idl;$(MSBuildProjectDirectory)\GuestFilesystemInventory.acf;$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\midl.exe"
     Outputs="$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory.h;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_s.c;$(GuestFilesystemRpcDir)NanaBox.GuestFilesystemInventory_c.c">
@@ -381,6 +399,8 @@
   <ItemGroup>
     <None Include="GuestFilesystemInventory.idl" />
     <None Include="GuestFilesystemInventory.acf" />
+    <None Include="GuestFilesystemMaintenance.idl" />
+    <None Include="GuestFilesystemMaintenance.acf" />
   </ItemGroup>
   <Target Name="BuildGuestFilesystemDesktopHost" BeforeTargets="Link"
     Inputs="$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemDesktopHost.c;$(MSBuildProjectDirectory)\..\GuestTool\GuestFilesystemDesktopProtocol.h"

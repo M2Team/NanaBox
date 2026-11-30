@@ -37,6 +37,7 @@ namespace NanaBox
         std::function<std::string(std::string const&)> RuntimeServiceAction;
         std::function<std::string(std::string const&,std::uint64_t)> GuestFilesystemProvision;
         std::function<std::string(std::string const&)> GuestFilesystemSessionAction;
+        std::function<std::string(std::string const&)> GuestFilesystemMaintenance;
         std::function<std::string(std::string const&)> NativeCheckpointAction;
     };
 }
@@ -89,6 +90,7 @@ namespace winrt::NanaBox::implementation
         winrt::fire_and_forget LoadGuestFilesystemAccessUsers();
         winrt::fire_and_forget GuestFilesystemHostActionClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget GuestFilesystemDesktopActionClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget GuestFilesystemMaintenanceActionClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget NativeCheckpointsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
 
         void OpenButtonClick(

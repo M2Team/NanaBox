@@ -1,6 +1,26 @@
 #!/bin/sh
 set -eu
 if [ "$(id -u)" -ne 0 ]; then echo 'Run as root.' >&2; exit 1; fi
+portable=0
+for option do
+    case "$option" in --offline-package|--service-backend|--no-start) portable=1 ;; esac
+done
+if [ "$portable" = 1 ]; then
+    portable_script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/InstallLinuxGuestPackage.sh
+    [ -f "$portable_script" ] && [ ! -L "$portable_script" ] && [ "$(stat -c %h "$portable_script")" = 1 ] || { echo 'The portable package installer is missing or linked.' >&2; exit 1; }
+    portable_path=$portable_script
+    while :; do
+        [ ! -L "$portable_path" ] && [ "$(stat -c %u "$portable_path")" = 0 ] || { echo 'The elevated portable installer and ancestors must be root-owned and unlinked.' >&2; exit 1; }
+        portable_mode=$(stat -c %a "$portable_path")
+        [ $((0$portable_mode & 0022)) -eq 0 ] || { echo 'The portable installer path allows untrusted modification.' >&2; exit 1; }
+        [ "$portable_path" != / ] || break
+        portable_path=$(dirname -- "$portable_path")
+    done
+    exec /bin/sh "$portable_script" "$@"
+fi
+if ! command -v systemctl >/dev/null || [ ! -d /run/systemd/system ]; then
+    echo 'Use --offline-package DIRECTORY with the portable guest package on this init system.' >&2; exit 1
+fi
 exchange=0
 clock=0
 dns=0
@@ -9,6 +29,7 @@ bind=0
 plan9=1
 filesystem=0
 filesystem_write=0
+checkpoint_quiesce=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --enable-file-exchange) exchange=1 ;;
@@ -20,6 +41,7 @@ while [ "$#" -gt 0 ]; do
         --enable-plan9) plan9=1 ;;
         --enable-guest-filesystem) filesystem=1 ;;
         --allow-guest-filesystem-write) filesystem_write=1 ;;
+        --allow-checkpoint-quiesce) checkpoint_quiesce=1 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -118,7 +140,18 @@ if [ "$clock" -eq 1 ]; then
     tool_options="$tool_options --allow-clock-set"
     tool_caps=CAP_SYS_TIME
 fi
+if [ "$checkpoint_quiesce" -eq 1 ]; then
+    tool_options="$tool_options --allow-checkpoint-quiesce"
+    tool_caps="$tool_caps CAP_SYS_ADMIN"
+fi
 printf '[Service]\nExecStart=\nExecStart=/opt/nanabox-gns/nanabox-guest-tool --serve%s\nCapabilityBoundingSet=\nCapabilityBoundingSet=%s\n' "$tool_options" "$tool_caps" > "$build_dir/tool-options.conf"
+if [ "$checkpoint_quiesce" -eq 1 ]; then
+    # The guest freeze supervisor uses only inherited mount descriptors and
+    # memory pipes. It must see the actual writable guest mounts, rather than
+    # systemd's read-only service view. Keep its independent helper alive during
+    # service stop so parent EOF can always trigger its normal reverse thaw.
+    printf 'ProtectSystem=false\nProtectHome=false\nKillMode=process\nTimeoutStopSec=45\n' >> "$build_dir/tool-options.conf"
+fi
 install -o root -g root -m 0644 "$build_dir/tool-options.conf" /etc/systemd/system/nanabox-guest-tool.service.d/50-options.conf
 if [ "$dns" -eq 1 ]; then
     options="$options --dns-tunnel"

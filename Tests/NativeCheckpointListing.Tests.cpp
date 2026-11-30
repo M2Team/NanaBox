@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "NativeCheckpointListing.h"
+#include "NativeCheckpointGraph.h"
 #include <cstdio>
 #include <iostream>
 #include <stdexcept>
@@ -110,6 +111,69 @@ namespace
             auto TooLarge = Catalog(1); TooLarge["Checkpoints"][0]["Name"] = std::string(4097, 'x');
             (void)NanaBox::BuildNativeCheckpointManagementPage(TooLarge, 0);
         }), "name beyond the 4096-byte model limit fails closed");
+    }
+
+    void TestGraphRemovalProjection()
+    {
+        auto A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        auto B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        auto C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+        auto D = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+        auto E = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+        auto F = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+        auto CatalogValue = Json{
+            {"Version", 1}, {"Revision", 44}, {"OwnerConfiguration", "synthetic-owner"},
+            {"CurrentParentId", D}, {"LastOperationId", "prior-operation"},
+            {"ActiveDisks", Json::array({Json{{"ControllerId", "ctl"}, {"Path", "synthetic-active.vhdx"}}})},
+            {"Checkpoints", Json::array({
+                Json{{"Id", A}, {"ParentId", ""}, {"Name", "root"}, {"Disks", Json::array({"root-disk"})}},
+                Json{{"Id", B}, {"ParentId", A}, {"Name", "remove-one"}, {"Disks", Json::array({"removed-disk"})}},
+                Json{{"Id", C}, {"ParentId", A}, {"Name", "sibling"}, {"Disks", Json::array({"sibling-disk"})}},
+                Json{{"Id", D}, {"ParentId", B}, {"Name", "current"}, {"Disks", Json::array({"current-disk"})}},
+                Json{{"Id", E}, {"ParentId", ""}, {"Name", "other-root"}, {"Disks", Json::array({"other-root-disk"})}},
+                Json{{"Id", F}, {"ParentId", E}, {"Name", "external-sibling"}, {"Disks", Json::array({"external-disk"})}}
+            })}
+        };
+
+        auto Single = NanaBox::PlanNativeCheckpointGraphRemoval(CatalogValue, B, false);
+        auto SingleEntries = Single.Catalog.at("Checkpoints");
+        auto Find = [](Json const& Entries, std::string const& Id) -> Json const&
+        {
+            for (auto const& EntryValue : Entries)
+                if (NanaBox::NormalizeCheckpointTreeId(EntryValue.at("Id").get<std::string>()) == Id)
+                    return EntryValue;
+            throw std::runtime_error("Expected checkpoint was absent");
+        };
+        Check(Single.Removed == std::vector<std::string>{B} && SingleEntries.size() == 5,
+            "single-node graph removal removes only the selected checkpoint");
+        Check(Find(SingleEntries, D).at("ParentId") == A && Single.Catalog.at("CurrentParentId") == D,
+            "single-node removal reparents child while preserving a surviving current checkpoint");
+        Check(Find(SingleEntries, C) == Find(CatalogValue.at("Checkpoints"), C) &&
+            Find(SingleEntries, E) == Find(CatalogValue.at("Checkpoints"), E) &&
+            Find(SingleEntries, F) == Find(CatalogValue.at("Checkpoints"), F),
+            "surviving sibling branch payloads remain unchanged");
+        Check(Single.Catalog.at("Revision") == CatalogValue.at("Revision") &&
+            Single.Catalog.at("OwnerConfiguration") == CatalogValue.at("OwnerConfiguration") &&
+            Single.Catalog.at("ActiveDisks") == CatalogValue.at("ActiveDisks") &&
+            Single.Catalog.at("LastOperationId") == CatalogValue.at("LastOperationId"),
+            "graph planning changes only checkpoint ancestry and current-parent fields");
+
+        auto Subtree = NanaBox::PlanNativeCheckpointGraphRemoval(CatalogValue, B, true);
+        auto SubtreeEntries = Subtree.Catalog.at("Checkpoints");
+        Check(Subtree.Removed.size() == 2 && SubtreeEntries.size() == 4 &&
+            Subtree.Catalog.at("CurrentParentId") == A &&
+            Find(SubtreeEntries, C) == Find(CatalogValue.at("Checkpoints"), C) &&
+            Find(SubtreeEntries, E) == Find(CatalogValue.at("Checkpoints"), E) &&
+            Find(SubtreeEntries, F) == Find(CatalogValue.at("Checkpoints"), F),
+            "subtree removal retains unrelated branches and moves current parent to surviving ancestor");
+        Check(Rejects([&] { (void)NanaBox::PlanNativeCheckpointGraphRemoval(CatalogValue, "missing", false); }),
+            "graph removal rejects a missing checkpoint identity");
+        Check(Rejects([&]
+        {
+            auto Duplicate = CatalogValue;
+            Duplicate["Checkpoints"].push_back(Duplicate["Checkpoints"][0]);
+            (void)NanaBox::PlanNativeCheckpointGraphRemoval(Duplicate, B, false);
+        }), "graph removal rejects a malformed duplicate-ID catalog");
     }
 
     Json MakeResponse(Json CatalogValue, std::uint32_t Offset, bool Complete, Json Instance = Json::object())
@@ -228,6 +292,7 @@ int main()
     {
         TestEmptyAndPageBoundaries();
         TestProjectionAndByteBudgets();
+    TestGraphRemovalProjection();
         TestReaderAndSharedBudget();
         TestInvalidPagesFailClosed();
     }

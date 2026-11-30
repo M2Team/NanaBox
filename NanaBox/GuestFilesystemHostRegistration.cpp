@@ -1,6 +1,7 @@
 ﻿#include "pch.h"
 #include "GuestFilesystemHostRegistration.h"
 #include "GuestFilesystemNamespaceLock.h"
+#include "../GuestTool/GuestFilesystemWinFspStartupAccess.h"
 #include "../GuestTool/GuestFilesystemSessionSupport.h"
 #include <ShlObj.h>
 #include <npapi.h>
@@ -72,18 +73,23 @@ namespace
     }
 }
 
-void NanaBox::EnsureGuestFilesystemHostRegistration()
+void NanaBox::EnsureGuestFilesystemHostRegistration(bool repair)
 {
     if(!::IsUserAnAdmin())throw winrt::hresult_access_denied();
     GuestFilesystemNamespaceLock lock;
-    if(auto existing=Session::Open(Session::InstallationRoot,true);existing.Value){Verify(existing);return;}
-    auto image=Hosted::Image(::GetCurrentProcess());auto sourcePin=WinFsp::GuestProfiles(nullptr,image).PinExecutable();
+    std::wstring image;
+    if(auto existing=Session::Open(Session::InstallationRoot,true);existing.Value)
+    {Verify(existing);if(!repair)return;image=Session::Read(existing,L"Host");}
+    else
+    {if(repair)throw winrt::hresult_illegal_method_call(L"Install protected host support before requesting repair.");image=Hosted::Image(::GetCurrentProcess());}
+    auto sourcePin=WinFsp::GuestProfiles(nullptr,image).PinExecutable();
     auto directory=std::filesystem::path(image).parent_path();auto frontend=(directory/L"nanabox-plan9-winfsp.exe").wstring();
     auto agent=(directory/L"NanaBox.GuestFilesystem.Session.exe").wstring();auto desktop=(directory/L"NanaBox.DesktopHost.exe").wstring();
     auto frontendPin=WinFsp::GuestProfiles(nullptr,frontend).PinExecutable();auto agentPin=WinFsp::GuestProfiles(nullptr,agent).PinExecutable();
     auto desktopPin=WinFsp::GuestProfiles(nullptr,desktop).PinExecutable();
     // Verify the real installed WinFsp before publishing automatic startup.
     (void)Session::WinFspModule();
+    if(repair)GuestFilesystemRpc::EnsureWinFspStartupAccess(Session::WinFspModule());
     wchar_t classText[39]{};winrt::check_bool(::StringFromGUID2(Session::ClassId,classText,ARRAYSIZE(classText))!=0);
     auto classPath=std::wstring(L"SOFTWARE\\Classes\\CLSID\\")+classText;
     auto applicationPath=std::wstring(L"SOFTWARE\\Classes\\AppID\\")+classText;

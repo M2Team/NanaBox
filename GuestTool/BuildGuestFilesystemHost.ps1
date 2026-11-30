@@ -64,6 +64,7 @@ if ($NetworkType) {
 }
 Copy-Item -LiteralPath (Join-Path $repository 'Documents\GuestFilesystemNamespace.md') -Destination $OutputDirectory
 Copy-Item -LiteralPath (Join-Path $repository 'Documents\GuestFilesystemDesktop.md') -Destination $OutputDirectory
+Copy-Item -LiteralPath (Join-Path $repository 'Documents\GuestFilesystemHostMaintenance.md') -Destination $OutputDirectory
 Copy-Item -LiteralPath (Join-Path $repository 'Documents\GuestFilesystem.md') -Destination (Join-Path $OutputDirectory 'GuestFilesystem.md')
 Copy-Item -LiteralPath (Join-Path $repository 'License.md') -Destination $OutputDirectory
 Copy-Item -LiteralPath (Join-Path $repository 'Documents\GuestFilesystemThirdPartyNotices.md') -Destination $OutputDirectory
@@ -82,7 +83,7 @@ foreach ($dependency in $projectMetadata.SelectNodes("//*[local-name()='PackageR
 # credentials, guest configurations, logs or developer installation paths.
 $allowed = @('NanaBox.exe','NanaBox.DesktopHost.exe','resources.pri','nanabox-plan9-winfsp.exe','NanaBox.GuestFilesystem.Session.exe',
     'Mile.Xaml.Styles.SunValley.xbf','RegisterGuestFilesystemMount.ps1','RegisterGuestFilesystemNamespace.ps1','InstallGuestFilesystemHost.ps1',
-    'GuestFilesystemNamespace.md','GuestFilesystemDesktop.md','GuestFilesystem.md','License.md','GuestFilesystemThirdPartyNotices.md')
+    'GuestFilesystemNamespace.md','GuestFilesystemDesktop.md','GuestFilesystemHostMaintenance.md','GuestFilesystem.md','License.md','GuestFilesystemThirdPartyNotices.md')
 $allowed += @($projectMetadata.SelectNodes("//*[local-name()='PackageReference']") | ForEach-Object {
     if ([string]$_.Include -match '^Mile\.[A-Za-z0-9.]+$') { [string]$_.Include + '.License.md' }
 })

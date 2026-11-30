@@ -1,4 +1,6 @@
 ﻿# Run in the Windows guest as administrator.
+#requires -Version 7.0
+#requires -RunAsAdministrator
 param(
     [switch]$EnableFileExchange,
     [switch]$AllowClockSet,
@@ -7,9 +9,60 @@ param(
     [string]$NativeExecutable,
     [switch]$EnableGuestFilesystem,
     [switch]$AllowGuestFilesystemWrite,
-    [string]$FilesystemExecutable
+    [string]$FilesystemExecutable,
+    [switch]$EnableCheckpointQuiesce,
+    [string]$CheckpointVssExecutable
 )
 $ErrorActionPreference = 'Stop'
+if ($CheckpointVssExecutable -and -not $EnableCheckpointQuiesce) {
+    throw 'A checkpoint VSS executable requires -EnableCheckpointQuiesce.'
+}
+function Open-ProtectedCheckpointInstaller([string]$Path) {
+    $trusted=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $current=[IO.Path]::GetFullPath($Path); $depth=0
+    while ($current) {
+        $item=Get-Item -LiteralPath $current -Force
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($depth -eq 0 -and $item.PSIsContainer)) {
+            throw 'Checkpoint setup requires a regular protected installer without linked ancestors.'
+        }
+        $acl=Get-Acl -LiteralPath $current
+        if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
+            throw 'The checkpoint installer or an ancestor has an untrusted owner.'
+        }
+        $mutation=[Security.AccessControl.FileSystemRights]'WriteData,WriteExtendedAttributes,WriteAttributes,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
+        if ($depth -le 1) { $mutation=$mutation -bor [Security.AccessControl.FileSystemRights]::AppendData }
+        foreach ($ace in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+            if ($ace.AccessControlType -eq 'Allow' -and -not ($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+                ($ace.FileSystemRights -band $mutation) -and $ace.IdentityReference.Value -notin $trusted) {
+                throw 'The checkpoint installer or an ancestor permits untrusted modification.'
+            }
+        }
+        if (++$depth -gt 128) { throw 'The checkpoint installer path is too deep.' }
+        $parent=[IO.Directory]::GetParent($current); if (-not $parent) { break }; $current=$parent.FullName
+    }
+    return [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+}
+if ($EnableCheckpointQuiesce) {
+    if (-not [Environment]::Is64BitProcess) { throw 'Use native 64-bit PowerShell for checkpoint setup.' }
+    $checkpointArchitecture=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    if (-not $CheckpointVssExecutable) {
+        $CheckpointVssExecutable=switch ($checkpointArchitecture) {
+            X64 { Join-Path $PSScriptRoot 'nanabox-guest-vss.exe' }
+            Arm64 { Join-Path $PSScriptRoot 'arm64\nanabox-guest-vss.exe' }
+            default { throw 'Checkpoint quiescing requires a supported native Windows guest architecture.' }
+        }
+    }
+    $checkpointSource=Get-Item -LiteralPath $CheckpointVssExecutable -Force
+    if ($checkpointSource.PSIsContainer -or ($checkpointSource.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Provide a regular native guest VSS provider executable.'
+    }
+    $CheckpointVssExecutable=$checkpointSource.FullName
+    $checkpointInstaller=Join-Path $PSScriptRoot 'InstallWindowsGuestCheckpoint.ps1'
+    $checkpointInstallerPin=Open-ProtectedCheckpointInstaller $checkpointInstaller
+    try { & $checkpointInstaller -Executable $CheckpointVssExecutable }
+    finally { $checkpointInstallerPin.Dispose() }
+    # Registration does not freeze volumes or prove writer consistency.
+}
 if (($AllowGuestFilesystemWrite -or $FilesystemExecutable) -and -not $EnableGuestFilesystem) {
     throw 'Guest filesystem options require -EnableGuestFilesystem.'
 }
@@ -87,6 +140,7 @@ if ($EnableFileExchange) {
 }
 if ($AllowClockSet) { $nativeArgs += ' --allow-clock-set' }
 if ($EnableUnicodeInput) { $nativeArgs += ' --allow-unicode-input' }
+if ($EnableCheckpointQuiesce) { $nativeArgs += ' --allow-checkpoint-quiesce' }
 
 $networkService = Get-Service -Name 'NanaBoxGuestNetwork' -ErrorAction SilentlyContinue
 if ($networkService -and $networkService.Status -ne 'Stopped') {

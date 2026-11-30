@@ -1,6 +1,6 @@
 ﻿# Guest filesystem access
 
-Guest filesystem access is under development. The active implementation reuses the existing WinFSP/FUSE frontend (`GuestTool/WinFspPlan9.cpp`), the existing binary 9P2000.L client (`GuestTool/Plan9Client.h`), and the `hugelgupf/p9` server library. Guest file operations use Go's `os.Root` API. It does not implement a new filesystem driver or a new wire protocol.
+Guest filesystem access is under development. The implementation uses the WinFsp native filesystem API for brokered per-VM UNC access, retains the FUSE frontend for direct/legacy mounts (`GuestTool/WinFspPlan9.cpp`), the existing binary 9P2000.L client (`GuestTool/Plan9Client.h`), and the `hugelgupf/p9` server library. Guest file operations use Go's `os.Root` API. It does not implement a new filesystem driver or a new wire protocol.
 
 The guest filesystem settings page separates saved preferences from host
 authorization. Its host authorization card reads the default protected runtime
@@ -317,14 +317,24 @@ removes permanently signaled owner/policy notifications while waiting for child
 exit. The default startup budget is
 30 seconds. RequestStop uses the existing client unmount event; Busy reports a
 refused unmount while handles remain open. Control code must honor that result
-before requesting a forced Launcher stop. Mount targets are automatic (`*`) or
-an unused drive letter; arbitrary host directory mount targets are not accepted.
+before requesting a forced Launcher stop. Brokered native UNC targets require
+`*`; an explicit drive letter is rejected instead of silently ignored. Legacy
+mounts can select an unused drive letter. Arbitrary host directory mount targets
+are not accepted by the brokered path.
+
+The brokered decoder uses the official WinFsp NET filesystem API with the
+approved per-VM UNC prefix. It starts the filesystem dispatcher without calling
+`FspFileSystemSetMountPoint`; it does not request a drive letter through the
+Launcher's general device-mapping pipe. Direct/legacy mounts retain their FUSE
+backend. Optional desktop drive mapping requires a separate session operation.
 
 The frontend's `--ready-event NAME` is an **initialization notification**. It is
-signaled only after the 9P setup and FUSE initialization have succeeded. FUSE may
-publish the Windows namespace afterward. `IsInitialized` therefore does not mean
-a drive or UNC share is already accessible; a frontend must separately verify
-mount visibility before displaying a mounted state.
+signaled after 9P setup and native dispatcher startup (or FUSE initialization for
+legacy mounts). It does not prove that a client can access the Windows namespace.
+A frontend must separately verify UNC visibility before displaying a mounted
+state. Legacy loopback tests alone do not validate the brokered native backend;
+real guest read/write, read-only denial, busy shutdown and revocation have
+separate validation gates.
 
 The decoder token's default object DACL grants full access only to SYSTEM, its
 user and its own derived restriction. The token object's capability ACE remains
@@ -577,8 +587,13 @@ waits on or consumes Stop/Busy notifications. Missing startup events mean
 disappears during the query reports `NotRunning`. This advisory snapshot does
 not bind a runtime epoch, enumerate a mount path, or prove filesystem access.
 
-The confined volume descriptor contains SYSTEM, the actual user and the exact
-decoder restriction. Both restricted-token access checks must succeed. A
+The confined volume descriptor has explicit SYSTEM owner and primary group,
+with a DACL containing SYSTEM, the actual user and the exact decoder restriction.
+The owner/group fields are required by Windows `AccessCheck`; a DACL-only
+descriptor can pass `IsValidSecurityDescriptor` and still fail access checks with
+error 1338. Tests pass the generated descriptor directly without injecting missing
+trustees. SYSTEM ownership avoids granting the user implicit owner rights.
+Both restricted-token access checks must succeed. A
 user-only ACL denies the decoder; broad Users/Everyone rights would admit other
 restrictions. Read-only/read-write AccessCheck tests cover the original user,
 matching decoder and a different capability. This does not prove real WinFsp
@@ -609,6 +624,16 @@ loading, 5 transport setup, 6 9P attach, 7 root metadata/options, 8 filesystem
 loop and 9 filesystem initialization. These codes contain no paths, identities
 or guest bytes. Successful background authorization polls restore the host's
 previous stage, so a later decoder failure is not mislabeled as status conversion.
+
+The SYSTEM filesystem host also writes a failed stage, numeric error code and
+process ID to the local Application event log under source
+`NanaBox.GuestFilesystem`, event 1001. Launcher startup can otherwise discard
+standard error. These diagnostics contain no profile, account, alias, filesystem
+path or guest text and are not authorization evidence. Inspect the event's
+insertion strings when a message resource is unavailable; a friendly Event Viewer
+message resource remains a packaging requirement. A successful Launcher start
+only acknowledges process creation and does not establish initialization or UNC
+access.
 
 WinFsp startup also uses a dedicated, fixed restricting capability derived by
 Windows. The decoder retains Users, Everyone and its unique per-process

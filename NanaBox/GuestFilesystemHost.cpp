@@ -42,6 +42,19 @@ int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
         // account, guest alias, filesystem path, or request contents.
         std::fprintf(stderr,"Guest filesystem host failed at %s: 0x%08lX\n",stage.load(),code);
         std::fflush(stderr);
+        // Launcher-owned processes may have no readable stderr. Retain the
+        // same bounded, host-authored stage/code in the local Application log;
+        // no profile, account, alias, path or guest-provided text is included.
+        auto source=::RegisterEventSourceW(nullptr,L"NanaBox.GuestFilesystem");
+        if(source)
+        {
+            char message[256]{};
+            std::snprintf(message,sizeof(message),"Guest filesystem host failed at %.160s: 0x%08lX (process %lu)",
+                stage.load(),code,::GetCurrentProcessId());
+            char const* strings[]{message};
+            (void)::ReportEventA(source,EVENTLOG_ERROR_TYPE,0,1001,nullptr,1,0,strings,nullptr);
+            (void)::DeregisterEventSource(source);
+        }
         return static_cast<int>(code);
     };
     try
@@ -114,8 +127,17 @@ int NanaBox::RunGuestFilesystemHost(int Count,wchar_t** Values) noexcept
         // WinFsp's volume creation opens SCM even while its driver is running.
         // Keep the decoder confined; prepare only the dedicated startup SID's
         // exact service rights, using the protected registered runtime module.
+        stage="registered WinFsp runtime loading";
+        auto winFsp=GuestFilesystemSession::WinFspModule();
         stage="restricted WinFsp startup access";
-        EnsureWinFspStartupAccess(GuestFilesystemSession::WinFspModule());
+        try {EnsureWinFspStartupAccess(winFsp);}
+        catch(Error const& error)
+        {
+            // This policy routine throws only fixed host-authored operation
+            // labels and numeric codes. Preserve its precise failing check;
+            // do not apply this to exceptions containing guest/runtime data.
+            stage.store(error.what());return failed(error.Code);
+        }
         stage="restricted decoder creation";
         BrokerSession session(identity.Process.Value,std::move(*isolation),std::move(image),approved,read,args.Mount);
         stage="filesystem session";

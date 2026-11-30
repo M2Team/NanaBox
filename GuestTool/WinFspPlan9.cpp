@@ -23,6 +23,13 @@ typedef NTSTATUS* PNTSTATUS;
 #include <set>
 #include <shared_mutex>
 #include <thread>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <vector>
+#include <algorithm>
+#include <cstring>
+#include <iterator>
 #include "Plan9Client.h"
 #include "WddmMapping.h"
 #include "WinFspLauncher.h"
@@ -249,7 +256,14 @@ namespace
         }
         void Mutable()const{if(ReadOnly)throw RemoteError(30);}
     };
-    Context& Ctx(){return *static_cast<Context*>(fuse_get_context()->private_data);}
+    thread_local Context* NativeContext=nullptr;
+    Context& Ctx()
+    {
+        if(NativeContext)return *NativeContext;
+        auto context=fuse_get_context();
+        if(!context||!context->private_data)throw ProtocolError("Missing filesystem request context");
+        return *static_cast<Context*>(context->private_data);
+    }
     struct OpenFile
     {
         Client::Fid Id;
@@ -490,6 +504,19 @@ namespace
             Ctx().P9.Setattr(f.Id,8,0,static_cast<std::uint64_t>(length));return 0;
         });
     }
+    int Foverwrite(fuse_file_info* fi,UINT32 attributes,bool replace)
+    {
+        return Guard([&]{
+            Ctx().Mutable();auto& file=File(fi);
+            if(!file.Writable||file.Directory)throw RemoteError(22);
+            auto stats=Ctx().P9.Getattr(file.Id);auto mode=stats.Mode&0777u;
+            if(attributes&FILE_ATTRIBUTE_READONLY)mode&=~0222u;
+            else if(replace)mode|=0200u;
+            // Apply the mode and empty EOF through the open fid. An overwrite
+            // merges attributes unless WinFsp explicitly requests replacement.
+            Ctx().P9.Setattr(file.Id,9,mode,0);return 0;
+        });
+    }
     int Chmod(char const* path,fuse_mode_t mode)
     {return Guard([&]{Ctx().Mutable();auto f=Ctx().P9.Walk(Path(path));Ctx().P9.Setattr(f,1,mode&0777u);return 0;});}
     int Utimens(char const* path,fuse_timespec const times[2])
@@ -513,20 +540,15 @@ namespace
             return 0;
         });
     }
-    void* Init(fuse_conn_info* conn)
+    void StartFilesystemWatch(Context& ctx,std::function<void()> exit)
     {
-        auto& ctx=Ctx();
         ctx.Wire.Stage("filesystem-init");
-        if(ctx.ReadOnly)conn->want|=conn->capable&FSP_FUSE_CAP_READ_ONLY;
-        auto fs=fuse_get_context()->fuse;
-        try
-        {
             if(!ctx.HcsServer)
             {
                 // Standard guest servers bound idle connections. Keep the
                 // mounted session alive using existing read-only 9P requests;
                 // do not weaken server deadlines or invent a control protocol.
-                ctx.KeepAlive=std::thread([&ctx,fs]{
+                ctx.KeepAlive=std::thread([&ctx,exit]{
                     while(WaitForSingleObject(ctx.Done.Value,10000)==WAIT_TIMEOUT)
                     {
                         try
@@ -540,7 +562,7 @@ namespace
                         {
                             ctx.StartFailed=true;
                             ctx.Wire.Stage("keepalive-failed");
-                            fuse_exit(fs);
+                            exit();
                             return;
                         }
                     }
@@ -548,7 +570,7 @@ namespace
             }
             if(ctx.Stop.Value)
             {
-                ctx.Watch=std::thread([&ctx,fs]{
+                ctx.Watch=std::thread([&ctx,exit]{
                     HANDLE events[]={ctx.Done.Value,ctx.Stop.Value};
                     while(WaitForMultipleObjects(2,events,FALSE,INFINITE)==WAIT_OBJECT_0+1)
                     {
@@ -560,13 +582,19 @@ namespace
                         }
                         ctx.Closing=true;
                         lock.unlock();
-                        fuse_exit(fs);
+                        exit();
                         break;
                     }
                 });
             }
             if(ctx.Ready.Value&&!SetEvent(ctx.Ready.Value))throw ProtocolError("Cannot publish filesystem readiness");
-        }
+    }
+    void* Init(fuse_conn_info* conn)
+    {
+        auto& ctx=Ctx();
+        if(ctx.ReadOnly)conn->want|=conn->capable&FSP_FUSE_CAP_READ_ONLY;
+        auto fs=fuse_get_context()->fuse;
+        try{StartFilesystemWatch(ctx,[fs]{fuse_exit(fs);});}
         catch(...){ctx.StartFailed=true;fuse_exit(fs);}
         return &ctx;
     }
@@ -582,6 +610,7 @@ namespace
         ops.truncate=Truncate;ops.ftruncate=Ftruncate;ops.chmod=Chmod;ops.utimens=Utimens;
         return ops;
     }
+#include "WinFspPlan9Native.inl"
 }
 
 int wmain(int argc,wchar_t** argv)
@@ -783,6 +812,8 @@ int wmain(int argc,wchar_t** argv)
             else throw ProtocolError("Unknown 9P option");
         }
         if(stopEvent.empty()!=busyEvent.empty())throw ProtocolError("Both mount control events are required");
+        if(!brokerEndpoint.empty()&&mount!="*")
+            throw ProtocolError("A brokered UNC filesystem requires '*' as its mount target; map optional drive letters from the desktop session");
         startupPhase=3;
         if(guest)NanaBox::WinFsp::Launcher::RequireDecoderContext();
         if(!brokerEndpoint.empty())
@@ -806,6 +837,16 @@ int wmain(int argc,wchar_t** argv)
         startupPhase=7;
         ctx.Wire.Stage("root-metadata");
         {auto root=ctx.P9.Walk("/");auto a=ctx.P9.Getattr(root);if(!Directory(a))throw ProtocolError("9P root is not a directory");ctx.Gid=a.Gid;}
+        if(!brokerEndpoint.empty())
+        {
+            // The brokered filesystem is a NET volume reached by its approved
+            // UNC prefix. Drive mappings belong to the ordinary desktop client;
+            // the confined decoder does not call the general Launcher service.
+            startupPhase=8;
+            NativePlan9Filesystem filesystem(ctx,volumeAlias,CallerFileSecurity(readOnly,true));
+            filesystem.Run();
+            return ctx.StartFailed?startupFailure(9):0;
+        }
         auto options=std::string("uid=-1,gid=-1,FileInfoTimeout=0,DirInfoTimeout=0,FileSystemName=NanaBox9P,volname=NanaBox9P-")+std::to_string(GetCurrentProcessId());
         if(!volumeAlias.empty())options+=",VolumePrefix=/vm$/"+volumeAlias;
         if(allUsers)options+=readOnly?",FileSecurity=D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)":",FileSecurity=D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1301bf;;;BU)";

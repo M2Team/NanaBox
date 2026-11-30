@@ -39,6 +39,12 @@ namespace NanaBox
         if (!RuntimeConfigurationPath.empty())
             Data->RuntimeConfigurationPath = winrt::to_string(winrt::hstring(RuntimeConfigurationPath));
         auto Operations = std::make_shared<SettingsHostOperations>();
+        Operations->GuestFilesystemMaintenance=[](std::string const& action)
+        {
+            if(action!="Repair"&&action!="Uninstall")throw winrt::hresult_invalid_argument();
+            return Json{{"Version",1},{"Success",true},{"Action",action},{"Synthetic",true},
+                {"InstalledFilesRetained",true},{"RuntimeServiceRemoved",false},{"GuestApprovalsChanged",false}}.dump(2);
+        };
         Operations->RuntimeServiceAction = [Data](std::string const& Input) -> std::string
         {
             // Only the explicit configuration-editor fixture gets an in-memory

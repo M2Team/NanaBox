@@ -204,23 +204,17 @@ namespace
         ~VolumeDescriptor() { if (Value) ::LocalFree(Value); }
     };
 
-    VolumeDescriptor ParseVolumeSecurity(std::string const& Sddl, PSID Owner)
+    VolumeDescriptor ParseVolumeSecurity(std::string const& Sddl)
     {
         VolumeDescriptor Result;
-        PSECURITY_DESCRIPTOR Relative = nullptr;
-        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorA(Sddl.c_str(), SDDL_REVISION_1, &Relative, nullptr))
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorA(Sddl.c_str(), SDDL_REVISION_1, &Result.Value, nullptr))
             throw std::runtime_error("Cannot parse generated synthetic volume security descriptor");
-        struct RelativeOwner { PSECURITY_DESCRIPTOR Value; ~RelativeOwner() { if (Value) ::LocalFree(Value); } } RelativeGuard{Relative};
-        BOOL Present = FALSE, Defaulted = FALSE; PACL Dacl = nullptr;
-        if (!::GetSecurityDescriptorDacl(Relative, &Present, &Dacl, &Defaulted) || !Present || !Dacl)
-            throw std::runtime_error("Cannot read generated synthetic volume DACL");
-        Result.Value = static_cast<PSECURITY_DESCRIPTOR>(::LocalAlloc(LPTR, SECURITY_DESCRIPTOR_MIN_LENGTH));
-        if (!Result.Value || !::InitializeSecurityDescriptor(Result.Value, SECURITY_DESCRIPTOR_REVISION) ||
-            !::SetSecurityDescriptorOwner(Result.Value, Owner, FALSE) ||
-            !::SetSecurityDescriptorGroup(Result.Value, Owner, FALSE) ||
-            !::SetSecurityDescriptorDacl(Result.Value, TRUE, Dacl, FALSE) ||
-            !::IsValidSecurityDescriptor(Result.Value))
-            throw std::runtime_error("Cannot initialize absolute synthetic volume security descriptor");
+        BOOL Present = FALSE, Defaulted = FALSE; PACL Dacl = nullptr; PSID Owner = nullptr, Group = nullptr;
+        if (!::IsValidSecurityDescriptor(Result.Value) ||
+            !::GetSecurityDescriptorOwner(Result.Value, &Owner, &Defaulted) || !Owner ||
+            !::GetSecurityDescriptorGroup(Result.Value, &Group, &Defaulted) || !Group ||
+            !::GetSecurityDescriptorDacl(Result.Value, &Present, &Dacl, &Defaulted) || !Present || !Dacl)
+            throw std::runtime_error("Generated volume descriptor must contain valid owner, group, and DACL");
         return Result;
     }
 
@@ -247,19 +241,41 @@ namespace
         TokenGuard OtherImpersonation{Impersonation(OtherDecoder.Get())};
         TokenGuard UserImpersonation{Impersonation(Source)};
 
+        // Regression for the original bug: a D:P-only self-relative descriptor
+        // has no owner/group, so AccessCheck rejects it even though the DACL is valid.
+        VolumeDescriptor MissingTrustees;
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorA("D:P(A;;FA;;;SY)(A;;0x1200a9;;;SY)",
+                SDDL_REVISION_1, &MissingTrustees.Value, nullptr))
+            throw std::runtime_error("Cannot create owner/group regression baseline descriptor");
+        bool MissingTrusteesRejected = false;
+        try { (void)Allowed(MissingTrustees.Value, OwnImpersonation.Value, FILE_READ_DATA, "owner/group regression baseline"); }
+        catch (std::runtime_error const& Error)
+        { MissingTrusteesRejected = std::string(Error.what()).find("1338") != std::string::npos; }
+        Check(MissingTrusteesRejected, "AccessCheck rejects otherwise valid volume DACL without owner/group");
+
         auto ReadOnlySddl = VolumeFileSecurity(Decoder.Get(), true, true);
-        auto ReadOnly = ParseVolumeSecurity(ReadOnlySddl, Decoder.UserIdentity());
+        auto ReadOnly = ParseVolumeSecurity(ReadOnlySddl);
+        PSID DescriptorOwner = nullptr, DescriptorGroup = nullptr; BOOL Defaulted = FALSE;
+        auto SystemSid = ParseSid(L"S-1-5-18"); SidGuard SystemSidGuard{SystemSid};
+        Check(::GetSecurityDescriptorOwner(ReadOnly.Value, &DescriptorOwner, &Defaulted) && DescriptorOwner &&
+            ::EqualSid(DescriptorOwner, SystemSid), "confined volume owner is SYSTEM");
+        Check(::GetSecurityDescriptorGroup(ReadOnly.Value, &DescriptorGroup, &Defaulted) && DescriptorGroup &&
+            ::EqualSid(DescriptorGroup, SystemSid), "confined volume primary group is SYSTEM");
         Check(Allowed(ReadOnly.Value, OwnImpersonation.Value, FILE_READ_DATA, "confined read-only read"),
             "confined decoder can read its read-only volume");
         Check(!Allowed(ReadOnly.Value, OwnImpersonation.Value, FILE_WRITE_DATA, "confined read-only write"),
             "confined decoder cannot write its read-only volume");
+        Check(!Allowed(ReadOnly.Value, OwnImpersonation.Value, WRITE_DAC, "confined read-only WRITE_DAC"),
+            "confined decoder cannot change read-only volume DACL as owner");
+        Check(!Allowed(ReadOnly.Value, OwnImpersonation.Value, WRITE_OWNER, "confined read-only WRITE_OWNER"),
+            "confined decoder cannot change read-only volume owner");
         Check(!Allowed(ReadOnly.Value, OtherImpersonation.Value, FILE_READ_DATA, "other capability read"),
             "same user with a different capability cannot read the confined volume");
         Check(Allowed(ReadOnly.Value, UserImpersonation.Value, FILE_READ_DATA, "original user read"),
             "original user can read the confined volume");
 
         auto ReadWriteSddl = VolumeFileSecurity(Decoder.Get(), false, true);
-        auto ReadWrite = ParseVolumeSecurity(ReadWriteSddl, Decoder.UserIdentity());
+        auto ReadWrite = ParseVolumeSecurity(ReadWriteSddl);
         Check(Allowed(ReadWrite.Value, OwnImpersonation.Value, FILE_READ_DATA, "confined read-write read"),
             "confined decoder can read its read-write volume");
         Check(Allowed(ReadWrite.Value, OwnImpersonation.Value, FILE_WRITE_DATA, "confined read-write write"),
@@ -270,7 +286,7 @@ namespace
         LPWSTR UserText = nullptr;
         if (!::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(UserSid.data())->User.Sid, &UserText))
             throw std::runtime_error("Cannot encode expected legacy volume user SID");
-        std::string Expected = "D:P(A;;FA;;;SY)(A;;0x1200a9;;;";
+        std::string Expected = "O:SYG:SYD:P(A;;FA;;;SY)(A;;0x1200a9;;;";
         for (auto Character : std::wstring_view(UserText)) Expected.push_back(static_cast<char>(Character));
         Expected += ")";
         ::LocalFree(UserText);
@@ -607,6 +623,19 @@ int wmain()
 {
     try
     {
+        using NanaBox::GuestFilesystemRpc::FilesystemSessionExitStatus;
+        Check(FilesystemSessionExitStatus(ERROR_SUCCESS,false,false,ERROR_TIMEOUT)==ERROR_TIMEOUT,
+            "startup timeout remains failure when revoked child exits cleanly");
+        Check(FilesystemSessionExitStatus(ERROR_SUCCESS,false,false,0)==ERROR_PROCESS_ABORTED,
+            "unexpected clean exit before Ready is not success");
+        Check(FilesystemSessionExitStatus(ERROR_ACCESS_DENIED,false,false,0)==ERROR_ACCESS_DENIED,
+            "decoder failure is preserved before Ready");
+        Check(FilesystemSessionExitStatus(ERROR_SUCCESS,true,false,0)==ERROR_SUCCESS,
+            "initialized session clean exit remains success");
+        Check(FilesystemSessionExitStatus(ERROR_SUCCESS,false,true,0)==ERROR_SUCCESS,
+            "explicit owner cancellation before Ready remains clean");
+        Check(FilesystemSessionExitStatus(ERROR_ACCESS_DENIED,false,true,0)==ERROR_ACCESS_DENIED,
+            "decoder failure is not hidden by explicit owner cancellation");
         HANDLE CurrentSource = nullptr;
         if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &CurrentSource))
             throw std::runtime_error("Cannot open standard-user source token");

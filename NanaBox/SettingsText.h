@@ -6,6 +6,13 @@ namespace NanaBox::SettingsText
 {
     struct Entry { std::wstring_view Key; wchar_t const* English; wchar_t const* Chinese; };
     inline constexpr Entry Strings[] = {
+        {L"GuestFilesystemMaintenanceTitle",L"Host support for all accounts",L"所有账户的宿主支持"},
+        {L"GuestFilesystemMaintenanceNote",L"Repair or remove host file access support. These actions affect all accounts. VM data, approvals and the runtime service are retained.",L"修复或移除宿主文件访问支持，操作影响所有账户。虚拟机数据、授权和运行服务将保留。"},
+        {L"GuestFilesystemRepair",L"Repair host support",L"修复宿主支持"},
+        {L"GuestFilesystemUninstall",L"Remove host support",L"移除宿主支持"},
+        {L"GuestFilesystemMaintenanceCancel",L"Cancel",L"取消"},
+        {L"GuestFilesystemRepairConfirm",L"Restore owned host activation, sign-in registration, namespace discovery and startup policy for all accounts? The runtime service must already be installed and running. VM approvals and data are retained.",L"是否为所有账户恢复本程序拥有的宿主激活、登录启动、文件发现和启动策略？运行服务需要已安装并运行。虚拟机授权和数据会保留。"},
+        {L"GuestFilesystemUninstallConfirm",L"Remove host file access support for all accounts? Close guest file handles first. Busy mounts retain a pending operation for retry. VM data, approvals, the runtime service and installed files are retained. No VM shutdown or forced unmount is requested.",L"是否为所有账户移除宿主文件访问支持？请先关闭客体文件句柄。忙碌的挂载会保留待重试操作。虚拟机数据、授权、运行服务和安装文件会保留，不会请求虚拟机关机或强制卸载。"},
         {L"NativeCheckpointTitle",L"NanaBox checkpoints",L"NanaBox 检查点"},
         {L"NativeCheckpointNote",L"Manage the saved configuration's checkpoint tree. Running VMs use their owning connection or runtime service. Restore and consolidation require a stopped VM.",L"管理已保存配置的检查点树。运行中的虚拟机由其连接窗口或运行时服务处理，还原与整理需要先关闭虚拟机。"},
         {L"NativeCheckpointsButton",L"Manage NanaBox checkpoints",L"管理 NanaBox 检查点"},
@@ -1075,6 +1082,10 @@ namespace NanaBox::SettingsText
     };
     struct Binding { wchar_t const* Element; wchar_t const* Property; wchar_t const* Key; };
     inline constexpr Binding Bindings[] = {
+        {L"GuestFilesystemMaintenanceTitle",L"Text",L"GuestFilesystemMaintenanceTitle"},
+        {L"GuestFilesystemMaintenanceNote",L"Text",L"GuestFilesystemMaintenanceNote"},
+        {L"GuestFilesystemRepairText",L"Text",L"GuestFilesystemRepair"},
+        {L"GuestFilesystemUninstallText",L"Text",L"GuestFilesystemUninstall"},
         {L"GuestFilesystemHostTitle", L"Text", L"GuestFilesystemHostTitle"},
         {L"GuestFilesystemHostNote", L"Text", L"GuestFilesystemHostNote"},
         {L"GuestFilesystemHostRefresh", L"Content", L"GuestFilesystemHostRefresh"},

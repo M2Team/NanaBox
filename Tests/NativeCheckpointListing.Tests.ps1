@@ -14,6 +14,7 @@ $runtimeInclude = Join-Path $repository 'NanaBox'
 $source = Join-Path $PSScriptRoot 'NativeCheckpointListing.Tests.cpp'
 foreach ($input in @((Join-Path $jsonInclude 'Mile.Json.h'), $source,
         (Join-Path $runtimeInclude 'NativeCheckpointListing.h'),
+        (Join-Path $runtimeInclude 'NativeCheckpointGraph.h'),
         (Join-Path $runtimeInclude 'CheckpointTree.h'), (Join-Path $runtimeInclude 'CheckpointPolicy.h'))) {
     if (-not (Test-Path -LiteralPath $input -PathType Leaf)) { throw "Required checkpoint listing test input not found: $input" }
 }

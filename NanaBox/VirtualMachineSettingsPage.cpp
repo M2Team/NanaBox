@@ -16,6 +16,7 @@
 #include "RuntimeService.h"
 #include "CheckpointTreeView.h"
 #include "GuestFilesystemProvisioning.h"
+#include "GuestFilesystemHostMaintenance.h"
 #include "NativeCheckpointManagement.h"
 #include "NativeCheckpointListing.h"
 #include "NativeCheckpointPolicyView.h"
@@ -3686,6 +3687,44 @@ namespace winrt::NanaBox::implementation
             if(::NanaBox::SameGuestFilesystemConfiguration(path,this->m_ConfigurationFilePath))this->GuestFilesystemDesktopStatus().Text(message);
         }
         catch(...){/* Owner closed; the separate desktop session keeps its own lifecycle. */}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::GuestFilesystemMaintenanceActionClick(winrt::IInspectable const& sender,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();winrt::apartment_context foreground;
+        if(this->m_GuestFilesystemHostRunning)co_return;
+        auto operations=this->m_HostOperations;auto owner=this->m_WindowHandle;
+        std::string text;bool entered=false,desktopEnabled=false;
+        try
+        {
+            auto action=winrt::to_string(winrt::unbox_value<winrt::hstring>(sender.as<winrt::Windows::UI::Xaml::Controls::Button>().Tag()));
+            if(action!="Repair"&&action!="Uninstall")throw winrt::hresult_invalid_argument();
+            namespace Controls=winrt::Windows::UI::Xaml::Controls;
+            Controls::ContentDialog dialog;dialog.XamlRoot(this->XamlRoot());dialog.Title(winrt::box_value(::GetSettingsString(L"GuestFilesystemMaintenanceTitle")));
+            Controls::TextBlock content;content.Text(::GetSettingsString(action=="Repair"?L"GuestFilesystemRepairConfirm":L"GuestFilesystemUninstallConfirm"));
+            content.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);content.MaxWidth(560);dialog.Content(content);
+            dialog.PrimaryButtonText(::GetSettingsString(action=="Repair"?L"GuestFilesystemRepair":L"GuestFilesystemUninstall"));
+            dialog.CloseButtonText(::GetSettingsString(L"GuestFilesystemMaintenanceCancel"));dialog.DefaultButton(Controls::ContentDialogButton::Close);
+            winrt::Windows::UI::Xaml::Automation::AutomationProperties::SetAutomationId(dialog,L"GuestFilesystemMaintenanceConfirm");
+            if(co_await dialog.ShowAsync()!=Controls::ContentDialogResult::Primary)co_return;
+            if(this->m_GuestFilesystemHostRunning)co_return;
+            desktopEnabled=this->GuestFilesystemDesktopControls().IsEnabled();
+            this->m_GuestFilesystemHostRunning=true;entered=true;this->GuestFilesystemHostControls().IsEnabled(false);
+            this->GuestFilesystemDesktopControls().IsEnabled(false);this->GuestFilesystemMaintenanceControls().IsEnabled(false);
+            this->SetOperationResult(L"GuestToolsResult",::GetSettingsString(L"DiskOperationRunning"));
+            if(operations->RuntimeServiceAction&&!operations->GuestFilesystemMaintenance)
+                throw winrt::hresult_not_implemented(L"The synthetic host backend does not expose maintenance.");
+            co_await winrt::resume_background();
+            auto result=operations->GuestFilesystemMaintenance?nlohmann::json::parse(operations->GuestFilesystemMaintenance(action)):
+                ::NanaBox::LaunchGuestFilesystemHostMaintenance(action=="Repair"?::NanaBox::GuestFilesystemHostMaintenanceAction::Repair:
+                    ::NanaBox::GuestFilesystemHostMaintenanceAction::Uninstall,owner);
+            text=result.dump(2);
+        }
+        catch(...){auto error=Mile::WinRT::ToHResultError();text=nlohmann::json{{"Success",false},{"Error",winrt::to_string(error.message())}}.dump(2);}
+        co_await foreground;
+        if(entered)
+        {this->m_GuestFilesystemHostRunning=false;this->GuestFilesystemHostControls().IsEnabled(true);this->GuestFilesystemDesktopControls().IsEnabled(desktopEnabled);this->GuestFilesystemMaintenanceControls().IsEnabled(true);}
+        if(!text.empty())this->SetOperationResult(L"GuestToolsResult",winrt::to_hstring(text));
     }
 
     void VirtualMachineSettingsPage::GuestFilesystemAccessChanged(winrt::IInspectable const&, winrt::RoutedEventArgs const&)

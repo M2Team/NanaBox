@@ -13,7 +13,7 @@ if ($manifest.Version -ne 1 -or $manifest.Architecture.ToLowerInvariant() -cne $
 $allowed = @('NanaBox.exe','NanaBox.DesktopHost.exe','NanaBox.GuestFilesystem.Session.exe','resources.pri','nanabox-plan9-winfsp.exe',
     'Mile.Xaml.Styles.SunValley.xbf','RegisterGuestFilesystemMount.ps1','RegisterGuestFilesystemNamespace.ps1','InstallGuestFilesystemHost.ps1',
     'NanaBox.GuestFilesystem.NetworkProvider.dll','GuestFilesystemNamespace.package.json',
-    'GuestFilesystemNamespace.md','GuestFilesystemDesktop.md','GuestFilesystem.md','License.md','GuestFilesystemThirdPartyNotices.md')
+    'GuestFilesystemNamespace.md','GuestFilesystemDesktop.md','GuestFilesystemHostMaintenance.md','GuestFilesystem.md','License.md','GuestFilesystemThirdPartyNotices.md')
 $required = @('NanaBox.exe','NanaBox.DesktopHost.exe','NanaBox.GuestFilesystem.Session.exe','nanabox-plan9-winfsp.exe','resources.pri','License.md')
 $selected = @{}
 foreach ($file in $manifest.Files) {

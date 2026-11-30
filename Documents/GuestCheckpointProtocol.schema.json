@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:nanabox:guest-checkpoint:request:v1",
+  "title": "NanaBox GuestTool checkpoint request, protocol version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["Version", "ResourceType", "RequestType", "Settings"],
+  "properties": {
+    "Version": {"const": 1},
+    "ResourceType": {"const": "Checkpoint"},
+    "RequestType": {"enum": ["Query", "Freeze", "Thaw", "Status"]},
+    "Settings": {"type": "object"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"RequestType": {"const": "Query"}}},
+      "then": {"properties": {"Settings": {"type": "object", "maxProperties": 0}}}
+    },
+    {
+      "if": {"properties": {"RequestType": {"const": "Freeze"}}},
+      "then": {"properties": {"Settings": {"$ref": "#/$defs/freeze"}}}
+    },
+    {
+      "if": {"properties": {"RequestType": {"enum": ["Thaw", "Status"]}}},
+      "then": {"properties": {"Settings": {"$ref": "#/$defs/thaw"}}}
+    }
+  ],
+  "$defs": {
+    "epoch": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$", "not": {"const": "00000000-0000-0000-0000-000000000000"}},
+    "nonce": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "freeze": {
+      "type": "object", "additionalProperties": false,
+      "required": ["RuntimeEpoch", "OperationNonce"],
+      "properties": {"RuntimeEpoch": {"$ref": "#/$defs/epoch"}, "OperationNonce": {"$ref": "#/$defs/nonce"}}
+    },
+    "thaw": {
+      "type": "object", "additionalProperties": false,
+      "required": ["RuntimeEpoch", "OperationNonce", "Token"],
+      "properties": {"RuntimeEpoch": {"$ref": "#/$defs/epoch"}, "OperationNonce": {"$ref": "#/$defs/nonce"}, "Token": {"$ref": "#/$defs/nonce"}}
+    }
+  }
+}

@@ -31,7 +31,11 @@ namespace NanaBox::GuestFilesystemRpc
         auto user=information(TokenUser);
         if(user.size()<sizeof(TOKEN_USER))throw Error("Invalid volume security token",ERROR_ACCESS_DENIED);
         auto access=ReadOnly?"0x1200a9":"FA";
-        auto result=std::string("D:P(A;;FA;;;SY)(A;;")+access+";;;"+text(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid)+")";
+        // AccessCheck requires both owner and primary group even when the
+        // self-relative descriptor otherwise passes IsValidSecurityDescriptor.
+        // SYSTEM ownership avoids granting the accessing user implicit owner
+        // rights; access continues to be governed by the existing exact DACL.
+        auto result=std::string("O:SYG:SYD:P(A;;FA;;;SY)(A;;")+access+";;;"+text(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid)+")";
         if(Confined)
         {
             // The volume descriptor must satisfy both token checks. A User-only

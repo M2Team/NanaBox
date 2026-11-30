@@ -1,0 +1,62 @@
+name: Portable Linux guest package
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'GuestTool/GuestTool.cpp'
+      - 'GuestTool/GuestLinuxPlatform.h'
+      - 'GuestTool/GuestServiceSupervisor.cpp'
+      - 'GuestTool/GuestCheckpointQuiesce.h'
+      - 'GuestTool/GuestLinuxRandom.h'
+      - 'GuestTool/Plan9.cpp'
+      - 'GuestTool/FilesystemServer/**'
+      - 'GuestTool/*LinuxGuest*'
+      - 'GuestTool/nanabox-guest-service.sh'
+      - 'Documents/LinuxGuestCompatibility.md'
+      - 'Tests/GuestLinuxRandomTests.cpp'
+      - 'Tests/GuestLinuxRandom.Tests.sh'
+      - 'License.md'
+      - '.github/workflows/LinuxGuestPackage.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: amd64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build native static package and collect redistribution notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/linux-guest-output"
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/linux-guest-output,target=/out" \
+            --workdir /src golang:1.26.11-alpine3.23 sh -eu -c '
+              apk add --no-cache g++ libstdc++-dev musl-dev linux-headers openssl-dev openssl-libs-static boost-dev nlohmann-json python3 pkgconf binutils
+              g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror Tests/GuestLinuxRandomTests.cpp -Wl,--wrap=fstat -o /tmp/guest-linux-random-tests
+              /tmp/guest-linux-random-tests
+              musl_version=$(apk info -v musl | sed -n "s/^musl-\([0-9]*\.[0-9]*\.[0-9]*\)-r[0-9]*$/\1/p")
+              test -n "$musl_version"
+              python3 GuestTool/CollectLinuxGuestLicenses.py --output /out/notices --musl-version "$musl_version"
+              sh GuestTool/BuildLinuxGuestPackage.sh --output /out/linux-guest --license-directory /out/notices
+              tar -czf /out/nanabox-linux-guest.tar.gz -C /out/linux-guest .
+            '
+          test "$(cat "$RUNNER_TEMP/linux-guest-output/linux-guest/architecture.txt")" = '${{ matrix.architecture }}'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nanabox-linux-guest-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/linux-guest-output/nanabox-linux-guest.tar.gz
+          if-no-files-found: error
+          retention-days: 14

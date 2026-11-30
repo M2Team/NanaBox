@@ -31,6 +31,10 @@
     <ClCompile Include="GuestFilesystemInventoryRpcClient.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="GuestFilesystemProvisioning.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="GuestFilesystemHostRegistration.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemHostMaintenance.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemHostMaintenanceLaunch.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemMaintenanceRpcServer.cpp"><Filter>HostCompute</Filter></ClCompile>
+    <ClCompile Include="GuestFilesystemMaintenanceRpcClient.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcServer.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="..\GuestTool\GuestFilesystemRpcMemory.cpp"><Filter>HostCompute</Filter></ClCompile>
     <ClCompile Include="AbsolutePath.cpp" />
@@ -238,6 +242,11 @@
     <ClInclude Include="NativeCheckpointManagerView.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemProvisioning.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemHostRegistration.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemHostMaintenance.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemMaintenanceRpc.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="GuestFilesystemMaintenanceRpcShared.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="..\GuestTool\GuestFilesystemWinFspStartupLock.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="..\GuestTool\GuestFilesystemWinFspStartupRemoval.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemNamespaceLock.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="GuestFilesystemSessionClient.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="..\GuestTool\GuestFilesystemSessionSupport.h"><Filter>HostCompute</Filter></ClInclude>
