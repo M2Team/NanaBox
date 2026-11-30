@@ -6,6 +6,7 @@
 #include <aclapi.h>
 #include <filesystem>
 #include <memory>
+#include <exception>
 
 namespace NanaBox::WinFsp
 {
@@ -21,6 +22,19 @@ namespace NanaBox::WinFsp
         std::vector<std::wstring> Principals;
         bool ReadOnly=true;
     };
+    // A distinct pair for one Windows account. Launcher authorizes classes,
+    // not per-instance owners; sharing a class between users would share stop
+    // and query permissions as well.
+    enum class HostedProfileRole { Bootstrap, Host };
+    struct HostedGuestProfile
+    {
+        std::wstring Id,ManagedId,RuntimeRoot,RuntimeService,UserSid;
+    };
+    struct PreparedHostedGuestProfile
+    {
+        std::wstring BootstrapClass,HostClass,BootstrapCommand,HostCommand;
+        std::wstring BootstrapSecurity,HostSecurity,UserSid;
+    };
     class GuestProfiles
     {
         // ABI of the published WinFsp Launch registry record (launch.h).
@@ -32,6 +46,8 @@ namespace NanaBox::WinFsp
         };
         static_assert(sizeof(Record)==(sizeof(void*)==8?128:80),"WinFsp registry record ABI");
         using SetFunction=LONG (*)(PWSTR,Record const*);
+        using GetFunction=LONG (*)(PWSTR,PWSTR,Record**);
+        using FreeFunction=void (*)(Record*);
         using ListFunction=LONG (*)(PWSTR,PULONG,PULONG);
         static constexpr wchar_t Owner[]=L"NanaBox.GuestFilesystem.v1";
         static constexpr wchar_t ControlOnly[]=L"D:P(A;;WPLC;;;SY)(A;;WPLC;;;BA)";
@@ -166,6 +182,135 @@ namespace NanaBox::WinFsp
                 className=!className;current=zero+1;
             }
             if(!className)throw std::runtime_error("Invalid launcher inventory");
+            // The official Launcher may silently truncate a nonempty inventory
+            // before an arbitrarily long next class/instance tuple. Absence of
+            // this class in that prefix cannot authorize changing its record.
+            if(std::any_of(buffer.begin(),buffer.begin()+bytes/sizeof(wchar_t),[](wchar_t c){return c!=0;}))
+                throw std::runtime_error("Launcher inventory is nonempty and may be truncated; idle cannot be established for this profile");
+        }
+        static std::vector<std::wstring> NormalizePrincipals(std::vector<std::wstring> const& principals)
+        {
+            std::vector<std::wstring> normalized;
+            if(principals.empty()||principals.size()>64)throw std::runtime_error("Specify explicit authorized user SIDs");
+            for(auto const& principal:principals)
+            {
+                Local sid,text;
+                if(principal.empty()||principal.size()>256||principal.find(L'\0')!=std::wstring::npos||
+                    !ConvertStringSidToSidW(principal.c_str(),&sid.Value)||!IsValidSid(sid.Value))
+                    throw std::runtime_error("Invalid authorized user SID");
+                if(IsWellKnownSid(sid.Value,WinWorldSid)||IsWellKnownSid(sid.Value,WinAnonymousSid)||
+                    IsWellKnownSid(sid.Value,WinAuthenticatedUserSid)||IsWellKnownSid(sid.Value,WinBuiltinUsersSid)||
+                    IsWellKnownSid(sid.Value,WinBuiltinGuestsSid)||IsWellKnownSid(sid.Value,WinLocalSystemSid)||
+                    IsWellKnownSid(sid.Value,WinLocalServiceSid)||IsWellKnownSid(sid.Value,WinNetworkServiceSid)||
+                    IsWellKnownSid(sid.Value,WinBuiltinAdministratorsSid))
+                    throw std::runtime_error("Broad or built-in service principals cannot receive guest file access");
+                DWORD nameLength=0,domainLength=0;SID_NAME_USE kind{};
+                LookupAccountSidW(nullptr,sid.Value,nullptr,&nameLength,nullptr,&domainLength,&kind);
+                if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!nameLength||nameLength>65536||domainLength>65536)
+                    throw std::runtime_error("Select an existing Windows user account for guest file access");
+                std::vector<wchar_t> name(nameLength),domain(domainLength?domainLength:1);
+                if(!LookupAccountSidW(nullptr,sid.Value,name.data(),&nameLength,domain.data(),&domainLength,&kind)||kind!=SidTypeUser)
+                    throw std::runtime_error("Guest file access requires an individually selected Windows user");
+                if(!ConvertSidToStringSidW(sid.Value,reinterpret_cast<LPWSTR*>(&text.Value)))throw std::runtime_error("Cannot normalize the authorized SID");
+                normalized.emplace_back(static_cast<wchar_t*>(text.Value));
+            }
+            std::sort(normalized.begin(),normalized.end());
+            normalized.erase(std::unique(normalized.begin(),normalized.end()),normalized.end());
+            return normalized;
+        }
+        static std::wstring HostedClass(std::wstring_view id,bool host)
+        {return std::wstring(host?L"NanaBox.GuestFiles.Host.":L"NanaBox.GuestFiles.Bootstrap.")+Launcher::CanonicalId(id);}
+        static std::wstring TemplateLiteral(std::wstring const& value)
+        {
+            std::wstring quoted=L"\""; size_t slashes=0;
+            for(auto c:value)
+            {
+                if(c==L'\\'){++slashes;continue;}
+                if(c==L'\"'){quoted.append(slashes*2+1,L'\\');quoted+=c;}
+                else {quoted.append(slashes,L'\\');quoted+=c;}
+                slashes=0;
+            }
+            quoted.append(slashes*2,L'\\');quoted+=L'\"';
+            std::wstring escaped;
+            for(auto c:quoted){escaped+=c;if(c==L'%')escaped+=L'%';}
+            return escaped;
+        }
+        static void CloseStartGate(Key const& key)
+        {Win32(RegSetValueExW(key.Value,L"Security",0,REG_SZ,reinterpret_cast<BYTE const*>(ControlOnly),sizeof(ControlOnly)));}
+        static void CloseStartGates(Key const& bootstrap,Key const& host)
+        {
+            std::exception_ptr failure;
+            for(auto key:{&bootstrap,&host}) if(key->Value)
+                try {CloseStartGate(*key);} catch(...) {if(!failure)failure=std::current_exception();}
+            if(failure)std::rethrow_exception(failure);
+        }
+        static void PublishSecurity(Key const& key,std::wstring const& security)
+        {Win32(RegSetValueExW(key.Value,L"Security",0,REG_SZ,reinterpret_cast<BYTE const*>(security.c_str()),
+            static_cast<DWORD>((security.size()+1)*sizeof(wchar_t))));}
+        void CreateHostedKey(Key const& parent,std::wstring const& name,std::wstring const& user,Key& created)const
+        {
+            auto sddl=L"O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;"+user+L")";
+            Local security;if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),SDDL_REVISION_1,&security.Value,nullptr))
+                throw std::runtime_error("Cannot build hosted profile registry permissions");
+            SECURITY_ATTRIBUTES attributes{sizeof(attributes),security.Value,FALSE};DWORD disposition=0;
+            Win32(RegCreateKeyExW(parent.Value,name.c_str(),0,nullptr,REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE|KEY_QUERY_VALUE|READ_CONTROL,&attributes,&created.Value,&disposition));
+            if(disposition!=REG_CREATED_NEW_KEY)
+            {
+                // This handle belongs to the winner, not this transaction.
+                // Never let rollback mutate a concurrently created record.
+                RegCloseKey(created.Value);created.Value=nullptr;
+                throw std::runtime_error("The hosted profile was registered concurrently");
+            }
+            try
+            {
+                Win32(RegSetValueExW(created.Value,L"NanaBoxOwner",0,REG_SZ,reinterpret_cast<BYTE const*>(Owner),sizeof(Owner)));
+                CloseStartGate(created);
+            }
+            catch(...)
+            {
+                auto failure=std::current_exception();
+                // No executable has been installed in this freshly created key.
+                // Remove it now if its ownership marker could not be initialized.
+                auto status=RegDeleteKeyExW(parent.Value,name.c_str(),KEY_WOW64_64KEY,0);
+                if(status!=ERROR_SUCCESS&&status!=ERROR_FILE_NOT_FOUND)
+                    throw std::runtime_error("Cannot recover an incomplete hosted profile key (Win32 "+std::to_string(status)+")");
+                RegCloseKey(created.Value);created.Value=nullptr;
+                std::rethrow_exception(failure);
+            }
+        }
+        void ValidateHostedRecordSize(std::wstring const& command,wchar_t const* runAs,std::wstring const& security)const
+        {
+            // FspLaunchRegGetRecord uses a 2 KiB string buffer in the supported
+            // SDK. Count each of its six non-null string values, including NULs,
+            // using the final published ACL rather than the shorter closed gate.
+            auto directory=std::filesystem::path(Executable).parent_path().wstring();
+            auto characters=std::wstring(Owner).size()+Executable.size()+command.size()+directory.size()+wcslen(runAs)+security.size()+6;
+            if(characters>2048/sizeof(wchar_t))throw std::runtime_error("The hosted profile exceeds the WinFsp registry record limit");
+        }
+        void VerifyHostedRecord(std::wstring name,std::wstring const& command,wchar_t const* runAs)const
+        {
+            Key owned;if(!OpenOwned(name,owned))throw std::runtime_error("The staged hosted profile is missing");
+            auto get=Import<GetFunction>("FspLaunchRegGetRecord");
+            auto release=Import<FreeFunction>("FspLaunchRegFreeRecord");
+            Record* value=nullptr;auto status=get(name.data(),nullptr,&value);
+            std::unique_ptr<Record,FreeFunction> record(value,release);Check(status);
+            if(!record)throw std::runtime_error("The SDK did not return the staged hosted profile");
+            auto directory=std::filesystem::path(Executable).parent_path().wstring();
+            for(auto const& field:std::vector<std::pair<PWSTR,std::wstring>>{
+                {record->Agent,Owner},{record->Executable,Executable},{record->CommandLine,command},
+                {record->WorkDirectory,directory},{record->RunAs,runAs},{record->Security,ControlOnly}})
+                if(!field.first||field.second!=field.first)throw std::runtime_error("The hosted profile was not completely staged");
+            if(record->JobControl!=1||record->Credentials||record->AuthPackageId||record->Recovery||record->AuthPackage||record->Stderr)
+                throw std::runtime_error("Unexpected hosted profile credential, logging or lifecycle override");
+        }
+        void WriteHostedRecord(std::wstring name,std::wstring command,std::wstring runAs)const
+        {
+            auto agent=std::wstring(Owner),security=std::wstring(ControlOnly);
+            auto directory=std::filesystem::path(Executable).parent_path().wstring();
+            Record record{};record.Agent=agent.data();record.Executable=const_cast<PWSTR>(Executable.c_str());record.CommandLine=command.data();
+            record.WorkDirectory=directory.data();record.RunAs=runAs.data();record.Security=security.data();record.JobControl=1;
+            Check(Import<SetFunction>("FspLaunchRegSetRecord")(name.data(),&record));
         }
     public:
         class PinnedExecutable
@@ -199,31 +344,7 @@ namespace NanaBox::WinFsp
             auto aliasBytes=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,profile.Alias.data(),static_cast<int>(profile.Alias.size()),nullptr,0,nullptr,nullptr);
             if(aliasBytes<=0||aliasBytes>200)
                 throw std::runtime_error("The guest filesystem alias must fit in 200 UTF-8 bytes");
-            if(profile.Principals.empty()||profile.Principals.size()>64)throw std::runtime_error("Specify explicit authorized user SIDs");
-            for(auto const& principal:profile.Principals)
-            {
-                Local sid,text;
-                if(principal.empty()||principal.size()>256||principal.find(L'\0')!=std::wstring::npos||
-                    !ConvertStringSidToSidW(principal.c_str(),&sid.Value)||!IsValidSid(sid.Value))
-                    throw std::runtime_error("Invalid authorized user SID");
-                if(IsWellKnownSid(sid.Value,WinWorldSid)||IsWellKnownSid(sid.Value,WinAnonymousSid)||
-                    IsWellKnownSid(sid.Value,WinAuthenticatedUserSid)||IsWellKnownSid(sid.Value,WinBuiltinUsersSid)||
-                    IsWellKnownSid(sid.Value,WinBuiltinGuestsSid)||IsWellKnownSid(sid.Value,WinLocalSystemSid)||
-                    IsWellKnownSid(sid.Value,WinLocalServiceSid)||IsWellKnownSid(sid.Value,WinNetworkServiceSid)||
-                    IsWellKnownSid(sid.Value,WinBuiltinAdministratorsSid))
-                    throw std::runtime_error("Broad or built-in service principals cannot receive guest file access");
-                DWORD nameLength=0,domainLength=0;SID_NAME_USE kind{};
-                LookupAccountSidW(nullptr,sid.Value,nullptr,&nameLength,nullptr,&domainLength,&kind);
-                if(GetLastError()!=ERROR_INSUFFICIENT_BUFFER||!nameLength||nameLength>65536||domainLength>65536)
-                    throw std::runtime_error("Select an existing Windows user account for guest file access");
-                std::vector<wchar_t> name(nameLength),domain(domainLength?domainLength:1);
-                if(!LookupAccountSidW(nullptr,sid.Value,name.data(),&nameLength,domain.data(),&domainLength,&kind)||kind!=SidTypeUser)
-                    throw std::runtime_error("Guest file access requires an individually selected Windows user");
-                if(!ConvertSidToStringSidW(sid.Value,reinterpret_cast<LPWSTR*>(&text.Value)))throw std::runtime_error("Cannot normalize the authorized SID");
-                result.Principals.emplace_back(static_cast<wchar_t*>(text.Value));
-            }
-            std::sort(result.Principals.begin(),result.Principals.end());
-            result.Principals.erase(std::unique(result.Principals.begin(),result.Principals.end()),result.Principals.end());
+            result.Principals=NormalizePrincipals(profile.Principals);
             result.Security=ControlOnly;
             for(auto const& sid:result.Principals)result.Security+=L"(A;;RPWPLC;;;"+sid+L")";
             result.Alias=profile.Alias;result.ReadOnly=profile.ReadOnly;
@@ -232,6 +353,99 @@ namespace NanaBox::WinFsp
             result.CommandLine=L"--guest "+result.RuntimeId+(profile.ReadOnly?L" 27458":L" 27459")+L" root %1 --volume-prefix \""+escaped+
                 L"\" "+(profile.ReadOnly?L"--read-only":L"--read-write");
             return result;
+        }
+        static PreparedHostedGuestProfile PrepareHosted(HostedGuestProfile const& profile)
+        {
+            auto id=Launcher::CanonicalId(profile.Id),managed=Launcher::CanonicalId(profile.ManagedId);
+            auto users=NormalizePrincipals({profile.UserSid});
+            if(users.front().rfind(L"S-1-5-21-",0)!=0&&users.front().rfind(L"S-1-12-1-",0)!=0)
+                throw std::runtime_error("Choose an individual Windows account for hosted file access");
+            auto const& root=profile.RuntimeRoot;
+            if(root.size()<4||root.size()>16000||root[1]!=L':'||root[2]!=L'\\'||
+                !((root[0]>=L'A'&&root[0]<=L'Z')||(root[0]>=L'a'&&root[0]<=L'z'))||
+                root.find_first_of(L"\r\n\"")!=std::wstring::npos||root.find(L'\0')!=std::wstring::npos||
+                !std::filesystem::path(root).is_absolute()||std::filesystem::path(root)==std::filesystem::path(root).root_path())
+                throw std::runtime_error("A local absolute runtime store directory is required");
+            auto normalizedRoot=std::filesystem::path(root).lexically_normal();
+            if(normalizedRoot==normalizedRoot.root_path())throw std::runtime_error("A runtime store directory is required");
+            auto const& service=profile.RuntimeService;
+            if((service!=L"NanaBox.Runtime"&&service.rfind(L"NanaBox.Runtime.Test-",0)!=0)||service.size()>128||
+                std::any_of(service.begin(),service.end(),[](wchar_t c){return !((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||
+                    (c>=L'0'&&c<=L'9')||c==L'.'||c==L'-');}))
+                throw std::runtime_error("Invalid runtime service identity");
+            PreparedHostedGuestProfile result;result.UserSid=users.front();
+            result.BootstrapClass=HostedClass(id,false);result.HostClass=HostedClass(id,true);
+            auto fixed=id+L" "+managed+L" --runtime-root "+TemplateLiteral(normalizedRoot.wstring())+
+                L" --runtime-service "+TemplateLiteral(service)+L" --owner-sid "+result.UserSid;
+            // WinFsp quotes substituted %1..%9 itself. Only fixed literals above
+            // are quoted here. InstanceName is not automatically an argument.
+            result.BootstrapCommand=L"--guest-bootstrap "+fixed+L" --mount %1 --instance %2";
+            result.HostCommand=L"--guest-broker-host "+fixed+L" --bootstrap %1 --mount %2 --instance %3";
+            result.BootstrapSecurity=std::wstring(ControlOnly)+L"(A;;RPWPLC;;;"+result.UserSid+L")";
+            result.HostSecurity=std::wstring(ControlOnly)+L"(A;;RP;;;"+result.UserSid+L")";
+            if(result.BootstrapCommand.size()>30000||result.HostCommand.size()>30000)
+                throw std::runtime_error("The hosted profile command exceeds the process command limit");
+            return result;
+        }
+        void RegisterHosted(HostedGuestProfile const& profile)const
+        {RegisterHosted(profile,Executable);}
+        void RegisterHosted(HostedGuestProfile const& profile,std::wstring const& hostExecutable)const
+        {
+            RequireAdministrator();auto prepared=PrepareHosted(profile);auto files=ProtectExecutable();
+            GuestProfiles hostProfiles(Module,hostExecutable);auto hostFiles=hostProfiles.ProtectExecutable();
+            ValidateHostedRecordSize(prepared.BootstrapCommand,L".",prepared.BootstrapSecurity);
+            hostProfiles.ValidateHostedRecordSize(prepared.HostCommand,L"LocalSystem",prepared.HostSecurity);
+            Key parent;Win32(RegOpenKeyExW(HKEY_LOCAL_MACHINE,Base,REG_OPTION_OPEN_LINK,
+                KEY_CREATE_SUB_KEY|KEY_QUERY_VALUE|READ_CONTROL|KEY_WOW64_64KEY,&parent.Value));CheckRegistry(parent.Value);
+            Key existingBootstrap,existingHost;
+            if(OpenOwned(prepared.BootstrapClass,existingBootstrap)||OpenOwned(prepared.HostClass,existingHost))
+                throw std::runtime_error("Retire the existing hosted pair before registering a replacement");
+            RequireIdle(prepared.BootstrapClass);RequireIdle(prepared.HostClass);
+            Key bootstrap,host;
+            try
+            {
+                CreateHostedKey(parent,prepared.BootstrapClass,prepared.UserSid,bootstrap);
+                CreateHostedKey(parent,prepared.HostClass,prepared.UserSid,host);
+                WriteHostedRecord(prepared.BootstrapClass,prepared.BootstrapCommand,L".");
+                hostProfiles.WriteHostedRecord(prepared.HostClass,prepared.HostCommand,L"LocalSystem");
+                VerifyHostedRecord(prepared.BootstrapClass,prepared.BootstrapCommand,L".");
+                hostProfiles.VerifyHostedRecord(prepared.HostClass,prepared.HostCommand,L"LocalSystem");
+                // Publish the privileged host last. Before this point a caller
+                // cannot start it even if its bootstrap starts concurrently.
+                PublishSecurity(bootstrap,prepared.BootstrapSecurity);
+                PublishSecurity(host,prepared.HostSecurity);
+            }
+            catch(...)
+            {
+                auto failure=std::current_exception();
+                // Preserve owned keys for administrative recovery. Any failure
+                // closing a gate is surfaced instead of reporting safe rollback.
+                CloseStartGates(bootstrap,host);
+                std::rethrow_exception(failure);
+            }
+        }
+        // Recover an owned half-pair without inspecting or changing a foreign
+        // key occupying the other role. Missing/foreign owner markers never grant
+        // permission to delete a record.
+        void RetireHostedPart(std::wstring_view profile,HostedProfileRole role)const
+        {
+            if(role!=HostedProfileRole::Bootstrap&&role!=HostedProfileRole::Host)
+                throw std::runtime_error("Invalid hosted profile role");
+            auto name=HostedClass(profile,role==HostedProfileRole::Host);RequireAdministrator();Key key;
+            if(!OpenOwned(name,key))return;
+            CloseStartGate(key);RequireIdle(name);
+            Check(Import<SetFunction>("FspLaunchRegSetRecord")(name.data(),nullptr));
+        }
+        void RetireHosted(std::wstring_view profile)const
+        {
+            auto bootstrapName=HostedClass(profile,false),hostName=HostedClass(profile,true);RequireAdministrator();
+            Key bootstrap,host;
+            bool hasBootstrap=OpenOwned(bootstrapName,bootstrap),hasHost=OpenOwned(hostName,host);
+            CloseStartGates(bootstrap,host);
+            if(hasBootstrap)RequireIdle(bootstrapName);
+            if(hasHost)RequireIdle(hostName);
+            if(hasBootstrap)Check(Import<SetFunction>("FspLaunchRegSetRecord")(bootstrapName.data(),nullptr));
+            if(hasHost)Check(Import<SetFunction>("FspLaunchRegSetRecord")(hostName.data(),nullptr));
         }
         void Register(GuestProfile const& profile)const
         {

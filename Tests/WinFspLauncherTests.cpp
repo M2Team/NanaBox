@@ -191,6 +191,7 @@ struct FakeApi
 };
 void TestGuestProfiles(HMODULE module, FakeApi const& fake, RegistryOverride& registry,
     std::wstring const& executable, std::wstring const& currentUserSid);
+void TestPrepareHostedProfiles(std::wstring const& currentUserSid);
 void RunTests(HMODULE module, FakeApi const& fake, Launcher const& launcher, RegistryOverride& registry,
     std::wstring const& executable, std::wstring const& freeDrive, std::wstring const& occupiedDrive, std::wstring const& currentUserSid)
 {
@@ -368,6 +369,8 @@ void TestGuestProfiles(HMODULE module, FakeApi const& fake, RegistryOverride& re
     profile.Principals = { L"S-1-5-21-1111111111-2222222222-3333333333-513" };
     Throws([&] { (void)GuestProfiles::Prepare(profile); }, "unresolved domain group SID");
 
+    TestPrepareHostedProfiles(currentUserSid);
+
     profile.Principals = { currentUserSid };
     profile.Alias = L"sorted";
     auto otherUserSid = OtherLocalUserSid(currentUserSid);
@@ -398,6 +401,66 @@ void TestGuestProfiles(HMODULE module, FakeApi const& fake, RegistryOverride& re
     catch (std::exception const& error) { CHECK(std::string(error.what()).find("administrator privileges") != std::string::npos); }
     CHECK(fake.setRecordCount() == 0);
     CHECK(!registry.HasProfileKey(profile.Id));
+}
+
+void TestPrepareHostedProfiles(std::wstring const& currentUserSid)
+{
+    using namespace NanaBox::WinFsp;
+    HostedGuestProfile profile;
+    profile.Id = L"87654321-4321-4abc-9def-abcdef012345";
+    profile.ManagedId = L"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    profile.RuntimeRoot = L"C:\\Runtime Store\\literal%root\\";
+    profile.RuntimeService = L"NanaBox.Runtime.Test-0123456789abcdef";
+    profile.UserSid = currentUserSid;
+
+    auto prepared = GuestProfiles::PrepareHosted(profile);
+    auto expectedBootstrap = L"NanaBox.GuestFiles.Bootstrap." + profile.Id;
+    auto expectedHost = L"NanaBox.GuestFiles.Host." + profile.Id;
+    CHECK(prepared.BootstrapClass == expectedBootstrap);
+    CHECK(prepared.HostClass == expectedHost);
+    CHECK(prepared.BootstrapClass != prepared.HostClass);
+    CHECK(prepared.BootstrapClass != Launcher::ProfileClassName(profile.Id));
+    CHECK(prepared.HostClass != Launcher::ProfileClassName(profile.Id));
+    CHECK(prepared.UserSid == currentUserSid);
+    CHECK(prepared.BootstrapCommand == L"--guest-bootstrap " + profile.Id + L" " + profile.ManagedId +
+        L" --runtime-root \"C:\\Runtime Store\\literal%%root\\\\\" --runtime-service \"" +
+        profile.RuntimeService + L"\" --owner-sid " + currentUserSid + L" --mount %1 --instance %2");
+    CHECK(prepared.HostCommand == L"--guest-broker-host " + profile.Id + L" " + profile.ManagedId +
+        L" --runtime-root \"C:\\Runtime Store\\literal%%root\\\\\" --runtime-service \"" +
+        profile.RuntimeService + L"\" --owner-sid " + currentUserSid + L" --bootstrap %1 --mount %2 --instance %3");
+    CHECK(prepared.BootstrapCommand.find(L"%1") != std::wstring::npos && prepared.BootstrapCommand.find(L"%2") != std::wstring::npos);
+    CHECK(prepared.HostCommand.find(L"%1") != std::wstring::npos && prepared.HostCommand.find(L"%2") != std::wstring::npos &&
+        prepared.HostCommand.find(L"%3") != std::wstring::npos);
+    CHECK(prepared.BootstrapSecurity == L"D:P(A;;WPLC;;;SY)(A;;WPLC;;;BA)(A;;RPWPLC;;;" + currentUserSid + L")");
+    CHECK(prepared.HostSecurity == L"D:P(A;;WPLC;;;SY)(A;;WPLC;;;BA)(A;;RP;;;" + currentUserSid + L")");
+    CHECK(prepared.HostSecurity.find(L"(A;;RPWPLC;;;" + currentUserSid + L")") == std::wstring::npos);
+
+    auto invalid = profile;
+    invalid.Id = L"not-a-guid";
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "invalid hosted profile ID");
+    invalid = profile; invalid.Id = L"00000000-0000-0000-0000-000000000000";
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "zero hosted profile ID");
+    invalid = profile; invalid.ManagedId = L"{not-a-guid}";
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "invalid managed runtime ID");
+    invalid = profile; invalid.ManagedId = L"00000000-0000-0000-0000-000000000000";
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "zero managed runtime ID");
+
+    for (auto const& root : { std::wstring(L"relative"), std::wstring(L"C:relative"), std::wstring(L"\\\\server\\share"),
+        std::wstring(L"C:\\"), std::wstring(L"C:\\bad\"root"), std::wstring(L"C:\\bad\nroot"),
+        std::wstring(L"C:\\") + std::wstring(16000, L'x') }) {
+        invalid = profile; invalid.RuntimeRoot = root;
+        Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "invalid hosted runtime root");
+    }
+    invalid = profile; invalid.RuntimeService.clear();
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "empty hosted runtime service");
+    invalid = profile; invalid.RuntimeService = L"NanaBox.Runtime/foreign";
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "invalid hosted runtime service syntax");
+    invalid = profile; invalid.RuntimeService = std::wstring(129, L'x');
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "overlong hosted runtime service");
+    invalid = profile; invalid.UserSid = L"not-a-sid";
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "invalid hosted user SID");
+    invalid = profile; invalid.UserSid = L"S-1-5-32-545";
+    Throws([&] { (void)GuestProfiles::PrepareHosted(invalid); }, "broad hosted user SID");
 }
 
 void TestIdentificationToken(FakeApi const& fake, Launcher const& launcher,

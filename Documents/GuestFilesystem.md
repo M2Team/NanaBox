@@ -323,3 +323,54 @@ checking authoritative state and revoke an old session when it changes.
 These APIs are not yet wired into the `BrokerSession` / Launcher caller path.
 Synthetic mapper tests and static reader review do not prove a deployed SYSTEM
 broker, a live guest mount, or the runtime behavior of catalog/SCM races.
+
+## Hosted Launcher profile lifecycle
+
+`GuestProfiles::PrepareHosted` describes a separate Bootstrap/Host pair for one
+explicit Windows account. Its profile GUID is distinct from the managed VM GUID.
+The bootstrap runs as the Launcher caller (`RunAs .`); the host runs as
+`LocalSystem`. Bootstrap grants its account start/stop/query, while Host grants
+that account start only. Each account needs its own pair because Launcher ACLs
+apply to classes, not individual instance owners. The host must independently
+authenticate its bootstrap before using the native approval reader. A Launcher
+start ACL alone does not authorize guest file access.
+
+Fixed managed identity, runtime store, service and owner SID are registered
+literals. Only mount, bootstrap rendezvous and explicit instance arguments use
+WinFsp substitutions. Literal percent signs are escaped; substituted arguments
+are left for the SDK to quote. The instance name is also passed explicitly
+because Launcher does not add it to the child command automatically.
+
+`RegisterHosted` pins both protected helper images (which may be distinct
+Bootstrap and Host executables), requires administrator access and
+refuses existing or foreign records. It creates protected owner-tagged keys,
+stages both full records with start disabled, reads them back through the
+SDK's `FspLaunchRegGetRecord`, and checks all required fields before publication.
+Final record sizes include the final ACL and must fit the supported SDK's
+2 KiB string buffer. Bootstrap is published before the privileged Host. Failure
+attempts to close both owned gates even if one close fails; failures are reported.
+Incomplete keys that cannot initialize their owner marker are removed before an
+executable is installed. Cleanup failures need administrative recovery.
+
+Retirement closes both gates before checking idle. `RetireHostedPart` can
+recover a single owned half-pair without changing a foreign key occupying the
+other role. A missing or different owner marker never authorizes deletion.
+Neither operation stops unrelated filesystems. These operations are not an
+atomic registry transaction, and changing registry ACLs does not revoke the
+cached ACL of an already running Launcher instance.
+
+The official Launcher's fixed-size `GetNameList` response can silently truncate
+a nonempty inventory. Therefore an absent class in such a response is not idle
+proof: changes requiring idle are refused while the global Launcher inventory
+is nonempty. This conservative restriction also applies to the existing direct
+profile lifecycle. Records remain disabled when idle cannot be established;
+stop relevant mounts and retry only after the inventory is empty. Do not infer
+that all mounts have exited from an unlisted class. See the official
+[Launcher implementation](https://github.com/winfsp/winfsp/blob/master/src/launcher/launcher.c)
+and [registry record API implementation](https://github.com/winfsp/winfsp/blob/master/src/dll/launch.c).
+
+The hosted profile API is not exposed by a user-facing registration command yet.
+The Bootstrap/Host executable entry points, authenticated rendezvous and their
+BrokerSession integration remain to be implemented and tested before deployment.
+Pure preparation tests do not establish privileged registry or guest mount
+behavior.
