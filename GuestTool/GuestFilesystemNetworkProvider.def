@@ -1,0 +1,11 @@
+LIBRARY "NanaBox.GuestFilesystem.NetworkProvider.dll"
+EXPORTS
+    NPGetCaps
+    NPOpenEnum
+    NPEnumResource
+    NPCloseEnum
+    NPGetResourceInformation
+    NPGetResourceParent
+    NPAddConnection3
+    NPAddConnection
+    NPCancelConnection

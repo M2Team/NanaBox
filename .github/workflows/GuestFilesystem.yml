@@ -50,6 +50,7 @@ on:
       - 'Tests/GuestFilesystemRuntimeBinding.Tests.*'
       - 'Tests/GuestFilesystemHostStatus.Tests.*'
       - 'Tests/SocketTransferTests*'
+      - 'Tests/GuestFilesystemNetworkProvider.Tests.*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
@@ -103,6 +104,7 @@ on:
       - 'Tests/GuestFilesystemRuntimeBinding.Tests.*'
       - 'Tests/GuestFilesystemHostStatus.Tests.*'
       - 'Tests/SocketTransferTests*'
+      - 'Tests/GuestFilesystemNetworkProvider.Tests.*'
       - 'Tests/InstallWindowsGuestFilesystem.Tests.ps1'
       - 'Tests/InstallLinuxGuestTests.py'
       - '.github/workflows/GuestFilesystem.yml'
@@ -147,6 +149,14 @@ jobs:
         shell: pwsh
         run: |
           msbuild NanaBox\NanaBox.vcxproj /t:Restore /p:Configuration=Release /p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test guest filesystem network provider exports without registering provider
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./Tests/InstallWinFspSdk.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemNetworkProvider.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemNetworkProviderTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test guest filesystem settings, parser and approval
         if: runner.os == 'Windows'
