@@ -67,6 +67,7 @@ for binary in "$output"/bin/*; do
 done
 cp "$source_dir/InstallLinuxGuestPackage.sh" "$output/InstallLinuxGuestPackage.sh"
 cp "$source_dir/UninstallLinuxGuestPackage.sh" "$output/UninstallLinuxGuestPackage.sh"
+cp "$source_dir/GuestGpuEnvironmentCompatibility.sh" "$output/GuestGpuEnvironmentCompatibility.sh"
 cp "$source_dir/nanabox-guest-service.sh" "$output/nanabox-guest-service.sh"
 cp "$repository/License.md" "$output/License.md"
 cp "$repository/Documents/LinuxGuestCompatibility.md" "$output/LinuxGuestCompatibility.md"

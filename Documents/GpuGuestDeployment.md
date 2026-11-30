@@ -131,3 +131,19 @@ configuration, protocol readiness and observed completion.
 References: [Microsoft WDDM GPU virtualization](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/gpu-paravirtualization),
 [SetupGetInfDriverStoreLocation](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupgetinfdriverstorelocationw),
 and [Microsoft Linux GPU compute guidance](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gpu-compute).
+
+## Minimal Linux environment integration
+
+When Plan9 GPU libraries or GPU management are enabled, the portable installer
+creates protected profile and loader configuration directories if missing.
+It registers marked compatibility blocks in /etc/profile and /etc/ld.so.conf
+for systems that do not include their configuration directories automatically.
+New login shells receive PATH, LD_LIBRARY_PATH and LIBRARY_PATH entries only
+while the GPU library share is mounted through 9p and its managed profile exists.
+Existing shell sessions require a new login. Loader registration includes only
+the NanaBox GPU configuration files.
+
+Updates preserve unrelated configuration and refuse edited or duplicate managed
+blocks. Uninstall removes only unchanged owned blocks; a separately installed
+offline GPU package retains its environment integration. This registration does
+not establish driver compatibility or prove that a GPU workload succeeds.

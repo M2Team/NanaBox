@@ -43,7 +43,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ -z "$profile" ] || [ "$explicit_settings" = false ] || { echo 'Use a complete profile or individual service options, not both.' >&2; exit 2; }
 [ "$write" = false ] || [ "$files" = true ] || { echo 'Writable guest files require --enable-guest-filesystem.' >&2; exit 2; }
-for tool in stat sha256sum awk grep uname cp mv mkdir chmod cat dirname mktemp; do command -v "$tool" >/dev/null || { echo "Missing installation tool: $tool" >&2; exit 1; }; done
+for tool in stat sha256sum awk grep uname cp mv mkdir chmod chown cmp head tail rm cat dirname mktemp; do command -v "$tool" >/dev/null || { echo "Missing installation tool: $tool" >&2; exit 1; }; done
 protected() {
     path=$1
     while [ -n "$path" ]; do
@@ -72,7 +72,7 @@ while read -r checksum name; do
     case "$checksum" in *[!a-fA-F0-9]*) echo 'Invalid package digest.' >&2; exit 1 ;; esac
     case "/$name/" in *'/../'*|*'/./'*|*'//'*) echo 'Invalid package path.' >&2; exit 1 ;; esac
     case "$name" in
-        architecture.txt|package.json|License.md|LinuxGuestCompatibility.md|LinuxGuestLifecycle.md|GpuGuestDeployment.md|LinuxGuestInstallation.example.json|InstallLinuxGuestPackage.sh|UninstallLinuxGuestPackage.sh|nanabox-guest-service.sh|bin/nanabox-guest-tool|bin/nanabox-guest-supervisor|bin/nanabox-plan9|bin/nanabox-guest-files) ;;
+        architecture.txt|package.json|License.md|LinuxGuestCompatibility.md|LinuxGuestLifecycle.md|GpuGuestDeployment.md|LinuxGuestInstallation.example.json|InstallLinuxGuestPackage.sh|UninstallLinuxGuestPackage.sh|GuestGpuEnvironmentCompatibility.sh|nanabox-guest-service.sh|bin/nanabox-guest-tool|bin/nanabox-guest-supervisor|bin/nanabox-plan9|bin/nanabox-guest-files) ;;
         licenses/*) case "${name#licenses/}" in ''|*/*|*[!A-Za-z0-9._@-]*) echo 'Invalid notice filename.' >&2; exit 1 ;; esac ;;
         *) echo 'The package contains an unexpected manifest entry.' >&2; exit 1 ;;
     esac
@@ -83,7 +83,7 @@ for binary in nanabox-guest-tool nanabox-guest-supervisor nanabox-guest-files na
     regular "$package/bin/$binary"
     grep -Eq "^[a-fA-F0-9]{64}  bin/$binary\$" "$package/SHA256SUMS" || { echo 'A required executable is absent from the manifest.' >&2; exit 1; }
 done
-for name in architecture.txt package.json License.md LinuxGuestCompatibility.md LinuxGuestLifecycle.md GpuGuestDeployment.md LinuxGuestInstallation.example.json InstallLinuxGuestPackage.sh UninstallLinuxGuestPackage.sh nanabox-guest-service.sh; do
+for name in architecture.txt package.json License.md LinuxGuestCompatibility.md LinuxGuestLifecycle.md GpuGuestDeployment.md LinuxGuestInstallation.example.json InstallLinuxGuestPackage.sh UninstallLinuxGuestPackage.sh GuestGpuEnvironmentCompatibility.sh nanabox-guest-service.sh; do
     regular "$package/$name"
     grep -Eq "^[a-fA-F0-9]{64}  $name\$" "$package/SHA256SUMS" || { echo 'A required package component is absent from the manifest.' >&2; exit 1; }
 done
@@ -204,6 +204,14 @@ stage_file() {
 for binary in nanabox-guest-tool nanabox-guest-supervisor nanabox-guest-files nanabox-plan9; do stage_file "$package/bin/$binary" "/opt/nanabox-gns/$binary" 0755; done
 stage_file "$package/nanabox-guest-service.sh" /opt/nanabox-gns/nanabox-guest-service 0755
 stage_file "$package/UninstallLinuxGuestPackage.sh" /opt/nanabox-gns/uninstall-guest-package 0755
+stage_file "$package/GuestGpuEnvironmentCompatibility.sh" /opt/nanabox-gns/gpu-environment-compatibility.sh 0644
+regular /opt/nanabox-gns/gpu-environment-compatibility.sh
+. /opt/nanabox-gns/gpu-environment-compatibility.sh
+if [ "$plan9" = true ] || [ "$Gpumanagement" = true ]; then
+    nanabox_gpu_compat_enable
+else
+    nanabox_gpu_compat_disable
+fi
 temporary=$(mktemp /etc/nanabox-guest/.services.XXXXXXXX)
 printf '{"Version":1,"Core":{"Enabled":true,"FileExchange":%s,"AllowClockSet":%s,"CheckpointQuiesce":%s,"AllowShutdown":%s,"AllowGpuManagement":%s},"Network":{"Enabled":%s},"Filesystem":{"Enabled":%s,"AllowWrite":%s},"Plan9":{"Enabled":%s}}\n' "$exchange" "$clock" "$checkpoint" "$shutdown" "$Gpumanagement" "$network" "$files" "$write" "$plan9" > "$temporary"
 chmod 0600 "$temporary"; mv -f "$temporary" /etc/nanabox-guest/services.json

@@ -41,6 +41,11 @@ if [ -e /run/nanabox-guest/state.json ] || [ -e /run/nanabox-guest/supervisor.lo
     /opt/nanabox-gns/nanabox-guest-supervisor --status >/dev/null
     /opt/nanabox-gns/nanabox-guest-supervisor --stop
 fi
+if [ -e /opt/nanabox-gns/gpu-environment-compatibility.sh ] || [ -L /opt/nanabox-gns/gpu-environment-compatibility.sh ]; then
+    regular /opt/nanabox-gns/gpu-environment-compatibility.sh
+    . /opt/nanabox-gns/gpu-environment-compatibility.sh
+    nanabox_gpu_compat_disable
+fi
 case "$backend" in
     systemd) systemctl disable nanabox-guest-bundle.service ;;
     openrc) rc-update del nanabox-guest default ;;
@@ -50,7 +55,7 @@ for metadata in services.json backend install-state.json owner; do
     path="/etc/nanabox-guest/$metadata"
     if [ -e "$path" ] || [ -L "$path" ]; then regular "$path"; rm -f "$path"; fi
 done
-for component in nanabox-guest-tool nanabox-guest-supervisor nanabox-guest-files nanabox-plan9 nanabox-guest-service uninstall-guest-package; do rm -f "/opt/nanabox-gns/$component"; done
+for component in nanabox-guest-tool nanabox-guest-supervisor nanabox-guest-files nanabox-plan9 nanabox-guest-service uninstall-guest-package gpu-environment-compatibility.sh; do rm -f "/opt/nanabox-gns/$component"; done
 if [ -f "$unit" ]; then rm -f "$unit"; fi
 if [ -f "$init" ]; then rm -f "$init"; fi
 if command -v systemctl >/dev/null && [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
