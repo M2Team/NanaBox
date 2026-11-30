@@ -13,6 +13,7 @@
 #include "ScsiTopology.h"
 #include "NetworkPortSettings.h"
 #include "GuestFilesystemUsers.h"
+#include "RuntimeService.h"
 #include <shellapi.h>
 
 #include <algorithm>
@@ -1426,6 +1427,7 @@ namespace winrt::NanaBox::implementation
             if (Property == L"Text")
             {
                 if (auto Text = Element.try_as<TextBlock>()) Text.Text(Value);
+                else if (auto Item = Element.try_as<winrt::Windows::UI::Xaml::Controls::MenuFlyoutItem>()) Item.Text(Value);
             }
             else if (Property == L"Content")
             {
@@ -3467,6 +3469,95 @@ namespace winrt::NanaBox::implementation
             this->SetOperationResult(L"GuestToolsResult", winrt::to_hstring(nlohmann::json{
                 {"Success", false}, {"Error", winrt::to_string(Error.message())}}.dump(2)));
         }
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::GuestFilesystemHostActionClick(winrt::IInspectable const& Sender,winrt::RoutedEventArgs const&)
+    {
+        if(this->m_GuestFilesystemHostRunning)co_return;
+        auto Lifetime=this->get_strong();winrt::apartment_context Foreground;
+        auto action=winrt::unbox_value<winrt::hstring>(Sender.as<winrt::Windows::UI::Xaml::FrameworkElement>().Tag());
+        auto path=this->m_ConfigurationFilePath;auto operations=this->m_HostOperations;
+        auto selection=this->m_GuestFilesystemApproval;
+        this->m_GuestFilesystemHostRunning=true;
+        this->GuestFilesystemHostControls().IsEnabled(false);
+        winrt::hstring message;bool failed=false;
+        try
+        {
+            using Json=nlohmann::json;
+            (void)::NanaBox::GuestFilesystemConfigurationPath(path);
+            Json request;
+            if(action==L"Refresh")request={{"Action","List"}};
+            else
+            {
+                if(action!=L"Approve"&&action!=L"Revoke")throw winrt::hresult_invalid_argument();
+                bool revoke=action==L"Revoke";
+                ::NanaBox::GuestFilesystemAccessConfiguration access;
+                if(!revoke)
+                {
+                    access.Enabled=this->GuestFilesystemAccessEnabled().IsOn();
+                    access.ReadOnly=this->GuestFilesystemAccessMode().SelectedIndex()!=1;
+                    access.Alias=winrt::to_string(this->GuestFilesystemAccessAlias().Text());
+                    for(auto const& value:this->GuestFilesystemAccessUsers().Items())
+                        access.AuthorizedUserSids.push_back(winrt::to_string(winrt::unbox_value<winrt::hstring>(
+                            value.as<winrt::Windows::UI::Xaml::Controls::ListViewItem>().Tag())));
+                }
+                request=::NanaBox::MakeGuestFilesystemApprovalRequest(selection,path,revoke,access);
+                auto confirmation=std::wstring(::GetSettingsString(revoke?L"GuestFilesystemHostRevokeConfirm":L"GuestFilesystemHostApproveConfirm").c_str());
+                confirmation+=L"\n\n"+std::wstring(winrt::to_hstring(selection.Name).c_str());
+                if(!revoke)
+                {
+                    confirmation+=L"\n\\\\vm$\\"+std::wstring(winrt::to_hstring(access.Alias).c_str());
+                    confirmation+=L"\n"+std::wstring(::GetSettingsString(access.ReadOnly?L"GuestFilesystemAccessReadOnly":L"GuestFilesystemAccessReadWrite").c_str());
+                    for(auto const& value:this->GuestFilesystemAccessUsers().Items())
+                        confirmation+=L"\n"+std::wstring(winrt::unbox_value<winrt::hstring>(
+                            value.as<winrt::Windows::UI::Xaml::Controls::ListViewItem>().Content()).c_str());
+                }
+                auto answer=co_await ::ShowModernMessageBoxAsync(this->m_WindowHandle,confirmation.c_str(),L"NanaBox",MB_ICONWARNING|MB_YESNO|MB_DEFBUTTON2);
+                if(answer!=IDYES)
+                {
+                    this->m_GuestFilesystemHostRunning=false;this->GuestFilesystemHostControls().IsEnabled(true);co_return;
+                }
+                if(!::NanaBox::SameGuestFilesystemConfiguration(path,this->m_ConfigurationFilePath))
+                    throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+            }
+            co_await winrt::resume_background();
+            auto result=operations->RuntimeServiceAction?Json::parse(operations->RuntimeServiceAction(request.dump())):
+                ::NanaBox::ExecuteRuntimeServiceAction(request);
+            if(!result.value("Success",false))throw std::runtime_error("Host authorization was not applied");
+            if(action==L"Refresh")selection=::NanaBox::SelectGuestFilesystemApproval(result,path);
+            else
+            {
+                if(result.at("Id").get<std::string>()!=selection.Id)throw std::runtime_error("Unexpected managed virtual machine response");
+                auto revision=::NanaBox::GuestFilesystemApprovalRevision(result.at("GuestFilesystemApproval").at("Revision"));
+                if(selection.Revision==UINT64_MAX||revision!=selection.Revision+1)
+                    throw std::runtime_error("Unexpected host authorization revision");
+                selection.Revision=revision;
+            }
+            co_await Foreground;
+            if(::NanaBox::SameGuestFilesystemConfiguration(path,this->m_ConfigurationFilePath))
+            {
+                this->m_GuestFilesystemApproval=selection;
+                this->GuestFilesystemHostApprove().IsEnabled(true);
+                this->GuestFilesystemHostRevoke().IsEnabled(selection.Revision!=0);
+                message=::GetSettingsString(action==L"Refresh"?L"GuestFilesystemHostLoaded":
+                    action==L"Revoke"?L"GuestFilesystemHostRevoked":L"GuestFilesystemHostApproved");
+            }
+        }
+        catch(winrt::hresult_error const& error){message=error.message();failed=true;}
+        catch(std::exception const& error){message=winrt::to_hstring(error.what());failed=true;}
+        catch(...){message=Mile::WinRT::ToHResultError().message();failed=true;}
+        try
+        {
+            co_await Foreground;
+            if(failed)
+            {
+                this->m_GuestFilesystemApproval={};
+                this->GuestFilesystemHostApprove().IsEnabled(false);this->GuestFilesystemHostRevoke().IsEnabled(false);
+            }
+            this->m_GuestFilesystemHostRunning=false;this->GuestFilesystemHostControls().IsEnabled(true);
+            if(!message.empty())this->GuestFilesystemHostStatus().Text(message);
+        }
+        catch(...){/* The settings window or its dispatcher may have closed. */}
     }
 
     void VirtualMachineSettingsPage::GuestFilesystemAccessChanged(winrt::IInspectable const&, winrt::RoutedEventArgs const&)

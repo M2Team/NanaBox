@@ -11,7 +11,7 @@
 
 namespace NanaBox
 {
-    inline std::shared_ptr<SettingsHostOperations> MakeSettingsHostMock()
+    inline std::shared_ptr<SettingsHostOperations> MakeSettingsHostMock(std::wstring RuntimeConfigurationPath = {})
     {
         using Json = nlohmann::json;
         struct State
@@ -30,9 +30,55 @@ namespace NanaBox
             bool Plan9Mounted = true;
             bool VirtualSmbMounted = true;
             std::string Plan9MountPoint = "/media/Projects";
+            std::string RuntimeConfigurationPath;
+            std::string RuntimeMachineId = "00000000-0000-0000-0000-000000000001";
+            std::string RuntimeMachineName = "Synthetic guest filesystem approval fixture";
+            Json GuestFilesystemApproval = nullptr;
         };
         auto Data = std::make_shared<State>();
+        if (!RuntimeConfigurationPath.empty())
+            Data->RuntimeConfigurationPath = winrt::to_string(winrt::hstring(RuntimeConfigurationPath));
         auto Operations = std::make_shared<SettingsHostOperations>();
+        Operations->RuntimeServiceAction = [Data](std::string const& Input) -> std::string
+        {
+            // Only the explicit configuration-editor fixture gets an in-memory
+            // registration. Other mocks report a missing test service and must
+            // never fall through to the real machine catalog.
+            if (Data->RuntimeConfigurationPath.empty())
+                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_SERVICE_DOES_NOT_EXIST));
+            using Json = nlohmann::json;
+            auto Request = Json::parse(Input);
+            std::lock_guard Lock(Data->Mutex);
+            auto Action = Request.at("Action").get<std::string>();
+            auto Id = Data->RuntimeMachineId;
+            if (Action == "List")
+            {
+                return Json{{"Success", true}, {"Version", 1}, {"Machines", Json::array({Json{
+                    {"Id", Id}, {"Name", Data->RuntimeMachineName},
+                    {"SourcePath", Data->RuntimeConfigurationPath},
+                    {"GuestFilesystemApproval", Data->GuestFilesystemApproval}}})}}.dump();
+            }
+            if (Action != "ApproveGuestFilesystemAccess" && Action != "RevokeGuestFilesystemAccess")
+                throw winrt::hresult_invalid_argument(L"Unsupported synthetic runtime-service action.");
+            if (Request.at("Id").get<std::string>() != Id)
+                throw winrt::hresult_invalid_argument(L"Unexpected synthetic runtime-service identity.");
+            auto Expected = Request.at("ExpectedRevision");
+            auto Current = Data->GuestFilesystemApproval.is_null() ? std::uint64_t{} :
+                NanaBox::GuestFilesystemApprovalRevision(Data->GuestFilesystemApproval.at("Revision"));
+            if (NanaBox::GuestFilesystemApprovalRevision(Expected) != Current)
+                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+            NanaBox::GuestFilesystemAccessConfiguration Access;
+            if (Action == "ApproveGuestFilesystemAccess")
+            {
+                Access = NanaBox::ToGuestFilesystemAccess(Request.at("Access"));
+                if (!Access.Enabled)
+                    throw winrt::hresult_invalid_argument(L"Synthetic approval requires enabled guest filesystem access.");
+            }
+            Data->GuestFilesystemApproval = NanaBox::UpdateGuestFilesystemApproval(
+                Data->GuestFilesystemApproval, Expected, Access);
+            return Json{{"Success", true}, {"Id", Id},
+                {"GuestFilesystemApproval", Data->GuestFilesystemApproval}, {"Applied", false}}.dump();
+        };
         Operations->NetworkDiagnostics = [](bool Retry)
         {
             return winrt::to_hstring(Json{{"Success", true}, {"Mode", "VmNetwork"},

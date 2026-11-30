@@ -1764,7 +1764,7 @@ int WINAPI wWinMain(
                 std::shared_ptr<NanaBox::SettingsHostOperations> HostOperations;
                 if (0 == ::_wcsicmp(Arguments[1], L"--edit-config-test"))
                 {
-                    HostOperations = NanaBox::MakeSettingsHostMock();
+                    HostOperations = NanaBox::MakeSettingsHostMock(Path);
                     GuestQuery = [](std::string const& Resource)
                     {
                         if (Resource == "Diagnostics")

@@ -2,6 +2,20 @@
 
 Guest filesystem access is under development. The active implementation reuses the existing WinFSP/FUSE frontend (`GuestTool/WinFspPlan9.cpp`), the existing binary 9P2000.L client (`GuestTool/Plan9Client.h`), and the `hugelgupf/p9` server library. Guest file operations use Go's `os.Root` API. It does not implement a new filesystem driver or a new wire protocol.
 
+The guest filesystem settings page separates saved preferences from host
+authorization. Its host authorization card reads the default protected runtime
+catalog, binds the selected configuration path to exactly one registered VM,
+and keeps that registration's approval revision. Approving the current request
+or revoking access requires an explicit modern confirmation. Approval displays
+the protected VM name, alias, access mode and selected Windows accounts. It
+sends the retained revision to the administrative API; a concurrent update is
+rejected rather than silently reloaded and overwritten. Switching configuration
+files requires a fresh authorization check. Revocation does not require valid
+current access preferences. These operations neither install a service nor
+register a new VM, start a mount or prove that an old mount has exited. A VM
+must already be registered with the host runtime service. UI test backends
+cannot fall through to the real machine's authorization API.
+
 ## Current state
 
 The Windows frontend can connect to a specific VM runtime GUID using `--guest`, or to a private loopback server for tests. It can expose a per-VM UNC prefix using WinFSP's `VolumePrefix` support. The foreground guest-server executable supports an explicitly selected export directory, or Linux root / Windows drive roots. Read-only access is the default on both sides. Explicit write permission is required independently on the host frontend and guest server.
@@ -82,6 +96,14 @@ Registration requires an administrator-owned installation whose executable and a
 An explicitly enabled host service exposes `\\vm$\`. It lists only running VMs that the current Windows user is authorized to access and has opted into filesystem access. `\\vm$\VMName\` represents the Linux root or a directory of accessible Windows drive letters. Stopping or replacing a runtime invalidates its connections and file handles. A display-name match is not sufficient to reconnect to a replacement VM.
 
 WinFSP supplies filesystem callbacks, UNC prefix registration and the filesystem driver. Windows network-provider enumeration must also be integrated for server-root browsing. See [WinFSP's API](https://github.com/winfsp/winfsp/blob/master/doc/WinFsp-API-winfsp.h.md), [NPOpenEnum](https://learn.microsoft.com/en-us/windows/win32/api/npapi/nf-npapi-npopenenum) and [NPEnumResource](https://learn.microsoft.com/en-us/windows/win32/api/npapi/nf-npapi-npenumresource).
+
+The existing [WinFsp network provider](https://github.com/winfsp/winfsp/blob/master/src/dll/np.c)
+accepts connected/context enumeration, ignores the supplied container, and
+rejects global-network enumeration. It enumerates existing volume prefixes;
+that does not provide an authorized catalog of running guests below `\\vm$`.
+A server-root provider must obtain that catalog from authenticated host policy,
+while continuing to use WinFsp for the actual per-VM filesystem. Provider
+enumeration is discovery, not authorization to connect to a replacement runtime.
 
 The existing WinFsp network provider is not a server-root inventory API: its [NPOpenEnum implementation](https://github.com/winfsp/winfsp/blob/master/src/dll/np.c) supports `RESOURCE_CONNECTED` and `RESOURCE_CONTEXT`, and rejects other scopes including `RESOURCE_GLOBALNET`. Its volume enumeration must not be treated as an authorization-filtered list of running VMs. NanaBox server-root browsing therefore still needs an authorized inventory and appropriate Windows namespace integration; mounting individual UNC aliases alone does not satisfy that requirement.
 

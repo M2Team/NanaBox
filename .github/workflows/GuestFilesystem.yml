@@ -35,6 +35,8 @@ on:
       - 'Tests/GuestFilesystemUsersTests.ps1'
       - 'Tests/GuestFilesystemApprovalTests.cpp'
       - 'Tests/GuestFilesystemApproval.Tests.ps1'
+      - 'Tests/GuestFilesystemManagementTests.cpp'
+      - 'Tests/GuestFilesystemManagement.Tests.ps1'
       - 'Tests/GuestFilesystemRpcIntegration*'
       - 'Tests/GuestFilesystemRpcServer*'
       - 'Tests/GuestFilesystemDecoder*'
@@ -81,6 +83,8 @@ on:
       - 'Tests/GuestFilesystemUsersTests.ps1'
       - 'Tests/GuestFilesystemApprovalTests.cpp'
       - 'Tests/GuestFilesystemApproval.Tests.ps1'
+      - 'Tests/GuestFilesystemManagementTests.cpp'
+      - 'Tests/GuestFilesystemManagement.Tests.ps1'
       - 'Tests/GuestFilesystemRpcIntegration*'
       - 'Tests/GuestFilesystemRpcServer*'
       - 'Tests/GuestFilesystemDecoder*'
@@ -143,6 +147,8 @@ jobs:
           ./Tests/GuestFilesystemUsersTests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemUsersTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./Tests/GuestFilesystemApproval.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemApprovalTests')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./Tests/GuestFilesystemManagement.Tests.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'GuestFilesystemManagementTests')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test hosted guest entry argument parser
         if: runner.os == 'Windows'

@@ -245,6 +245,7 @@
     <ClInclude Include="RuntimeService.h" />
     <ClInclude Include="GuestFilesystemHost.h" />
     <ClInclude Include="GuestFilesystemDesktopLaunch.h" />
+    <ClInclude Include="GuestFilesystemManagement.h" />
     <ClInclude Include="ExitConfirmationPage.h">
       <DependentUpon>ExitConfirmationPage.xaml</DependentUpon>
       <SubType>Code</SubType>

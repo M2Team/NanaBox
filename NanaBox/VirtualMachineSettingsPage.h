@@ -5,6 +5,7 @@
 #include "NanaBox.Configuration.Specification.h"
 #include "RdpClient.h"
 #include "HostCompute.h"
+#include "GuestFilesystemManagement.h"
 
 #include <string>
 #include <functional>
@@ -29,6 +30,7 @@ namespace NanaBox
             bool, std::shared_ptr<std::atomic<bool>> const&)> GuestAction;
         std::function<winrt::hstring(winrt::hstring const&, std::wstring const&)> ExternalAction;
         std::function<void(std::wstring const&, winrt::hstring const&)> ReportTestResult;
+        std::function<std::string(std::string const&)> RuntimeServiceAction;
     };
 }
 
@@ -78,6 +80,7 @@ namespace winrt::NanaBox::implementation
         void GuestFilesystemAccessUserSelectionChanged(winrt::IInspectable const&, winrt::Windows::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void UpdateGuestFilesystemAccessUserActions();
         winrt::fire_and_forget LoadGuestFilesystemAccessUsers();
+        winrt::fire_and_forget GuestFilesystemHostActionClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
 
         void OpenButtonClick(
             winrt::IInspectable const& Sender,
@@ -227,6 +230,8 @@ namespace winrt::NanaBox::implementation
         std::shared_ptr<::NanaBox::SettingsHostOperations> m_HostOperations;
         std::shared_ptr<::NanaBox::StructuredSettingsEditor> m_NetworkEditor, m_HcnEditor, m_QueryEditor, m_SystemEditor;
         bool m_GuestToolsRunning = false;
+        bool m_GuestFilesystemHostRunning = false;
+        ::NanaBox::GuestFilesystemApprovalSelection m_GuestFilesystemApproval;
         std::shared_ptr<std::atomic<bool>> m_GuestCancellation;
         std::function<std::string(std::string const&)> m_GuestQuery;
         bool m_DiskOperationRunning = false;

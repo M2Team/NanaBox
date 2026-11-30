@@ -13,11 +13,13 @@
     [switch]$HostManagementFocused,
     [switch]$MacAddressFocused,
     [switch]$GuestFilesystemAccessFocused,
+    [switch]$GuestFilesystemHostCardVisualOnly,
+    [switch]$GuestFilesystemHostApprovalFocused,
     [ValidateSet('Windows','Linux')][string]$VisualGuest = 'Linux'
 )
 $ErrorActionPreference = 'Stop'
 if ($VisualOnly -and $SkipScreenshots) { throw 'Visual review cannot skip screenshots.' }
-if (@($PolicyFocused,$HostManagementFocused,$MacAddressFocused,$GuestFilesystemAccessFocused).Where({$_}).Count -gt 1) {
+if (@($PolicyFocused,$HostManagementFocused,$MacAddressFocused,$GuestFilesystemAccessFocused,$GuestFilesystemHostCardVisualOnly,$GuestFilesystemHostApprovalFocused).Where({$_}).Count -gt 1) {
     throw 'Only one focused settings sequence can run at a time.'
 }
 . (Join-Path $PSScriptRoot 'ModalUI.ps1')
@@ -40,6 +42,12 @@ if ($MacAddressFocused) {
 if ($GuestFilesystemAccessFocused) {
     $initialSettings.NanaBox.GuestFilesystemAccess = @{
         Enabled=$false; ReadOnly=$true; Alias=''; AuthorizedUserSids=@()
+    }
+}
+if ($GuestFilesystemHostApprovalFocused) {
+    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $initialSettings.NanaBox.GuestFilesystemAccess = @{
+        Enabled=$true; ReadOnly=$true; Alias='HostApprovalTest'; AuthorizedUserSids=@($currentSid)
     }
 }
 if ($VisualOnly) {
@@ -578,6 +586,91 @@ try {
         Assert-Equal (Pattern (Find-Control 'CompatibilityPolicy_LegacyGpaLayout') ([System.Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState ([System.Windows.Automation.ToggleState]::On) 'Known policy retained after unknown removal'
         Capture 'policy-unknown-removed-reloaded'
         Write-Host 'Compatibility policy mock test passed; no host policy was applied.'
+        return
+    }
+    if ($GuestFilesystemHostCardVisualOnly -or $GuestFilesystemHostApprovalFocused) {
+        $mainWindow = [IntPtr]::Zero
+        $windowDeadline = [DateTime]::UtcNow.AddSeconds(12)
+        do {
+            if ($process.HasExited) { break }
+            $process.Refresh()
+            $mainWindow = [NanaBoxNativeDialogs]::MainWindow($process.Id)
+            if ($mainWindow -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 150
+        } while ([DateTime]::UtcNow -lt $windowDeadline)
+        if ($mainWindow -eq [IntPtr]::Zero) {
+            $process.Refresh()
+            $candidateWindows = @([NanaBoxNativeDialogs]::Windows($process.Id,$false) | ForEach-Object { [NanaBoxNativeDialogs]::DescribeWindow($_) })
+            [IO.File]::WriteAllLines((Join-Path $OutputDirectory 'window-startup-diagnostics.txt'),@(
+                ('Child PID={0}; HasExited={1}; ExitCode={2}; MainWindow=0x{3:X}' -f $process.Id,$process.HasExited,$(if ($process.HasExited) { $process.ExitCode } else { '<running>' }),$process.MainWindowHandle)
+            ) + $candidateWindows,[Text.UTF8Encoding]::new($false))
+            throw 'No eligible visible native main window; see window-startup-diagnostics.txt'
+        }
+        $dpiScale = [NanaBoxNativeDialogs]::GetDpiForWindow($mainWindow) / 96.0
+        if ($dpiScale -le 0) { throw "Cannot query DPI for native main HWND 0x$($mainWindow.ToInt64().ToString('X'))" }
+        [NanaBoxNativeDialogs]::ResizeWithinWorkArea($mainWindow,[int](940 * $dpiScale),[int](720 * $dpiScale))
+        Select-Tab 'TabGuestFilesystemAccess'
+        Capture 'filesystem-host-card-initial'
+        foreach ($pair in @(
+            @('Host authorization|宿主授权','host authorization heading'),
+            @('Check authorization|检查授权','authorization refresh link'),
+            @('Check the host authorization|先检查宿主授权','unchecked authorization status'),
+            @('Manage authorization|管理授权','authorization menu button')
+        )) {
+            if ($null -eq (Find-TextByName ("(?i)("+$pair[0]+")"))) { throw "Localized $($pair[1]) text was not found" }
+        }
+        if ((Find-Control 'GuestFilesystemHostActions').Current.Name -notmatch '(?i)(Manage authorization|管理授权)') {
+            throw 'Authorization management button label was not localized'
+        }
+        Write-Host 'Host authorization card and localized static labels rendered.'
+        if ($GuestFilesystemHostCardVisualOnly) {
+            Invoke-Control 'GuestFilesystemHostActions'
+            $approveItem = Find-Control 'GuestFilesystemHostApprove'
+            $revokeItem = Find-Control 'GuestFilesystemHostRevoke'
+            if ($approveItem.Current.Name -notmatch '(?i)(Approve current access request|批准当前访问请求)') { throw "Approval flyout label was not localized: $($approveItem.Current.Name)" }
+            if ($revokeItem.Current.Name -notmatch '(?i)(Revoke access|撤销访问)') { throw "Revocation flyout label was not localized: $($revokeItem.Current.Name)" }
+            if ($approveItem.Current.IsEnabled -or $revokeItem.Current.IsEnabled) { throw 'Authorization actions must remain disabled until host state is refreshed' }
+            Write-Host 'Host authorization flyout labels rendered and remained disabled before refresh; no runtime action was invoked.'
+            return
+        }
+    }
+    if ($GuestFilesystemHostApprovalFocused) {
+        Invoke-Control 'GuestFilesystemHostRefresh'
+        $refreshDeadline = [DateTime]::UtcNow.AddSeconds(8)
+        $refreshStatus = ''
+        do {
+            $refreshStatus = (Find-Control 'GuestFilesystemHostStatus').Current.Name
+            if ($refreshStatus -match '(?i)(authorization revision loaded|已读取宿主注册和授权版本)') { break }
+            if ($process.HasExited) { throw "NanaBox exited during synthetic host refresh (exit $($process.ExitCode))" }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $refreshDeadline)
+        if ($refreshStatus -notmatch '(?i)(authorization revision loaded|已读取宿主注册和授权版本)') { throw "Synthetic catalog refresh did not update status: $refreshStatus" }
+        Capture 'filesystem-host-card-refreshed'
+        Invoke-Control 'GuestFilesystemHostActions'
+        $approveItem = Find-Control 'GuestFilesystemHostApprove'
+        $revokeItem = Find-Control 'GuestFilesystemHostRevoke'
+        if ($approveItem.Current.Name -notmatch '(?i)(Approve current access request|批准当前访问请求)') { throw "Approval flyout label was not localized: $($approveItem.Current.Name)" }
+        if ($revokeItem.Current.Name -notmatch '(?i)(Revoke access|撤销访问)') { throw "Revocation flyout label was not localized: $($revokeItem.Current.Name)" }
+        if (-not $approveItem.Current.IsEnabled -or $revokeItem.Current.IsEnabled) { throw 'Refreshed authorization actions have incorrect enabled states' }
+        Invoke-ModalAction $process.Id 'GuestFilesystemHostApprove' { Invoke-NativeDialogButton $process.Id 7 }
+        if ((Find-Control 'GuestFilesystemHostStatus').Current.Name -notmatch '(?i)(authorization revision loaded|已读取宿主注册和授权版本)') {
+            throw 'Canceling approval changed the authorization state'
+        }
+        Invoke-Control 'GuestFilesystemHostActions'
+        if (-not (Find-Control 'GuestFilesystemHostApprove').Current.IsEnabled) { throw 'Canceling approval disabled the current request' }
+        if ((Find-Control 'GuestFilesystemHostRevoke').Current.IsEnabled) { throw 'Canceling approval unexpectedly enabled revoke' }
+        Invoke-ModalAction $process.Id 'GuestFilesystemHostApprove' { Invoke-NativeDialogButton $process.Id 6 }
+        $approvedStatus = (Find-Control 'GuestFilesystemHostStatus').Current.Name
+        if ($approvedStatus -notmatch '(?i)(request approved|请求已批准)') { throw "Synthetic approval status was not updated: $approvedStatus" }
+        Capture 'filesystem-host-card-approved'
+        Invoke-Control 'GuestFilesystemHostActions'
+        $revokeItem = Find-Control 'GuestFilesystemHostRevoke'
+        if (-not $revokeItem.Current.IsEnabled) { throw 'Revocation flyout action was not enabled after approval' }
+        Invoke-ModalAction $process.Id 'GuestFilesystemHostRevoke' { Invoke-NativeDialogButton $process.Id 6 }
+        $revokedStatus = (Find-Control 'GuestFilesystemHostStatus').Current.Name
+        if ($revokedStatus -notmatch '(?i)(authorization revoked|授权已撤销)') { throw "Synthetic revocation status was not updated: $revokedStatus" }
+        Capture 'filesystem-host-card-revoked'
+        Write-Host 'Synthetic host authorization UI passed; approval data stayed in memory and no real service or VM was touched.'
         return
     }
     if ($GuestFilesystemAccessFocused) {

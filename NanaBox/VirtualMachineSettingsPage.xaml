@@ -1294,6 +1294,29 @@
 </StackPanel>
 <StackPanel x:Name="GuestFilesystemAccessPanel" Spacing="16">
   <TextBlock x:Name="GuestFilesystemAccessNote" Text="Requires the guest filesystem service and host service approval. Saving these preferences alone does not open guest file access." TextWrapping="Wrap" />
+  <Border BorderThickness="1" BorderBrush="{ThemeResource SystemControlForegroundBaseLowBrush}" CornerRadius="8" Padding="16">
+    <ContentControl x:Name="GuestFilesystemHostControls" HorizontalContentAlignment="Stretch">
+    <StackPanel Spacing="10">
+      <Grid ColumnSpacing="12">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <TextBlock x:Name="GuestFilesystemHostTitle" Text="Host authorization" FontWeight="SemiBold" VerticalAlignment="Center" />
+        <HyperlinkButton x:Name="GuestFilesystemHostRefresh" Grid.Column="1" Content="Check authorization" Tag="Refresh" Click="GuestFilesystemHostActionClick" AutomationProperties.AutomationId="GuestFilesystemHostRefresh" />
+      </Grid>
+      <TextBlock x:Name="GuestFilesystemHostStatus" Text="Check the host authorization before applying or revoking access." TextWrapping="Wrap" AutomationProperties.AutomationId="GuestFilesystemHostStatus" />
+      <TextBlock x:Name="GuestFilesystemHostNote" Text="Host authorization requires an administrator and an existing host runtime registration for this virtual machine." TextWrapping="Wrap" Opacity="0.75" />
+      <Button HorizontalAlignment="Left" AutomationProperties.AutomationId="GuestFilesystemHostActions">
+        <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE72E;" FontSize="14" /><TextBlock x:Name="GuestFilesystemHostActionsText" Text="Manage authorization" /><FontIcon Glyph="&#xE70D;" FontSize="10" /></StackPanel>
+        <Button.Flyout>
+          <MenuFlyout>
+            <MenuFlyoutItem x:Name="GuestFilesystemHostApprove" Text="Approve current access request" Tag="Approve" IsEnabled="False" Click="GuestFilesystemHostActionClick" AutomationProperties.AutomationId="GuestFilesystemHostApprove"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+            <MenuFlyoutSeparator />
+            <MenuFlyoutItem x:Name="GuestFilesystemHostRevoke" Text="Revoke access" Tag="Revoke" IsEnabled="False" Click="GuestFilesystemHostActionClick" AutomationProperties.AutomationId="GuestFilesystemHostRevoke"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
+          </MenuFlyout>
+        </Button.Flyout>
+      </Button>
+    </StackPanel>
+    </ContentControl>
+  </Border>
   <ToggleSwitch x:Name="GuestFilesystemAccessEnabled" Header="Request guest filesystem access" Toggled="GuestFilesystemAccessChanged" AutomationProperties.AutomationId="GuestFilesystemAccessEnabled" />
   <ContentControl x:Name="GuestFilesystemAccessOptions" HorizontalContentAlignment="Stretch">
   <StackPanel Spacing="16">
