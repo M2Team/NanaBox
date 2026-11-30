@@ -26,6 +26,9 @@ if (Test-Path -LiteralPath $OutputDirectory) {
         throw 'Choose a new or empty package output directory; existing files are never replaced.'
     }
 }
+# Validate the same frontend headers/import library before the expensive native
+# application build. A runtime-only WinFsp installation is not a developer SDK.
+$WinFspSdkDirectory = & (Join-Path $PSScriptRoot 'BuildWindowsPlan9.ps1') -Architecture $Architecture.ToLowerInvariant() -WinFspSdkDirectory $WinFspSdkDirectory -ValidateOnly
 if (-not $MSBuildPath) {
     $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'Install Visual Studio C++ build tools first.' }

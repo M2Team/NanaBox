@@ -90,6 +90,63 @@ namespace NanaBox::GuestFilesystemSession
             !::GetTokenInformation(token.Value,TokenSessionId,&session,sizeof(session),&bytes)||!session)
             throw Hosted::Failure("An ordinary interactive filesystem session is required");
     }
+    inline WinFsp::GuestProfiles::PinnedLibrary PinRegisteredWinFspLibrary(
+        std::wstring const& directory,std::wstring const& binary)
+    {
+        namespace fs=std::filesystem;
+        if(binary!=L"winfsp-x64.dll"&&binary!=L"winfsp-a64.dll")
+            throw Hosted::Failure("Unexpected WinFsp runtime architecture",ERROR_INVALID_PARAMETER);
+        auto finalName=[](HANDLE handle)
+        {
+            std::vector<wchar_t> value(32768);
+            auto size=::GetFinalPathNameByHandleW(handle,value.data(),static_cast<DWORD>(value.size()),FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
+            if(!size||size>=value.size())throw Hosted::Failure("Cannot resolve the registered WinFsp image",size ? ERROR_FILENAME_EXCED_RANGE : ::GetLastError());
+            std::wstring result(value.data(),size);
+            if(result.size()<7||result.compare(0,4,LR"(\\?\)")||result[5]!=L':'||result[6]!=L'\\')
+                throw Hosted::Failure("The WinFsp installation must resolve to a local volume");
+            result.erase(0,4);return result;
+        };
+        auto open=[](fs::path const& path,bool directory)
+        {
+            Hosted::Handle result(::CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,
+                OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+            if(result.Value==INVALID_HANDLE_VALUE)throw Hosted::Failure("Cannot open the registered WinFsp image",::GetLastError());
+            FILE_ATTRIBUTE_TAG_INFO info{};
+            if(!::GetFileInformationByHandleEx(result.Value,FileAttributeTagInfo,&info,sizeof(info)))
+                throw Hosted::Failure("Cannot inspect the registered WinFsp image",::GetLastError());
+            if((info.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||directory!=!!(info.FileAttributes&FILE_ATTRIBUTE_DIRECTORY))
+                throw Hosted::Failure("Unsafe registered WinFsp image");
+            return result;
+        };
+        auto rootPath=fs::path(directory).lexically_normal();
+        if(directory.size()<3||directory.size()>32700||directory.find(L'\0')!=std::wstring::npos||
+            !((directory[0]>=L'A'&&directory[0]<=L'Z')||(directory[0]>=L'a'&&directory[0]<=L'z'))||
+            directory[1]!=L':'||directory[2]!=L'\\'||!rootPath.is_absolute()||
+            ::GetDriveTypeW(rootPath.root_path().c_str())!=DRIVE_FIXED)
+            throw Hosted::Failure("A registered local fixed-volume WinFsp installation is required");
+        auto root=open(rootPath,true);
+        auto rootName=finalName(root.Value);while(rootName.size()>3&&rootName.back()==L'\\')rootName.pop_back();
+        // WinFsp's official installer uses bin -> SxS/sxs.<identity>/bin.
+        // Open the leaf without following a leaf reparse point, then pin the
+        // direct target and every ancestor using the unchanged strict policy.
+        auto image=open(rootPath/L"bin"/binary,false);auto resolved=finalName(image.Value);
+        auto legacy=(fs::path(rootName)/L"bin"/binary).wstring();
+        if(!Equal(resolved,legacy))
+        {
+            auto prefix=rootName+L"\\";
+            if(resolved.size()<=prefix.size()||!Equal(std::wstring_view(resolved).substr(0,prefix.size()),prefix))
+                throw Hosted::Failure("The WinFsp image resolves outside its installation");
+            std::vector<std::wstring> parts;
+            for(auto const& part:fs::path(resolved.substr(prefix.size())))parts.push_back(part.wstring());
+            if(parts.size()!=4||!Equal(parts[0],L"SxS")||!Equal(parts[2],L"bin")||!Equal(parts[3],binary)||
+                parts[1].size()<=4||parts[1].size()>36||!Equal(std::wstring_view(parts[1]).substr(0,4),L"sxs."))
+                throw Hosted::Failure("Unexpected WinFsp side-by-side image layout");
+            for(auto ch:std::wstring_view(parts[1]).substr(4))
+                if(!((ch>=L'0'&&ch<=L'9')||(ch>=L'A'&&ch<=L'Z')||(ch>=L'a'&&ch<=L'z')||ch==L'_'||ch==L'-'))
+                    throw Hosted::Failure("Invalid WinFsp side-by-side image identity");
+        }
+        return WinFsp::GuestProfiles(nullptr,resolved).PinLibrary();
+    }
     inline HMODULE WinFspModule()
     {
         static std::once_flag once;static HMODULE module=nullptr;
@@ -98,11 +155,11 @@ namespace NanaBox::GuestFilesystemSession
         {
             auto root=Open(L"SOFTWARE\\WOW6432Node\\WinFsp");auto directory=Read(root,L"InstallDir");
 #if defined(_M_ARM64)
-            auto path=(std::filesystem::path(directory)/L"bin"/L"winfsp-a64.dll").lexically_normal().wstring();
+            auto guard=PinRegisteredWinFspLibrary(directory,L"winfsp-a64.dll");
 #else
-            auto path=(std::filesystem::path(directory)/L"bin"/L"winfsp-x64.dll").lexically_normal().wstring();
+            auto guard=PinRegisteredWinFspLibrary(directory,L"winfsp-x64.dll");
 #endif
-            auto guard=WinFsp::GuestProfiles(nullptr,path).PinLibrary();
+            auto const& path=guard.Path();
             auto value=::LoadLibraryExW(path.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
             if(!value)throw Hosted::Failure("The installed WinFsp runtime could not load",::GetLastError());
             wchar_t actual[32768]{};auto count=::GetModuleFileNameW(value,actual,ARRAYSIZE(actual));

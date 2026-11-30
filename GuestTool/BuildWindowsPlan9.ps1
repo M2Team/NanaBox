@@ -1,7 +1,8 @@
 ﻿param(
     [ValidateSet('x64','arm64')][string]$Architecture = 'x64',
     [string]$OutputDirectory = $PSScriptRoot,
-    [string]$WinFspSdkDirectory
+    [string]$WinFspSdkDirectory,
+    [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
 $winfsp = if ($WinFspSdkDirectory) {
@@ -13,6 +14,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $winfsp 'inc\fuse\fuse.h'))) { throw
 $target = if ($Architecture -eq 'arm64') {'a64'} else {'x64'}
 $library = Join-Path $winfsp "lib\winfsp-$target.lib"
 if (-not (Test-Path -LiteralPath $library)) { throw "WinFsp SDK does not contain the $Architecture library." }
+if ($ValidateOnly) { return $winfsp }
 $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'MSVC was not found.' }

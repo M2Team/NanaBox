@@ -643,6 +643,15 @@ on the installed WinFsp filesystem driver selected by the pinned runtime's
 side-by-side identity. It does not grant service enumeration, configuration,
 stop, ACL modification or filesystem-device permissions to the decoder.
 
+The registered runtime loader supports WinFsp's official side-by-side layout,
+where the installation's `bin` directory is a junction into
+`SxS/sxs.<identity>/bin`. It resolves the opened DLL handle to a direct local path,
+accepts only the legacy location or that bounded layout within the same registered
+installation, and pins the direct DLL and its ancestors with the existing strict
+owner, ACL, hard-link and no-reparse checks. Leaf reparse points, targets outside
+the installation and unexpected layouts are rejected. This does not enable
+arbitrary junctions for helper executables or other guest-selected paths.
+
 The driver must be queried and started through SCM even when it is already
 running; starting it in advance does not eliminate this access check. The
 normal account access check remains required alongside the restricting-SID
