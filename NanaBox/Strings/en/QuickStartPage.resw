@@ -159,4 +159,5 @@
   <data name="WorkspaceRemoveShort" xml:space="preserve"><value>Remove</value></data>
   <data name="WorkspaceHostNetwork" xml:space="preserve"><value>Host network manager</value></data>
   <data name="WorkspaceGuestFiles" xml:space="preserve"><value>Guest files</value></data>
+  <data name="WorkspaceLayers" xml:space="preserve"><value>Container storage layers</value></data>
 </root>

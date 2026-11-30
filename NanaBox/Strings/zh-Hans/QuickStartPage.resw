@@ -159,4 +159,5 @@
   <data name="WorkspaceRemoveShort" xml:space="preserve"><value>移除</value></data>
   <data name="WorkspaceHostNetwork" xml:space="preserve"><value>宿主网络管理</value></data>
   <data name="WorkspaceGuestFiles" xml:space="preserve"><value>客体文件</value></data>
+  <data name="WorkspaceLayers" xml:space="preserve"><value>容器存储层</value></data>
 </root>

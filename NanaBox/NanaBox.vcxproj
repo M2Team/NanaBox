@@ -479,6 +479,12 @@
     <ClInclude Include="GuestGpuPackageManagement.h" />
     <ClInclude Include="HeadlessGuestQuery.h" />
     <ClInclude Include="GuestFilesystemCatalogView.h" />
+    <ClInclude Include="HcsLayerRequest.h" />
+    <ClInclude Include="HcsLayerApi.h" />
+    <ClInclude Include="HcsLayerCatalog.h" />
+    <ClInclude Include="HcsLayerStore.h" />
+    <ClInclude Include="HcsLayerManagement.h" />
+    <ClInclude Include="HcsLayerView.h" />
     <ClInclude Include="HcnGuestNetworkNotifications.h" />
     <ClInclude Include="HcnGuestNetworkNotificationRelay.h" />
     <ClInclude Include="NativeCheckpointProcessorRequirements.h" />

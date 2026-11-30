@@ -14,6 +14,8 @@
 #include "WorkspaceHistory.h"
 #include "WorkspaceCatalog.h"
 #include "GuestFilesystemCatalogView.h"
+#include "HcsLayerView.h"
+#include "HostCompute.h"
 #include "GuestFilesystemSessionClient.h"
 #include <winrt/Windows.UI.Xaml.Input.h>
 #include <filesystem>
@@ -46,6 +48,7 @@ namespace
         {L"WorkspaceActions", L"Get started", L"\u5feb\u901f\u5f00\u59cb"},
         {L"WorkspaceHostNetwork", L"Host network manager", L"宿主网络管理"},
         {L"WorkspaceGuestFiles", L"Guest files", L"客体文件"},
+        {L"WorkspaceLayers", L"Container storage layers", L"容器存储层"},
         {L"WorkspaceTools", L"Virtual disk tools", L"\u865a\u62df\u78c1\u76d8\u5de5\u5177"},
         {L"WorkspaceOpen", L"Open and start", L"\u6253\u5f00\u5e76\u542f\u52a8"},
         {L"WorkspaceNew", L"Create virtual machine", L"\u521b\u5efa\u865a\u62df\u673a"},
@@ -110,6 +113,8 @@ namespace
         {L"QuickStartHostNetworkButtonText", L"WorkspaceHostNetwork", L"Text"},
         {L"QuickStartGuestFilesButtonText", L"WorkspaceGuestFiles", L"Text"},
         {L"QuickStartGuestFilesButton", L"WorkspaceGuestFiles", L"Name"},
+        {L"QuickStartLayersButtonText", L"WorkspaceLayers", L"Text"},
+        {L"QuickStartLayersButton", L"WorkspaceLayers", L"Name"},
         {L"ToolsLabel", L"WorkspaceTools", L"Text"},
         {L"QuickStartCreateVirtualHardDiskButtonText", L"WorkspaceCreateDisk", L"Text"},
         {L"QuickStartCreateVirtualHardDiskButton", L"WorkspaceCreateDisk", L"Name"},
@@ -248,7 +253,7 @@ namespace winrt::NanaBox::implementation
                     Page->QuickStartAddWorkspaceButton(), Page->QuickStartVirtualMachineSettingsButton(),
                     Page->QuickStartCreateVirtualHardDiskButton(), Page->QuickStartResizeVirtualHardDiskButton(),
                     Page->QuickStartCompactVirtualHardDiskButton(), Page->QuickStartAboutButton(), Page->QuickStartHostNetworkButton(),
-                    Page->QuickStartGuestFilesButton()
+                    Page->QuickStartGuestFilesButton(), Page->QuickStartLayersButton()
                 };
                 for (auto const& Action : Actions) Action.MinHeight(Compact ? 32 : 36);
                 Page->WelcomeWordmark().Visibility(Visibility);
@@ -806,6 +811,26 @@ namespace winrt::NanaBox::implementation
         catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }
 
+    winrt::fire_and_forget QuickStartPage::LayersButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
+    {
+        auto lifetime = this->get_strong();
+        auto button = this->QuickStartLayersButton();
+        if (!button.IsEnabled()) co_return;
+        button.IsEnabled(false);
+        auto enable = Mile::ScopeExitTaskHandler([button]() { button.IsEnabled(true); });
+        try
+        {
+            if (!this->m_DefaultDesktopFilesystemBackend)
+                throw winrt::hresult_not_implemented(L"This embedded workspace has no host layer management backend.");
+            auto execute = [](nlohmann::json const& request)
+            {
+                auto action = winrt::to_hstring(request.at("Action").get<std::string>());
+                return nlohmann::json::parse(winrt::to_string(::NanaBox::RunHostManagement(action, winrt::to_hstring(request.dump()))));
+            };
+            co_await ::NanaBox::ShowHcsLayerManager(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(), this->m_WindowHandle, execute);
+        }
+        catch (...) { ::ShowErrorMessageDialog(this->m_WindowHandle, Mile::WinRT::ToHResultError()); }
+    }
     void QuickStartPage::HostNetworkButtonClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&)
     {
         this->m_SettingsThread = ::ShowVirtualMachineSettingsWindow(this->m_WindowHandle, {}, {}, nullptr, true);

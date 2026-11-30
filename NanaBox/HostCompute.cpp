@@ -24,6 +24,7 @@
 #include "../GuestTool/WddmMapping.h"
 #include "GpuDeploymentManagement.h"
 #include "HcsNamespaceManagement.h"
+#include "HcsLayerManagement.h"
 #include <functional>
 #include <wbemidl.h>
 #include <oleauto.h>
@@ -2675,6 +2676,8 @@ winrt::hstring NanaBox::RunHostManagement(winrt::hstring const& Action, winrt::h
     auto Data = nlohmann::json::parse(winrt::to_string(Arguments));
     if (!Data.is_object()) throw winrt::hresult_invalid_argument();
     Data["Action"] = winrt::to_string(Action);
+    if(std::wstring_view(Action.c_str()).starts_with(L"HcsLayer"))
+        return winrt::to_hstring(HcsLayers::Execute(Data).dump());
     if(std::wstring_view(Action.c_str()).starts_with(L"HcsNamespace"))
         return winrt::to_hstring(ExecuteHcsNamespaceManagement(Data).dump());
     if(Action==L"GpuDriverPackageAdapters"||Action==L"GpuDriverPackageInspect"||Action==L"GpuDriverPackageExport")
