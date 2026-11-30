@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root 'NanaBox'
 [xml]$xaml = [IO.File]::ReadAllText((Join-Path $source 'VirtualMachineSettingsPage.xaml'))
@@ -8,7 +8,7 @@ $english = @($en.SelectNodes('/root/data') | ForEach-Object { $_.GetAttribute('n
 $chinese = @($zh.SelectNodes('/root/data') | ForEach-Object { $_.GetAttribute('name') })
 $header = [IO.File]::ReadAllText((Join-Path $source 'SettingsText.h'))
 $strings = $header.Substring(0,$header.IndexOf('inline constexpr Binding'))
-$fallback = @([regex]::Matches($strings,'\{L"([^"]+)", L"') | ForEach-Object { $_.Groups[1].Value })
+$fallback = @([regex]::Matches($strings,'\{L"([^"]+)",\s*L"') | ForEach-Object { $_.Groups[1].Value })
 foreach ($set in @(@{Name='English';Keys=$english},@{Name='Chinese';Keys=$chinese},@{Name='Fallback';Keys=$fallback})) {
     if (@($set.Keys | Group-Object | Where-Object Count -gt 1).Count) { throw "Duplicate $($set.Name) resource key" }
 }
@@ -19,7 +19,7 @@ $manager.AddNamespace('x','http://schemas.microsoft.com/winfx/2006/xaml')
 $names = @($xaml.SelectNodes('//*[@x:Name]',$manager) | ForEach-Object { $_.GetAttribute('Name','http://schemas.microsoft.com/winfx/2006/xaml') })
 if (@($names | Group-Object | Where-Object Count -gt 1).Count) { throw 'Duplicate XAML element name' }
 $bindingTable = $header.Substring($header.IndexOf('inline constexpr Binding'))
-$bindings = [regex]::Matches($bindingTable,'\{L"([^"]+)", L"(Text|Header|Content|AutomationProperties\.Name|AutomationProperties\.HelpText|ToolTipService\.ToolTip)", L"([^"]+)"\},')
+$bindings = [regex]::Matches($bindingTable,'\{L"([^"]+)",\s*L"(Text|Header|Content|AutomationProperties\.Name|AutomationProperties\.HelpText|ToolTipService\.ToolTip)",\s*L"([^"]+)"\},')
 foreach ($binding in $bindings) {
     if ($binding.Groups[1].Value -cnotin $names) { throw "Missing XAML element: $($binding.Groups[1].Value)" }
     if ($binding.Groups[3].Value -cnotin $fallback) { throw "Missing resource: $($binding.Groups[3].Value)" }
@@ -49,7 +49,7 @@ $welcomeCpp = [IO.File]::ReadAllText((Join-Path $source 'QuickStartPage.cpp'))
 $welcomeEnglish = @($welcomeEn.SelectNodes('/root/data') | ForEach-Object { $_.GetAttribute('name') })
 $welcomeChinese = @($welcomeZh.SelectNodes('/root/data') | ForEach-Object { $_.GetAttribute('name') })
 $welcomeStrings = $welcomeCpp.Substring(0,$welcomeCpp.IndexOf('struct WelcomeBinding'))
-$welcomeFallback = @([regex]::Matches($welcomeStrings,'\{L"([^"]+)", L"') | ForEach-Object { $_.Groups[1].Value })
+$welcomeFallback = @([regex]::Matches($welcomeStrings,'\{L"([^"]+)",\s*L"') | ForEach-Object { $_.Groups[1].Value })
 foreach ($keys in @($welcomeEnglish,$welcomeChinese,$welcomeFallback)) {
     if (@($keys | Group-Object | Where-Object Count -gt 1).Count) { throw 'Duplicate welcome resource key' }
 }
@@ -61,7 +61,7 @@ $welcomeNames = @($welcomeXaml.SelectNodes('//*[@x:Name]',$welcomeManager) | For
     $_.GetAttribute('Name','http://schemas.microsoft.com/winfx/2006/xaml')
 })
 if (@($welcomeNames | Group-Object | Where-Object Count -gt 1).Count) { throw 'Duplicate welcome XAML element name' }
-$welcomeBindings = [regex]::Matches($welcomeCpp,'\{L"([^"]+)", L"([^"]+)", L"(Text|Name|Content|Placeholder)"\}')
+$welcomeBindings = [regex]::Matches($welcomeCpp,'\{L"([^"]+)",\s*L"([^"]+)",\s*L"(Text|Name|Content|Placeholder)"\}')
 foreach ($binding in $welcomeBindings) {
     if ($binding.Groups[1].Value -cnotin $welcomeNames) { throw "Missing welcome element: $($binding.Groups[1].Value)" }
     if ($binding.Groups[2].Value -cnotin $welcomeFallback) { throw "Missing welcome resource: $($binding.Groups[2].Value)" }

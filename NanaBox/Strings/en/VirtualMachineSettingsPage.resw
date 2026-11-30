@@ -1138,4 +1138,69 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="HcnPortReservationsButton.Content" xml:space="preserve"><value>Host guest-network port reservations</value></data>
   <data name="GuestProcessesButton.Text" xml:space="preserve"><value>Manage running guest processes</value></data>
   <data name="GuestLinuxLifecycleButton.Content" xml:space="preserve"><value>Linux lifecycle, GPU support and normal shutdown</value></data>
+  <data name="GuestFilesystemMaintenanceTitle" xml:space="preserve"><value>Host support for all accounts</value></data>
+  <data name="GuestFilesystemMaintenanceNote" xml:space="preserve"><value>Repair or remove host file access support. These actions affect all accounts. VM data, approvals and the runtime service are retained.</value></data>
+  <data name="GuestFilesystemRepair" xml:space="preserve"><value>Repair host support</value></data>
+  <data name="GuestFilesystemUninstall" xml:space="preserve"><value>Remove host support</value></data>
+  <data name="GuestFilesystemMaintenanceCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="GuestFilesystemRepairConfirm" xml:space="preserve"><value>Restore owned host activation, sign-in registration, namespace discovery and startup policy for all accounts? The runtime service must already be installed and running. VM approvals and data are retained.</value></data>
+  <data name="GuestFilesystemUninstallConfirm" xml:space="preserve"><value>Remove host file access support for all accounts? Close guest file handles first. Busy mounts retain a pending operation for retry. VM data, approvals, the runtime service and installed files are retained. No VM shutdown or forced unmount is requested.</value></data>
+  <data name="NativeCheckpointTitle" xml:space="preserve"><value>NanaBox checkpoints</value></data>
+  <data name="NativeCheckpointNote" xml:space="preserve"><value>Manage the saved configuration's checkpoint tree. Running VMs use their owning connection or runtime service. Restore and consolidation require a stopped VM.</value></data>
+  <data name="NativeCheckpointsButton" xml:space="preserve"><value>Manage NanaBox checkpoints</value></data>
+  <data name="GuestFilesystemAccessTitle" xml:space="preserve"><value>Guest filesystem access preferences</value></data>
+  <data name="GuestFilesystemAccessNote" xml:space="preserve"><value>Requires the guest filesystem service and host service approval. Saving these preferences alone does not open guest file access.</value></data>
+  <data name="GuestFilesystemAccessEnabled" xml:space="preserve"><value>Request guest filesystem access</value></data>
+  <data name="GuestFilesystemAccessMode" xml:space="preserve"><value>Access permission</value></data>
+  <data name="GuestFilesystemAccessReadOnly" xml:space="preserve"><value>Read-only (recommended)</value></data>
+  <data name="GuestFilesystemAccessReadWrite" xml:space="preserve"><value>Read and write</value></data>
+  <data name="GuestFilesystemAccessWriteNote" xml:space="preserve"><value>Writes must also be explicitly allowed by the service inside the guest.</value></data>
+  <data name="GuestFilesystemAccessAlias" xml:space="preserve"><value>Name in the UNC path</value></data>
+  <data name="GuestFilesystemAccessUsersTitle" xml:space="preserve"><value>Allowed Windows users</value></data>
+  <data name="GuestFilesystemAccessUserPicker" xml:space="preserve"><value>Choose a Windows account</value></data>
+  <data name="GuestFilesystemAccessAddUser" xml:space="preserve"><value>Add selected user</value></data>
+  <data name="GuestFilesystemAccessRemoveUser" xml:space="preserve"><value>Remove selected user</value></data>
+  <data name="GuestFilesystemAccessUnresolvedUser" xml:space="preserve"><value>Selected Windows account (not resolved)</value></data>
+  <data name="GuestFilesystemAccessAccountsIncomplete" xml:space="preserve"><value>Some Windows accounts could not be resolved. Existing selections are preserved.</value></data>
+  <data name="GuestFilesystemHostTitle" xml:space="preserve"><value>Host authorization</value></data>
+  <data name="GuestFilesystemHostNote" xml:space="preserve"><value>Host authorization requires an administrator and an existing host runtime registration for this virtual machine.</value></data>
+  <data name="GuestFilesystemHostRefresh" xml:space="preserve"><value>Check authorization</value></data>
+  <data name="GuestFilesystemHostUnchecked" xml:space="preserve"><value>Check the host authorization before applying or revoking access.</value></data>
+  <data name="GuestFilesystemHostActions" xml:space="preserve"><value>Manage authorization</value></data>
+  <data name="GuestFilesystemHostApprove" xml:space="preserve"><value>Approve current access request</value></data>
+  <data name="GuestFilesystemHostRevoke" xml:space="preserve"><value>Revoke access</value></data>
+  <data name="GuestFilesystemHostApproveConfirm" xml:space="preserve"><value>Allow the selected Windows accounts to access files in this virtual machine with these permissions? This also prepares desktop file access. Approved running guests may mount automatically as each account's ordinary Windows desktop session.</value></data>
+  <data name="GuestFilesystemHostRevokeConfirm" xml:space="preserve"><value>Revoke host file access for this virtual machine? Existing sessions will lose authorization; this does not confirm that an old mount has finished exiting.</value></data>
+  <data name="GuestFilesystemHostLoaded" xml:space="preserve"><value>Host registration and authorization revision loaded. You can approve the current request or revoke access.</value></data>
+  <data name="GuestFilesystemHostApproved" xml:space="preserve"><value>Host access request approved. Filesystem mounting and guest service readiness still need to be verified.</value></data>
+  <data name="GuestFilesystemHostPrepared" xml:space="preserve"><value>Host authorization saved and desktop profiles prepared. Mount or check status for your Windows account.</value></data>
+  <data name="GuestFilesystemSetupSavedError" xml:space="preserve"><value>Host authorization was saved, but desktop setup or cleanup failed:</value></data>
+  <data name="GuestFilesystemDesktopTitle" xml:space="preserve"><value>Desktop file access</value></data>
+  <data name="GuestFilesystemDesktopNote" xml:space="preserve"><value>Mounts run as your ordinary Windows desktop account and continue when NanaBox closes.</value></data>
+  <data name="GuestFilesystemDesktopMount" xml:space="preserve"><value>Mount</value></data>
+  <data name="GuestFilesystemDesktopRefresh" xml:space="preserve"><value>Status</value></data>
+  <data name="GuestFilesystemDesktopUnmount" xml:space="preserve"><value>Unmount</value></data>
+  <data name="GuestFilesystemDesktopOpen" xml:space="preserve"><value>Open files</value></data>
+  <data name="GuestFilesystemDesktopNeedsAuthorization" xml:space="preserve"><value>Check host authorization for this VM first.</value></data>
+  <data name="GuestFilesystemDesktopReady" xml:space="preserve"><value>Guest files are ready in this Windows desktop session.</value></data>
+  <data name="GuestFilesystemDesktopBusy" xml:space="preserve"><value>Guest files are in use. Close open files and retry unmounting.</value></data>
+  <data name="GuestFilesystemDesktopNeedsSetup" xml:space="preserve"><value>Desktop access is not prepared. Approve the current access request to prepare it.</value></data>
+  <data name="GuestFilesystemDesktopUnmounted" xml:space="preserve"><value>Guest files are unmounted in this Windows desktop session.</value></data>
+  <data name="GuestFilesystemDesktopUnavailable" xml:space="preserve"><value>Desktop file access is unavailable. Check that this account is allowed and the guest filesystem service is running.</value></data>
+  <data name="GuestFilesystemDesktopStarting" xml:space="preserve"><value>Desktop file access is starting or changing. Check status again to confirm readiness.</value></data>
+  <data name="GuestFilesystemHostRevoked" xml:space="preserve"><value>Host authorization revoked. Existing sessions must finish exiting before a mount name can be reused.</value></data>
+  <data name="VmmsPhysicalDiskAttach.Content" xml:space="preserve"><value>Attach offline physical disk</value></data>
+  <data name="VmmsDdaAttach.Content" xml:space="preserve"><value>Assign prepared PCI device (DDA)</value></data>
+  <data name="VmmsDdaRemove.Content" xml:space="preserve"><value>Remove selected PCI assignment</value></data>
+  <data name="VmmsPhysicalDisks.Header" xml:space="preserve"><value>Offline physical disk</value></data>
+  <data name="VmmsAssignableDevices.Header" xml:space="preserve"><value>Prepared assignable PCI device</value></data>
+  <data name="VmmsPassthroughNote.Text" xml:space="preserve"><value>Inspect the selected VM to refresh available devices. Shut down before assigning hardware. Physical disks must already be offline. Prepare DDA devices separately; this operation does not disable or dismount host hardware. DDA requires static memory and the TurnOff automatic stop action.</value></data>
+  <data name="VmmsCheckpointRemoveTree.Content" xml:space="preserve"><value>Delete checkpoint and all descendants</value></data>
+  <data name="VmmsCheckpointRemoveTreeWarning" xml:space="preserve"><value>This removes the selected checkpoint and every descendant branch. These restore points will no longer be available. Hyper-V manages the required virtual disk merges; do not interrupt the operation or delete AVHD(X) files manually.</value></data>
+  <data name="VmmsNumaProcessor.Content" xml:space="preserve"><value>Set virtual NUMA processor topology</value></data>
+  <data name="VmmsNumaMemory.Content" xml:space="preserve"><value>Set virtual NUMA memory limit</value></data>
+  <data name="VmmsNumaProcessors.Header" xml:space="preserve"><value>Maximum virtual processors per NUMA node</value></data>
+  <data name="VmmsNumaSockets.Header" xml:space="preserve"><value>NUMA socket count limit</value></data>
+  <data name="VmmsNumaMemory.Header" xml:space="preserve"><value>Maximum memory per NUMA node (MiB)</value></data>
+  <data name="VmmsNumaNote.Text" xml:space="preserve"><value>Shut down the VM before changing virtual NUMA topology. Static memory is required. Hyper-V validates the requested limits against host capabilities; these operations do not change host NUMA policy.</value></data>
 </root>

@@ -6,6 +6,14 @@ namespace NanaBox::SettingsText
 {
     struct Entry { std::wstring_view Key; wchar_t const* English; wchar_t const* Chinese; };
     inline constexpr Entry Strings[] = {
+        {L"CheckpointArtifactsButton.Text", L"Review checkpoint storage reclamation", L"审查检查点存储回收"},
+        {L"LinuxGuestProfileButton.Content", L"Prepare offline Linux guest installation", L"准备离线 Linux 客体安装"},
+        {L"LinuxGuestProfileExported", L"Installation profile exported. Copy it with the matching offline package into a protected root-owned guest directory, then run the package installer with --profile. No guest service was changed here.", L"已导出安装配置。请将其与匹配的离线安装包复制到客体中受保护的 root 所有目录，再使用 --profile 运行安装程序。此处未更改客体服务。"},
+        {L"HostCpuGroupsButton.Content", L"Manage host CPU groups and VM assignment", L"管理宿主 CPU 组与虚拟机分配"},
+        {L"HcnEndpointObservationButton.Content", L"Selected endpoint addresses and activity", L"查看所选端点的地址与活动"},
+        {L"HcnPortReservationsButton.Content", L"Host guest-network port reservations", L"查看宿主客体网络端口预留"},
+        {L"GuestProcessesButton.Text", L"Manage running guest processes", L"管理运行中客体的进程"},
+        {L"GuestLinuxLifecycleButton.Content", L"Linux lifecycle, GPU support and normal shutdown", L"Linux 生命周期、GPU 支持与正常关机"},
         {L"GuestFilesystemMaintenanceTitle",L"Host support for all accounts",L"所有账户的宿主支持"},
         {L"GuestFilesystemMaintenanceNote",L"Repair or remove host file access support. These actions affect all accounts. VM data, approvals and the runtime service are retained.",L"修复或移除宿主文件访问支持，操作影响所有账户。虚拟机数据、授权和运行服务将保留。"},
         {L"GuestFilesystemRepair",L"Repair host support",L"修复宿主支持"},
@@ -1082,6 +1090,13 @@ namespace NanaBox::SettingsText
     };
     struct Binding { wchar_t const* Element; wchar_t const* Property; wchar_t const* Key; };
     inline constexpr Binding Bindings[] = {
+        {L"CheckpointArtifactsButtonText", L"Text", L"CheckpointArtifactsButton.Text"},
+        {L"LinuxGuestProfileButton", L"Content", L"LinuxGuestProfileButton.Content"},
+        {L"HostCpuGroupsButton", L"Content", L"HostCpuGroupsButton.Content"},
+        {L"HcnEndpointObservationButton", L"Content", L"HcnEndpointObservationButton.Content"},
+        {L"HcnPortReservationsButton", L"Content", L"HcnPortReservationsButton.Content"},
+        {L"GuestProcessesButtonText", L"Text", L"GuestProcessesButton.Text"},
+        {L"GuestLinuxLifecycleButton", L"Content", L"GuestLinuxLifecycleButton.Content"},
         {L"GuestFilesystemMaintenanceTitle",L"Text",L"GuestFilesystemMaintenanceTitle"},
         {L"GuestFilesystemMaintenanceNote",L"Text",L"GuestFilesystemMaintenanceNote"},
         {L"GuestFilesystemRepairText",L"Text",L"GuestFilesystemRepair"},

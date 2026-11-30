@@ -1138,4 +1138,69 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="HcnPortReservationsButton.Content" xml:space="preserve"><value>查看宿主客体网络端口预留</value></data>
   <data name="GuestProcessesButton.Text" xml:space="preserve"><value>管理运行中客体的进程</value></data>
   <data name="GuestLinuxLifecycleButton.Content" xml:space="preserve"><value>Linux 生命周期、GPU 支持与正常关机</value></data>
+  <data name="GuestFilesystemMaintenanceTitle" xml:space="preserve"><value>所有账户的宿主支持</value></data>
+  <data name="GuestFilesystemMaintenanceNote" xml:space="preserve"><value>修复或移除宿主文件访问支持，操作影响所有账户。虚拟机数据、授权和运行服务将保留。</value></data>
+  <data name="GuestFilesystemRepair" xml:space="preserve"><value>修复宿主支持</value></data>
+  <data name="GuestFilesystemUninstall" xml:space="preserve"><value>移除宿主支持</value></data>
+  <data name="GuestFilesystemMaintenanceCancel" xml:space="preserve"><value>取消</value></data>
+  <data name="GuestFilesystemRepairConfirm" xml:space="preserve"><value>是否为所有账户恢复本程序拥有的宿主激活、登录启动、文件发现和启动策略？运行服务需要已安装并运行。虚拟机授权和数据会保留。</value></data>
+  <data name="GuestFilesystemUninstallConfirm" xml:space="preserve"><value>是否为所有账户移除宿主文件访问支持？请先关闭客体文件句柄。忙碌的挂载会保留待重试操作。虚拟机数据、授权、运行服务和安装文件会保留，不会请求虚拟机关机或强制卸载。</value></data>
+  <data name="NativeCheckpointTitle" xml:space="preserve"><value>NanaBox 检查点</value></data>
+  <data name="NativeCheckpointNote" xml:space="preserve"><value>管理已保存配置的检查点树。运行中的虚拟机由其连接窗口或运行时服务处理，还原与整理需要先关闭虚拟机。</value></data>
+  <data name="NativeCheckpointsButton" xml:space="preserve"><value>管理 NanaBox 检查点</value></data>
+  <data name="GuestFilesystemAccessTitle" xml:space="preserve"><value>客体文件访问策略</value></data>
+  <data name="GuestFilesystemAccessNote" xml:space="preserve"><value>需要安装客体文件系统服务并由宿主服务批准。保存策略本身不会开放客体文件访问。</value></data>
+  <data name="GuestFilesystemAccessEnabled" xml:space="preserve"><value>请求开放客体文件访问</value></data>
+  <data name="GuestFilesystemAccessMode" xml:space="preserve"><value>访问权限</value></data>
+  <data name="GuestFilesystemAccessReadOnly" xml:space="preserve"><value>只读（推荐）</value></data>
+  <data name="GuestFilesystemAccessReadWrite" xml:space="preserve"><value>读取和写入</value></data>
+  <data name="GuestFilesystemAccessWriteNote" xml:space="preserve"><value>写入操作还需要客体内的服务明确允许。</value></data>
+  <data name="GuestFilesystemAccessAlias" xml:space="preserve"><value>UNC 路径中的名称</value></data>
+  <data name="GuestFilesystemAccessUsersTitle" xml:space="preserve"><value>允许访问的 Windows 用户</value></data>
+  <data name="GuestFilesystemAccessUserPicker" xml:space="preserve"><value>选择 Windows 账户</value></data>
+  <data name="GuestFilesystemAccessAddUser" xml:space="preserve"><value>添加所选用户</value></data>
+  <data name="GuestFilesystemAccessRemoveUser" xml:space="preserve"><value>移除所选用户</value></data>
+  <data name="GuestFilesystemAccessUnresolvedUser" xml:space="preserve"><value>已选择的 Windows 账户（暂不可解析）</value></data>
+  <data name="GuestFilesystemAccessAccountsIncomplete" xml:space="preserve"><value>部分 Windows 账户暂不可解析，已保留原有选择。</value></data>
+  <data name="GuestFilesystemHostTitle" xml:space="preserve"><value>宿主授权</value></data>
+  <data name="GuestFilesystemHostNote" xml:space="preserve"><value>宿主授权需要管理员权限，并且此虚拟机已注册到宿主运行服务。</value></data>
+  <data name="GuestFilesystemHostRefresh" xml:space="preserve"><value>检查授权</value></data>
+  <data name="GuestFilesystemHostUnchecked" xml:space="preserve"><value>先检查宿主授权，再批准或撤销访问。</value></data>
+  <data name="GuestFilesystemHostActions" xml:space="preserve"><value>管理授权</value></data>
+  <data name="GuestFilesystemHostApprove" xml:space="preserve"><value>批准当前访问请求</value></data>
+  <data name="GuestFilesystemHostRevoke" xml:space="preserve"><value>撤销访问</value></data>
+  <data name="GuestFilesystemHostApproveConfirm" xml:space="preserve"><value>允许所选 Windows 账户按以下权限访问此虚拟机的文件吗？此操作还会准备桌面文件访问，已批准且正在运行的客体可在各账户的普通 Windows 桌面会话中自动挂载。</value></data>
+  <data name="GuestFilesystemHostRevokeConfirm" xml:space="preserve"><value>撤销此虚拟机的宿主文件访问权限吗？现有会话将失去授权；此操作不代表旧挂载已完成退出。</value></data>
+  <data name="GuestFilesystemHostLoaded" xml:space="preserve"><value>已读取宿主注册和授权版本，可批准当前请求或撤销访问。</value></data>
+  <data name="GuestFilesystemHostApproved" xml:space="preserve"><value>宿主访问请求已批准，仍需确认文件系统挂载和客体服务就绪。</value></data>
+  <data name="GuestFilesystemHostPrepared" xml:space="preserve"><value>宿主授权已保存，桌面访问配置已准备。可为当前 Windows 账户挂载或检查状态。</value></data>
+  <data name="GuestFilesystemSetupSavedError" xml:space="preserve"><value>宿主授权已保存，但桌面配置或清理失败：</value></data>
+  <data name="GuestFilesystemDesktopTitle" xml:space="preserve"><value>桌面文件访问</value></data>
+  <data name="GuestFilesystemDesktopNote" xml:space="preserve"><value>挂载由当前普通 Windows 桌面账户运行，关闭 NanaBox 不会停止它。</value></data>
+  <data name="GuestFilesystemDesktopMount" xml:space="preserve"><value>挂载</value></data>
+  <data name="GuestFilesystemDesktopRefresh" xml:space="preserve"><value>状态</value></data>
+  <data name="GuestFilesystemDesktopUnmount" xml:space="preserve"><value>卸载</value></data>
+  <data name="GuestFilesystemDesktopOpen" xml:space="preserve"><value>打开文件</value></data>
+  <data name="GuestFilesystemDesktopNeedsAuthorization" xml:space="preserve"><value>请先检查此虚拟机的宿主授权。</value></data>
+  <data name="GuestFilesystemDesktopReady" xml:space="preserve"><value>此 Windows 桌面会话中的客体文件已就绪。</value></data>
+  <data name="GuestFilesystemDesktopBusy" xml:space="preserve"><value>客体文件正在使用中，请关闭打开的文件后重试卸载。</value></data>
+  <data name="GuestFilesystemDesktopNeedsSetup" xml:space="preserve"><value>桌面访问尚未准备，请批准当前访问请求以进行配置。</value></data>
+  <data name="GuestFilesystemDesktopUnmounted" xml:space="preserve"><value>此 Windows 桌面会话中的客体文件已卸载。</value></data>
+  <data name="GuestFilesystemDesktopUnavailable" xml:space="preserve"><value>桌面文件访问不可用。请确认当前账户已获准访问，且客体文件系统服务正在运行。</value></data>
+  <data name="GuestFilesystemDesktopStarting" xml:space="preserve"><value>桌面文件访问正在启动或切换，请再次检查状态以确认就绪。</value></data>
+  <data name="GuestFilesystemHostRevoked" xml:space="preserve"><value>宿主授权已撤销。复用挂载名称前，仍需等待现有会话完成退出。</value></data>
+  <data name="VmmsPhysicalDiskAttach.Content" xml:space="preserve"><value>连接脱机物理磁盘</value></data>
+  <data name="VmmsDdaAttach.Content" xml:space="preserve"><value>分配已准备的 PCI 设备 (DDA)</value></data>
+  <data name="VmmsDdaRemove.Content" xml:space="preserve"><value>移除选中的 PCI 设备分配</value></data>
+  <data name="VmmsPhysicalDisks.Header" xml:space="preserve"><value>脱机物理磁盘</value></data>
+  <data name="VmmsAssignableDevices.Header" xml:space="preserve"><value>已准备的可分配 PCI 设备</value></data>
+  <data name="VmmsPassthroughNote.Text" xml:space="preserve"><value>检查所选虚拟机以刷新可用设备。分配硬件前请关闭虚拟机。物理磁盘必须已处于脱机状态。请单独准备 DDA 设备；此操作不会禁用或卸载宿主硬件。DDA 需要静态内存和“关闭电源”自动停止策略。</value></data>
+  <data name="VmmsCheckpointRemoveTree.Content" xml:space="preserve"><value>删除检查点及所有子检查点</value></data>
+  <data name="VmmsCheckpointRemoveTreeWarning" xml:space="preserve"><value>此操作会删除选中的检查点及其所有后代分支，这些还原点将不可再用。Hyper-V 会管理必要的虚拟磁盘合并；请勿中断操作或手动删除 AVHD(X) 文件。</value></data>
+  <data name="VmmsNumaProcessor.Content" xml:space="preserve"><value>设置虚拟 NUMA 处理器拓扑</value></data>
+  <data name="VmmsNumaMemory.Content" xml:space="preserve"><value>设置虚拟 NUMA 内存上限</value></data>
+  <data name="VmmsNumaProcessors.Header" xml:space="preserve"><value>每个 NUMA 节点的虚拟处理器上限</value></data>
+  <data name="VmmsNumaSockets.Header" xml:space="preserve"><value>NUMA 插槽数量上限</value></data>
+  <data name="VmmsNumaMemory.Header" xml:space="preserve"><value>每个 NUMA 节点的内存上限 (MiB)</value></data>
+  <data name="VmmsNumaNote.Text" xml:space="preserve"><value>更改虚拟 NUMA 拓扑前请关闭虚拟机，且需要使用静态内存。Hyper-V 会根据宿主能力验证请求的上限；这些操作不会更改宿主 NUMA 策略。</value></data>
 </root>
