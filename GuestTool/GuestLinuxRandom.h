@@ -22,7 +22,7 @@ namespace NanaBox::GuestLinux::Random
         {
             struct stat value{};int code;do{code=::fstat(file,&value);}while(code<0&&errno==EINTR);
             return !code&&!value.st_uid&&S_ISCHR(value.st_mode)&&
-                ::major(value.st_rdev)==1&&::minor(value.st_rdev)==9;
+                major(value.st_rdev)==1&&minor(value.st_rdev)==9;
         }
         static ssize_t Read(int file,void* data,std::size_t bytes){return ::read(file,data,bytes);}
         static void Close(int file){(void)::close(file);}
