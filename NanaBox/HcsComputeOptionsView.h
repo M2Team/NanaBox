@@ -1,6 +1,7 @@
 ﻿// Copyright (c) NanaBox contributors. SPDX-License-Identifier: MIT
 #pragma once
 #include "HcsComputeOptions.h"
+#include "HostCpuGroupAssignment.h"
 #include <Windows.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
@@ -21,6 +22,7 @@ namespace NanaBox
         using Json=nlohmann::json;
         struct Field {std::string Group,Key;CheckBox Included;std::function<Json()> Read;};
         std::vector<Field> Fields;HcsComputeOptions Original;bool Chinese=false;
+        winrt::Windows::UI::Xaml::Controls::TextBlock CpuGroupSummary;
         wchar_t const* Text(wchar_t const* english,wchar_t const* chinese)const{return Chinese?chinese:english;}
         void Row(Panel const& panel,std::string const& group,std::string const& key,wchar_t const* label,std::string const& type,
             std::vector<std::pair<std::string,std::wstring>> const& choices={})
@@ -76,6 +78,9 @@ namespace NanaBox
         {
             (void)ValidateHcsComputeOptions(Original);Root.Spacing(10);
             auto processor=Group(Text(L"Additional processor options",L"更多处理器选项"));
+            CpuGroupSummary.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);
+            CpuGroupSummary.Text(Original.Processor.contains("CpuGroupId")?winrt::to_hstring(std::string("CPU group: ")+Original.Processor.at("CpuGroupId").get<std::string>()):winrt::hstring(Text(L"CPU group: host default",L"CPU 组：宿主默认")));
+            processor.Children().Append(CpuGroupSummary);
             Row(processor,"Processor","Reservation",Text(L"CPU reservation",L"CPU 预留"),"number");
             Row(processor,"Processor","MaximumFrequencyMHz",Text(L"Maximum frequency (MHz)",L"最高频率 (MHz)"),"number");
             for(auto const& item:{std::pair{"EnablePerfmonPmu",Text(L"Performance monitoring unit",L"性能监控单元")},
@@ -97,6 +102,11 @@ namespace NanaBox
                 {"HighMmioBaseInMB",Text(L"High MMIO base (MB)",L"高位 MMIO 基址 (MB)")},
                 {"HighMmioGapInMB",Text(L"High MMIO gap (MB)",L"高位 MMIO 空间 (MB)")}})
                 Row(memory,"Memory",item.first,item.second,"number");
+        }
+        void SetCpuGroup(std::optional<std::string> const& selected)
+        {
+            Original=SetConfiguredCpuGroup(Original,selected);
+            CpuGroupSummary.Text(selected?winrt::to_hstring(std::string("CPU group: ")+*selected):winrt::hstring(Text(L"CPU group: host default",L"CPU 组：宿主默认")));
         }
         HcsComputeOptions Read()const
         {

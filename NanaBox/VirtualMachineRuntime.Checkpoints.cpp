@@ -8,6 +8,7 @@
 #include "HcsConfigurationOptions.h"
 #include "NativeCheckpointListing.h"
 #include "CheckpointArtifactNative.h"
+#include "NativeCheckpointProcessorRequirements.h"
 #include <Mile.Helpers.h>
 #include <bcrypt.h>
 #include <array>
@@ -252,6 +253,8 @@ nlohmann::json NanaBox::VirtualMachineRuntime::ExecuteNativeCheckpointRequest(nl
         policy.Automatic=false;
         return summary(this->CaptureNativeCheckpoint(request.Name,policy,std::move(exited),std::move(progress),request.ExpectedRevision));
     }
+    if(request.Action==NativeCheckpointAction::InspectProcessorRequirements)
+        return InspectNativeCheckpointProcessorRequirements(this->m_ConfigurationFilePath,request.Id,request.ExpectedRevision,request.SavedMemory);
     if(request.Action==NativeCheckpointAction::Restore)
         return summary(this->RestoreNativeCheckpoint(request.Id,request.ExpectedRevision));
     if(this->m_VirtualMachineRunning||this->m_PowerTransitionPending||this->m_VirtualMachine)

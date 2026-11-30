@@ -22,6 +22,8 @@
 #include "CheckpointArtifactManagement.h"
 #include "CheckpointArtifactManagerView.h"
 #include "LinuxGuestInstallationView.h"
+#include "HostComputeCpuGroupView.h"
+#include "HcnDiagnosticView.h"
 #include "NativeCheckpointPolicyView.h"
 #include "HcsComputeOptionsView.h"
 #include "HcsGuestServicesOptionsView.h"
@@ -3690,6 +3692,45 @@ namespace winrt::NanaBox::implementation
                 if(!raw)throw winrt::hresult_error(E_UNEXPECTED);::WriteAllTextToUtf8TextFile(raw,winrt::to_string(profile));
             }
             this->SetOperationResult(L"GuestToolsResult",::GetSettingsString(L"LinuxGuestProfileExported"));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::HostCpuGroupsClick(winrt::IInspectable const&,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();auto button=this->HostCpuGroupsButton();if(!button.IsEnabled())co_return;button.IsEnabled(false);
+        auto enable=Mile::ScopeExitTaskHandler([button](){button.IsEnabled(true);});
+        try
+        {
+            auto manage=this->m_HostOperations->Manage;
+            auto execute=[manage](nlohmann::json request)
+            {auto action=request.at("Action").get<std::string>();request.erase("Action");return nlohmann::json::parse(winrt::to_string(manage(winrt::to_hstring(action),winrt::to_hstring(request.dump()))));};
+            auto weak=this->get_weak();auto select=[weak](std::optional<std::string> group)
+            {if(auto page=weak.get())if(page->m_HcsComputeOptions)page->m_HcsComputeOptions->SetCpuGroup(group);};
+            co_await ::NanaBox::ShowHostCpuGroupManager(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(execute),std::move(select));
+        }
+        catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
+    }
+
+    winrt::fire_and_forget VirtualMachineSettingsPage::HcnObservationClick(winrt::IInspectable const& sender,winrt::RoutedEventArgs const&)
+    {
+        auto lifetime=this->get_strong();if(this->m_HcnResourceRunning)co_return;
+        auto button=sender.as<winrt::Windows::UI::Xaml::Controls::Button>();button.IsEnabled(false);this->m_HcnResourceRunning=true;
+        auto enable=Mile::ScopeExitTaskHandler([this,button](){this->m_HcnResourceRunning=false;button.IsEnabled(true);});
+        try
+        {
+            bool reservations=winrt::unbox_value<winrt::hstring>(button.Tag())==L"Reservations";
+            nlohmann::json request=nlohmann::json::object();
+            if(!reservations)
+            {
+                auto kind=this->HcnKindComboBox().SelectedItem().as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>();
+                if(winrt::unbox_value<winrt::hstring>(kind.Tag())!=L"Endpoint"||!this->HcnResourceComboBox().SelectedItem())
+                    throw winrt::hresult_invalid_argument(L"Select an endpoint from the refreshed HCN resource inventory.");
+                request["Id"]=winrt::to_string(winrt::unbox_value<winrt::hstring>(this->HcnResourceComboBox().SelectedItem().as<winrt::Windows::UI::Xaml::Controls::ComboBoxItem>().Tag()));
+            }
+            auto manage=this->m_HostOperations->Manage;auto action=reservations?winrt::hstring(L"HcnGuestPortReservationInventory"):winrt::hstring(L"HcnEndpointObservation");
+            auto read=[manage,action,request](){return nlohmann::json::parse(winrt::to_string(manage(action,winrt::to_hstring(request.dump()))));};
+            co_await ::NanaBox::ShowHcnDiagnosticView(lifetime.as<winrt::Windows::UI::Xaml::FrameworkElement>(),std::move(read),reservations);
         }
         catch(...){::ShowErrorMessageDialog(this->m_WindowHandle,Mile::WinRT::ToHResultError());}
     }

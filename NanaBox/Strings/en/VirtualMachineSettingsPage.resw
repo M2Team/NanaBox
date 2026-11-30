@@ -1133,4 +1133,7 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="CheckpointArtifactsButton.Text" xml:space="preserve"><value>Review checkpoint storage reclamation</value></data>
   <data name="LinuxGuestProfileButton.Content" xml:space="preserve"><value>Prepare offline Linux guest installation</value></data>
   <data name="LinuxGuestProfileExported" xml:space="preserve"><value>Installation profile exported. Copy it with the matching offline package into a protected root-owned guest directory, then run the package installer with --profile. No guest service was changed here.</value></data>
+  <data name="HostCpuGroupsButton.Content" xml:space="preserve"><value>Manage host CPU groups and VM assignment</value></data>
+  <data name="HcnEndpointObservationButton.Content" xml:space="preserve"><value>Selected endpoint addresses and activity</value></data>
+  <data name="HcnPortReservationsButton.Content" xml:space="preserve"><value>Host guest-network port reservations</value></data>
 </root>

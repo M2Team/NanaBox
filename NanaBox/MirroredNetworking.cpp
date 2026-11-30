@@ -17,6 +17,7 @@
 #include "MirroredNetworking.h"
 #include "HostCompute.h"
 #include "Utils.h"
+#include "HcnGuestNetworkNotificationRelay.h"
 
 #include <atomic>
 #include <charconv>
@@ -634,6 +635,9 @@ struct NanaBox::MirroredNetworking::Impl
     std::atomic<bool> NetworkChanged{true};
     std::atomic<bool> ServiceDisconnected{false};
     HCN_CALLBACK HcnCallbackHandle = nullptr;
+    std::unique_ptr<HcnGuestNetworkNotificationRelay> GnsNotifications;
+    std::uint64_t GnsNotificationCount=0;
+    std::atomic<HRESULT> GnsCallbackStopStatus{S_OK};
     HANDLE AddressNotification = nullptr, RouteNotification = nullptr, InterfaceNotification = nullptr;
     std::map<std::string, std::pair<winrt::guid, std::string>> EndpointIdentities;
     mutable std::mutex Mutex;
@@ -698,6 +702,16 @@ struct NanaBox::MirroredNetworking::Impl
             ::HcnUnregisterServiceCallback(HcnCallbackHandle);
             HcnCallbackHandle = nullptr;
         }
+    }
+    void SubscribeGuestNotifications()
+    {
+        if(GnsNotifications)return;if(!Service)throw winrt::hresult_illegal_method_call();
+        GnsNotifications=std::make_unique<HcnGuestNetworkNotificationRelay>(Service,RuntimeId,[this](){RequestRefresh();});
+    }
+    void UnsubscribeGuestNotifications()noexcept
+    {
+        if(GnsNotifications)
+        {GnsCallbackStopStatus.store(GnsNotifications->Stop());GnsNotifications.reset();}
     }
 
     void SubscribeHost()
@@ -850,6 +864,9 @@ struct NanaBox::MirroredNetworking::Impl
 
     void ReleaseGuestService() noexcept
     {
+        // Callers have stopped the port tracker or hold PortMutex. Stop owner
+        // dispatch and unregister the dedicated callback before closing GNS.
+        UnsubscribeGuestNotifications();
         if (Release)
         {
             for (auto const& Entry : AutomaticPorts) Release(Entry.second);
@@ -884,6 +901,7 @@ struct NanaBox::MirroredNetworking::Impl
         auto Hr = CreateGns(RuntimeId, Text.c_str(), &Service, &ServiceError.Value);
         CheckHcn(Hr, ServiceError);
         OwnsService = true;
+        SubscribeGuestNotifications();
         SetState("Bootstrapping");
         auto AllocateRange = Import<ReserveRange>(NetworkModule, "HcnReserveGuestNetworkServicePortRange");
         HRESULT RangeResult = E_FAIL;
@@ -923,6 +941,7 @@ struct NanaBox::MirroredNetworking::Impl
     {
         Status(L"Reconnecting to HCN");
         std::lock_guard PortLock(PortMutex);
+        UnsubscribeGuestNotifications();
         UnsubscribeHcn();
         try
         {
@@ -933,6 +952,7 @@ struct NanaBox::MirroredNetworking::Impl
             {
                 try
                 {
+                    SubscribeGuestNotifications();
                     SetState("Desynchronized");
                     ++ReconnectCount;
                     return;
@@ -1245,11 +1265,27 @@ struct NanaBox::MirroredNetworking::Impl
             Json Report = {{"Endpoints", Json::array()}};
             try
             {
-                if (ServiceDisconnected.exchange(false) || !Service || !HcnCallbackHandle)
+                bool overflow=false;DWORD lastGnsType=0;
+                if(GnsNotifications)
+                {
+                    auto notifications=GnsNotifications->Drain(RuntimeId,overflow);GnsNotificationCount+=notifications.size();
+                    for(auto const& notification:notifications)
+                    {
+                        lastGnsType=notification.Type&~static_cast<DWORD>(HcnNotificationFlagsReserved);
+                        if(lastGnsType==HcnNotificationServiceDisconnect)ServiceDisconnected.store(true);
+                        if(FAILED(notification.Status))Synchronized=false;
+                    }
+                    if(overflow)
+                    {Synchronized=false;if(Service)SetState("Desynchronized");}
+                }
+                if (ServiceDisconnected.exchange(false) || !Service || !HcnCallbackHandle||!GnsNotifications)
                 {
                     Synchronized = false;
                     ReconnectService();
                 }
+                Report["GuestNetworkNotifications"]={{"DedicatedCallback",bool(GnsNotifications)},{"RuntimeEpochMatched",true},
+                    {"ObservedCount",GnsNotificationCount},{"LastType",lastGnsType},{"QueueOverflowResync",overflow},
+                    {"CallbackStopCode",static_cast<std::int32_t>(GnsCallbackStopStatus.load())},{"OwnerRestartRequired",HcnGuestNetworkNotifications::RestartRequired()}};
                 auto Networks = MirroredNetworks(!Configuration.MirroredFirewallCreatorId.empty());
                 std::set<std::string> Active;
                 for (auto const& Network : Networks) Active.insert(GuidString(Network));
@@ -2039,7 +2075,8 @@ std::string NanaBox::CheckMirroredHostSupport()
         for (auto Name : {"HcnCreateGuestNetworkService", "HcnModifyGuestNetworkService",
             "HcnDeleteGuestNetworkService", "HcnCloseGuestNetworkService",
             "HcnReserveGuestNetworkServicePortRange", "HcnReserveGuestNetworkServicePort",
-            "HcnReleaseGuestNetworkServicePortReservationHandle", "HcnRegisterServiceCallback"})
+            "HcnReleaseGuestNetworkServicePortReservationHandle", "HcnRegisterServiceCallback",
+            "HcnRegisterGuestNetworkServiceCallback","HcnUnregisterGuestNetworkServiceCallback"})
             if (!::GetProcAddress(Module, Name)) Missing.push_back(Name);
         Report["ApiAvailable"] = Missing.empty();
         Report["MissingApis"] = Missing;

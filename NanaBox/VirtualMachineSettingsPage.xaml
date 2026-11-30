@@ -1830,6 +1830,8 @@
               <ComboBoxItem x:Name="SettingsLabel229" x:Uid="/VirtualMachineSettingsPage/HcnKindRoute" Content="SDN route" Tag="Route" AutomationProperties.AutomationId="HcnKindRoute" />
             </ComboBox>
             <ComboBox x:Name="HcnResourceComboBox" x:Uid="/VirtualMachineSettingsPage/HcnResource" Header="Resource" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="HcnResourceComboBox" />
+            <Button x:Name="HcnEndpointObservationButton" x:Uid="/VirtualMachineSettingsPage/HcnEndpointObservationButton" Content="Selected endpoint addresses and activity" Tag="Endpoint" Click="HcnObservationClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="HcnEndpointObservationButton" />
+            <Button x:Name="HcnPortReservationsButton" x:Uid="/VirtualMachineSettingsPage/HcnPortReservationsButton" Content="Host guest-network port reservations" Tag="Reservations" Click="HcnObservationClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="HcnPortReservationsButton" />
             <Grid ColumnSpacing="8" RowSpacing="8">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -2203,6 +2205,7 @@
               <StackPanel x:Name="CompatibilityPolicyChoices" Spacing="12" Margin="0,12,0,8" AutomationProperties.AutomationId="CompatibilityPolicyChoices" />
             </StackPanel>
             <StackPanel x:Name="HcsExtensionsSection" Spacing="8">
+              <Button x:Name="HostCpuGroupsButton" x:Uid="/VirtualMachineSettingsPage/HostCpuGroupsButton" Content="Manage host CPU groups and VM assignment" Click="HostCpuGroupsClick" HorizontalAlignment="Stretch" ContentTemplate="{StaticResource SettingsActionTextTemplate}" AutomationProperties.AutomationId="HostCpuGroupsButton" />
               <StackPanel x:Name="HcsTypedOptionsContainer" Spacing="12" AutomationProperties.AutomationId="HcsTypedOptionsContainer" />
               <TextBlock x:Name="SettingsLabel235" x:Uid="/VirtualMachineSettingsPage/HcsExtensionsTitle" Text="Advanced HCS creation settings" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
               <TextBox x:Name="HcsSchemaMinorTextBox" x:Uid="/VirtualMachineSettingsPage/HcsSchemaMinor" Header="HCS schema minor version (major 2)" Text="1" AutomationProperties.AutomationId="HcsSchemaMinorTextBox" />

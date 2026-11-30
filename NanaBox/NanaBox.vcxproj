@@ -445,4 +445,16 @@
     <ClInclude Include="..\GuestTool\GuestLinuxInstallationProfile.h" />
     <ClInclude Include="..\GuestTool\GuestLinuxDevices.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="HostComputeCpuGroups.h" />
+    <ClInclude Include="HostComputeCpuGroupManagement.h" />
+    <ClInclude Include="HostComputeCpuGroupView.h" />
+    <ClInclude Include="HostCpuGroupAssignment.h" />
+    <ClInclude Include="HcnDiagnostics.h" />
+    <ClInclude Include="HcnDiagnosticManagement.h" />
+    <ClInclude Include="HcnDiagnosticView.h" />
+    <ClInclude Include="HcnGuestNetworkNotifications.h" />
+    <ClInclude Include="HcnGuestNetworkNotificationRelay.h" />
+    <ClInclude Include="NativeCheckpointProcessorRequirements.h" />
+  </ItemGroup>
 </Project>

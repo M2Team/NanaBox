@@ -280,4 +280,16 @@
     <ClInclude Include="..\GuestTool\GuestLinuxInstallationProfile.h"><Filter>HostCompute</Filter></ClInclude>
     <ClInclude Include="..\GuestTool\GuestLinuxDevices.h"><Filter>HostCompute</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="HostComputeCpuGroups.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HostComputeCpuGroupManagement.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HostComputeCpuGroupView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HostCpuGroupAssignment.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcnDiagnostics.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcnDiagnosticManagement.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcnDiagnosticView.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcnGuestNetworkNotifications.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="HcnGuestNetworkNotificationRelay.h"><Filter>HostCompute</Filter></ClInclude>
+    <ClInclude Include="NativeCheckpointProcessorRequirements.h"><Filter>HostCompute</Filter></ClInclude>
+  </ItemGroup>
 </Project>

@@ -1133,4 +1133,7 @@ UseExtendedMaxVpPerSocketLimit</value></data>
   <data name="CheckpointArtifactsButton.Text" xml:space="preserve"><value>审查检查点存储回收</value></data>
   <data name="LinuxGuestProfileButton.Content" xml:space="preserve"><value>准备离线 Linux 客体安装</value></data>
   <data name="LinuxGuestProfileExported" xml:space="preserve"><value>已导出安装配置。请将其与匹配的离线安装包复制到客体中受保护的 root 所有目录，再使用 --profile 运行安装程序。此处未更改客体服务。</value></data>
+  <data name="HostCpuGroupsButton.Content" xml:space="preserve"><value>管理宿主 CPU 组与虚拟机分配</value></data>
+  <data name="HcnEndpointObservationButton.Content" xml:space="preserve"><value>查看所选端点的地址与活动</value></data>
+  <data name="HcnPortReservationsButton.Content" xml:space="preserve"><value>查看宿主客体网络端口预留</value></data>
 </root>

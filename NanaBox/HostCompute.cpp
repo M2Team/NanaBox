@@ -18,6 +18,8 @@
 #include "NetworkPortSettings.h"
 #include "CheckpointArtifactRegistry.h"
 #include "CheckpointVmmsExposure.h"
+#include "HostComputeCpuGroupManagement.h"
+#include "HcnDiagnosticManagement.h"
 #include "Utils.h"
 #include "../GuestTool/WddmMapping.h"
 #include <functional>
@@ -2662,6 +2664,10 @@ winrt::hstring NanaBox::RunHostManagement(winrt::hstring const& Action, winrt::h
     auto Data = nlohmann::json::parse(winrt::to_string(Arguments));
     if (!Data.is_object()) throw winrt::hresult_invalid_argument();
     Data["Action"] = winrt::to_string(Action);
+    if(std::wstring_view(Action.c_str()).starts_with(L"CpuGroup"))
+        return winrt::to_hstring(ExecuteHostCpuGroupManagement(Data).dump());
+    if(Action==L"HcnEndpointObservation"||Action==L"HcnGuestPortReservationInventory")
+        return winrt::to_hstring(ExecuteHcnDiagnosticManagement(Data).dump());
     if(Action==L"VmmsDiskAttach")
     {
         auto path=Data.at("Path").get<std::string>();if(path.empty()||path.size()>131072||path.find('\0')!=path.npos)throw winrt::hresult_invalid_argument();

@@ -44,17 +44,18 @@ namespace NanaBox
             {return winrt::to_string(winrt::unbox_value<winrt::hstring>(Action.SelectedItem().as<Controls::ComboBoxItem>().Tag()));}
             void Form()
             {
-                auto action=ActionName();bool create=action=="Create";
+                auto action=ActionName();bool create=action=="Create",inspect=action=="ProcessorRequirements"||action=="MemoryProcessorRequirements";
                 Name.Visibility(create?Xaml::Visibility::Visible:Xaml::Visibility::Collapsed);
                 Mode.Visibility(Name.Visibility());Fallback.Visibility(Name.Visibility());
                 bool selected=!Selected.empty();bool pending=Catalog.contains("PendingOperation")&&!Catalog.at("PendingOperation").is_null();
                 bool enabled=!Catalog.contains("Policy")||ParseCheckpointPolicy(Catalog.at("Policy")).Enabled;
-                Dialog.IsPrimaryButtonEnabled(!Busy&&(action=="Refresh"||action=="Recover"?action=="Refresh"||pending:!pending&&((create&&enabled)||(!create&&selected))));
-                auto label=action=="Create"?Text(L"Create checkpoint",L"创建检查点"):action=="Restore"?Text(L"Restore selected",L"还原所选检查点"):
+                Dialog.IsPrimaryButtonEnabled(!Busy&&(inspect?selected:action=="Refresh"||action=="Recover"?action=="Refresh"||pending:!pending&&((create&&enabled)||(!create&&selected))));
+                auto label=inspect?Text(L"Read saved CPU requirements",L"读取保存的 CPU 要求"):action=="Create"?Text(L"Create checkpoint",L"创建检查点"):action=="Restore"?Text(L"Restore selected",L"还原所选检查点"):
                     action=="Delete"?Text(L"Delete selected checkpoint",L"删除所选检查点"):action=="DeleteSubtree"?Text(L"Delete selected subtree",L"删除所选子树"):
                     action=="DeleteCurrentLeaf"?Text(L"Delete and consolidate",L"删除并整理"):action=="Recover"?Text(L"Recover operation",L"恢复未完成操作"):Text(L"Refresh",L"刷新");
                 Dialog.PrimaryButtonText(label);
-                Description.Text(action=="Restore"?Text(L"Shut down the VM first. Restoring replaces its current disk and saved execution state. The VM remains stopped until you start it.",L"请先关闭虚拟机。还原会替换其当前磁盘和保存的执行状态，之后虚拟机保持关闭，直到你主动启动。"):
+                Description.Text(inspect?Text(L"Read CPU requirements from the selected immutable saved-state file. This does not test the current host, restore memory, start or migrate the VM.",L"读取所选不可变保存状态文件中的 CPU 要求。此项不测试当前宿主，也不会还原内存、启动或迁移虚拟机。"):
+                    action=="Restore"?Text(L"Shut down the VM first. Restoring replaces its current disk and saved execution state. The VM remains stopped until you start it.",L"请先关闭虚拟机。还原会替换其当前磁盘和保存的执行状态，之后虚拟机保持关闭，直到你主动启动。"):
                     action=="Delete"?Text(L"Shut down the VM first. Remove only the selected restore point and preserve its descendants. Current contents are preserved. Cold disks are copied into independent files; RAM checkpoints retain their exact original bindings. Extra space is required, and original files are retained.",L"请先关闭虚拟机。仅删除所选还原点，其后代和当前内容均保留。冷磁盘复制到独立文件，含内存的检查点保留原有精确绑定。需要额外空间，原文件保留。"):
                     action=="DeleteSubtree"?Text(L"Shut down the VM first. Remove the selected restore point and ALL descendant restore points. The active VM's current contents remain intact even when its logical parent is removed. This requires extra copy space and does not immediately reclaim original files.",L"请先关闭虚拟机。删除所选还原点及其全部后代还原点。即使当前逻辑父节点被移除，虚拟机当前内容仍保留。操作需要额外复制空间，不会立即回收原文件。"):
                     action=="DeleteCurrentLeaf"?Text(L"Shut down the VM first. The current leaf restore point is removed after current contents are copied into new standalone disks. Original disks and other branches are retained. Extra free space is required; this does not immediately reclaim the old files.",L"请先关闭虚拟机。当前内容复制到新的独立磁盘后，当前叶还原点才会移除。原磁盘和其他分支保留，需要额外可用空间，不会立即回收旧文件。"):
@@ -95,7 +96,9 @@ namespace NanaBox
             {L"Restore",Chinese?L"还原检查点":L"Restore checkpoint"},
             {L"Delete",Chinese?L"删除所选检查点（保留后代）":L"Delete selected checkpoint (preserve descendants)"},
             {L"DeleteSubtree",Chinese?L"删除所选检查点及全部后代":L"Delete selected checkpoint and all descendants"},
-            {L"Recover",Chinese?L"恢复未完成操作":L"Recover pending operation"},{L"Refresh",Chinese?L"刷新":L"Refresh"}})
+            {L"Recover",Chinese?L"恢复未完成操作":L"Recover pending operation"},
+            {L"ProcessorRequirements",Chinese?L"检查运行时 CPU 要求":L"Inspect runtime CPU requirements"},
+            {L"MemoryProcessorRequirements",Chinese?L"检查保存内存的 CPU 要求":L"Inspect saved-memory CPU requirements"},{L"Refresh",Chinese?L"刷新":L"Refresh"}})
         {Controls::ComboBoxItem choice;choice.Tag(winrt::box_value(item.first));choice.Content(winrt::box_value(item.second));Current->Action.Items().Append(choice);}
         Current->Action.Header(winrt::box_value(Chinese?L"操作":L"Operation"));Current->Action.SelectedIndex(0);
         Current->Name.Header(winrt::box_value(Chinese?L"检查点名称":L"Checkpoint name"));Current->Name.MaxLength(1024);
@@ -121,6 +124,8 @@ namespace NanaBox
             {
                 auto action=state->ActionName();Json request={{"Version",1},{"Action",action},{"ExpectedRevision",state->Revision}};
                 if(action=="DeleteSubtree"){request["Action"]="Delete";request["IncludeDescendants"]=true;}
+                if(action=="ProcessorRequirements"||action=="MemoryProcessorRequirements")
+                {request["Action"]="ProcessorRequirements";request["SavedMemory"]=action=="MemoryProcessorRequirements";request["Id"]=state->Selected;}
                 if(action=="Create")
                 {
                     request["Name"]=winrt::to_string(state->Name.Text());CheckpointPolicy policy;
@@ -140,7 +145,8 @@ namespace NanaBox
                 if(!state->Closed)
                 {
                     state->Fill(std::move(catalog));
-                    state->Result.Text(result.value("ArtifactMaintenancePending",false)?state->Text(L"The checkpoint operation completed. Storage retirement remains pending verification; review checkpoint storage maintenance.",L"检查点操作已完成。存储退役仍待验证，请审查检查点存储维护。"):
+                    state->Result.Text(result.contains("Requirements")?state->Text(L"Saved processor requirements (this is not a host compatibility test):\n",L"保存的处理器要求（此项不是宿主兼容性测试）：\n")+std::wstring(winrt::to_hstring(result.at("Requirements").dump(2)).c_str()):
+                        result.value("ArtifactMaintenancePending",false)?state->Text(L"The checkpoint operation completed. Storage retirement remains pending verification; review checkpoint storage maintenance.",L"检查点操作已完成。存储退役仍待验证，请审查检查点存储维护。"):
                         result.value("FellBackToStandard",false)?state->Text(L"Created using Standard fallback; RAM was captured.",L"已回退为标准检查点，并保存了内存。"):
                         state->Text(L"Operation completed.",L"操作已完成。"));
                 }

@@ -96,6 +96,8 @@ namespace winrt::NanaBox::implementation
         winrt::fire_and_forget NativeCheckpointsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget CheckpointArtifactsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
         winrt::fire_and_forget LinuxGuestProfileClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget HostCpuGroupsClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
+        winrt::fire_and_forget HcnObservationClick(winrt::IInspectable const&, winrt::RoutedEventArgs const&);
 
         void OpenButtonClick(
             winrt::IInspectable const& Sender,

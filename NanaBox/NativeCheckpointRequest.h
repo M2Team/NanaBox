@@ -11,7 +11,7 @@
 
 namespace NanaBox
 {
-    enum class NativeCheckpointAction { List, Create, Restore, DeleteCurrentLeaf, DeleteGraph, Recover };
+    enum class NativeCheckpointAction { List, Create, Restore, DeleteCurrentLeaf, DeleteGraph, Recover,InspectProcessorRequirements };
     struct NativeCheckpointRequest
     {
         NativeCheckpointAction Action=NativeCheckpointAction::List;
@@ -21,6 +21,7 @@ namespace NanaBox
         std::uint32_t Offset=0,PageTimeoutMilliseconds=5000;
         std::optional<std::uint64_t> ListingRevision;
         bool IncludeDescendants=false;
+        bool SavedMemory=false;
     };
     inline std::string CanonicalNativeCheckpointId(std::string value)
     {
@@ -87,6 +88,13 @@ namespace NanaBox
                 {if(!value.at("IncludeDescendants").is_boolean())throw std::invalid_argument("Checkpoint subtree selection must be Boolean");result.IncludeDescendants=value.at("IncludeDescendants").get<bool>();}
             }
             else if(action=="Recover")result.Action=NativeCheckpointAction::Recover;
+            else if(action=="ProcessorRequirements")
+            {
+                result.Action=NativeCheckpointAction::InspectProcessorRequirements;allowed.emplace("Id");allowed.emplace("SavedMemory");
+                result.Id=CanonicalNativeCheckpointId(value.at("Id").get<std::string>());
+                if(value.contains("SavedMemory"))
+                {if(!value.at("SavedMemory").is_boolean())throw std::invalid_argument("Saved-memory selection must be Boolean");result.SavedMemory=value.at("SavedMemory").get<bool>();}
+            }
             else throw std::invalid_argument("Unsupported native checkpoint operation");
         }
         for(auto const& [key,entry]:value.items())if(!allowed.count(key))throw std::invalid_argument("Unknown native checkpoint request field: "+key);

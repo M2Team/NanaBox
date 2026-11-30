@@ -38,6 +38,9 @@ namespace NanaBox
             Json GuestFilesystemApproval = nullptr;
             std::uint64_t ArtifactRevision=1;
             bool ArtifactPresent=true;
+            Json CpuGroups=Json::array({Json{{"GroupId","00000000-0000-0000-0000-000000000027"},
+                {"Affinity",{{"LogicalProcessorCount",2},{"LogicalProcessors",Json::array({0,1})}}},
+                {"GroupProperties",Json::array({Json{{"PropertyCode",0x10000},{"PropertyValue",65536}}})}}});
         };
         auto Data = std::make_shared<State>();
         if (!RuntimeConfigurationPath.empty())
@@ -257,6 +260,47 @@ namespace NanaBox
                 return "NanaBox.Managed." + Value;
             };
             auto Result = Json{{"Success", true}};
+            if(Action=="CpuGroupInventory")
+                return winrt::to_hstring(Json{{"Version",1},{"Success",true},{"Synthetic",true},{"Groups",Data->CpuGroups},
+                    {"Topology",{{"LogicalProcessorCount",4},{"LogicalProcessors",Json::array({Json{{"LpIndex",0},{"NodeNumber",0},{"CoreId",0}},
+                        Json{{"LpIndex",1},{"NodeNumber",0},{"CoreId",1}},Json{{"LpIndex",2},{"NodeNumber",0},{"CoreId",2}},Json{{"LpIndex",3},{"NodeNumber",0},{"CoreId",3}}})}}}}.dump());
+            if(Action.starts_with("CpuGroup"))
+            {
+                Json group;std::string id;
+                if(Action=="CpuGroupCreate")
+                {
+                    auto const& processors=A.at("Processors");if(!processors.is_array()||processors.empty()||processors.size()>4)throw winrt::hresult_invalid_argument();std::set<std::uint32_t> unique;
+                    for(auto const& value:processors)if(!value.is_number_integer()||value.get<std::uint64_t>()>3||!unique.emplace(value.get<std::uint32_t>()).second)throw winrt::hresult_invalid_argument();
+                    id=CanonicalNativeCheckpointId(NewId());group={{"GroupId",id},{"Affinity",{{"LogicalProcessorCount",processors.size()},{"LogicalProcessors",processors}}},
+                        {"GroupProperties",Json::array({Json{{"PropertyCode",0x10000},{"PropertyValue",65536}}})}};Data->CpuGroups.push_back(group);
+                }
+                else
+                {
+                    id=CanonicalNativeCheckpointId(A.at("GroupId").get<std::string>());auto found=Data->CpuGroups.end();
+                    for(auto item=Data->CpuGroups.begin();item!=Data->CpuGroups.end();++item)if(item->at("GroupId")==id)found=item;
+                    if(found==Data->CpuGroups.end()||*found!=A.at("ExpectedGroup"))throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+                    if(Action=="CpuGroupDelete")Data->CpuGroups.erase(found);
+                    else
+                    {
+                        auto value=A.at("Value").get<std::uint32_t>();unsigned code=Action=="CpuGroupCapacity"?0x10000:Action=="CpuGroupPriority"?0x20000:Action=="CpuGroupIdleReserve"?0x30000:0;
+                        if(!code||(code==0x10000&&value>65536))throw winrt::hresult_invalid_argument();bool replaced=false;
+                        for(auto& property:found->at("GroupProperties"))if(property.at("PropertyCode")==code){property["PropertyValue"]=value;replaced=true;}
+                        if(!replaced)(*found)["GroupProperties"].push_back({{"PropertyCode",code},{"PropertyValue",value}});group=*found;
+                    }
+                }
+                return winrt::to_hstring(Json{{"Success",true},{"Synthetic",true},{"MutationAccepted",true},{"ReadbackVerified",true},{"GroupId",id},{"Group",group}}.dump());
+            }
+            if(Action=="HcnEndpointObservation")
+            {
+                auto id=CanonicalNativeCheckpointId(A.at("Id").get<std::string>());
+                return winrt::to_hstring(Json{{"Version",1},{"Success",true},{"ReadOnly",true},{"Synthetic",true},{"Id",id},
+                    {"Addresses",{{"Available",true},{"Success",true},{"Data",{{"IPAddresses",Json::array({Json{{"IPAddress","192.0.2.10"},{"PrefixLength",24}}})}}}}},
+                    {"Statistics",{{"Available",true},{"Success",true},{"Data",{{"BytesReceived",1024},{"BytesSent",2048}}}}}}.dump());
+            }
+            if(Action=="HcnGuestPortReservationInventory")
+                return winrt::to_hstring(Json{{"Version",1},{"Success",true},{"ReadOnly",true},{"Synthetic",true},{"ObservedCount",1},{"Filtered",false},
+                    {"Items",Json::array({Json{{"Protocol","TCP"},{"StartingPort",42000},{"EndingPort",42010},{"Priority",0},{"ReservationType",0},{"SharingFlags",0},{"DeliveryMode",0},
+                        {"TargetPartitionId","00000000-0000-0000-0000-000000000027"},{"OwningPartitionId","00000000-0000-0000-0000-000000000001"}}})}}.dump());
             if (Action.starts_with("Hcn"))
             {
                 auto Kind = Text("Kind");
